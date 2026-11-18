@@ -1,0 +1,59 @@
+mod demo;
+mod diffview;
+mod sandbox;
+mod session;
+mod syntax;
+mod view;
+
+use gpui::{
+    App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size,
+};
+
+fn main() {
+    Application::new().run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |window, cx| {
+                let session = load_session();
+                let view = cx.new(|cx| view::Root::new(session, cx));
+                window.focus(&view.read(cx).focus.clone());
+                view
+            },
+        )
+        .unwrap();
+        cx.activate(true);
+    });
+}
+
+/// `ui [--demo | --sandbox [--reset] | REPO [BASE]]` — defaults to the current directory.
+fn load_session() -> session::Session {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--demo") {
+        return session::Session::demo();
+    }
+    if args.iter().any(|a| a == "--sandbox") {
+        let reset = args.iter().any(|a| a == "--reset");
+        let dir = sandbox::default_dir();
+        let repo = sandbox::ensure(&dir, reset).unwrap_or_else(|e| {
+            eprintln!("review: {e}");
+            std::process::exit(2);
+        });
+        eprintln!("review: sandbox at {}{}", repo.display(), if reset { " (reset)" } else { "" });
+        return session::Session::load(&repo, None).unwrap_or_else(|e| {
+            eprintln!("review: {e}");
+            std::process::exit(2);
+        });
+    }
+    let repo = args.first().map(String::as_str).unwrap_or(".");
+    match session::Session::load(std::path::Path::new(repo), args.get(1).map(String::as_str)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("review: {e}\nusage: ui [--demo | --sandbox [--reset] | REPO [BASE]]");
+            std::process::exit(2);
+        }
+    }
+}

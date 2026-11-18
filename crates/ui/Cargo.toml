@@ -1,0 +1,16 @@
+[package]
+name = "ui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+shell = { path = "../shell" }
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+diff = { path = "../diff" }
+tree-sitter = "0.27.2"
+tree-sitter-rust = "0.24.2"
+agent = { path = "../agent" }
+store = { path = "../store" }
+
+[dev-dependencies]
+tempfile = "3"

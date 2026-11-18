@@ -1,0 +1,237 @@
+//! Canonical keybindings (CONTRACT.md) + `parse_key` for the
+//! screen-recording keystroke-visualizer notation.
+//!
+//! Visualizer shows e.g. `jkkjj`, `⇧/`, `^U`, `^J`, `⌘B`, `⌥↵`, `↵`, `esc`;
+//! [`parse_key`] accepts both that notation and plain names (`space`, `enter`).
+
+/// Every keyboard action in v1. Order follows CONTRACT.md canonical list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyAction {
+    /// `j` cursor/row down.
+    MoveDown,
+    /// `k` cursor/row up.
+    MoveUp,
+    /// `^D` half-page down.
+    HalfPageDown,
+    /// `^U` half-page up.
+    HalfPageUp,
+    /// `[` expand context / read above.
+    ExpandAbove,
+    /// `]` expand context / gap below.
+    ExpandBelow,
+    /// `\` gap-alt expand.
+    ExpandGapAlt,
+    /// `{` load whole enclosing function.
+    LoadFunction,
+    /// `space` fold / unfold hunk.
+    ToggleFold,
+    /// `l` approve ("Looks good").
+    Approve,
+    /// `u` undo approval.
+    UndoApprove,
+    /// `m` comment on current line.
+    Comment,
+    /// `V` visual line mode.
+    VisualLine,
+    /// `y` yank selection / copy path:line.
+    Yank,
+    /// `^J` next step.
+    NextStep,
+    /// `^K` previous step.
+    PrevStep,
+    /// `a` Ask agent panel.
+    AskAgent,
+    /// `d` read description.
+    ReadDescription,
+    /// `c` Conversation tab.
+    ConversationTab,
+    /// `v` Verdict tab.
+    VerdictTab,
+    /// `esc` close panel / cancel / back to Changes.
+    Cancel,
+    /// `⌘B` toggle sidebar.
+    ToggleSidebar,
+    /// `Y` copy for an agent (verdict).
+    CopyForAgent,
+    /// `]c` next changed block.
+    NextChange,
+    /// `[c` previous changed block.
+    PrevChange,
+    /// `zc` re-collapse expanded context.
+    CollapseContext,
+    /// `?` cheat sheet.
+    Help,
+    /// `q` back to queue / quit.
+    BackToQueue,
+    /// `p` review first (top of WAITING FOR YOU).
+    ReviewFirst,
+    /// `Enter` open / confirm / start review.
+    Confirm,
+}
+
+
+impl KeyAction {
+    /// Canonical keycap chip text shown in the UI.
+    pub fn keycap(self) -> &'static str {
+        match self {
+            KeyAction::MoveDown => "J",
+            KeyAction::MoveUp => "K",
+            KeyAction::HalfPageDown => "^D",
+            KeyAction::HalfPageUp => "^U",
+            KeyAction::ExpandAbove => "[",
+            KeyAction::ExpandBelow => "]",
+            KeyAction::ExpandGapAlt => "\\",
+            KeyAction::LoadFunction => "{",
+            KeyAction::ToggleFold => "space",
+            KeyAction::Approve => "L",
+            KeyAction::UndoApprove => "U",
+            KeyAction::Comment => "M",
+            KeyAction::VisualLine => "V",
+            KeyAction::Yank => "y",
+            KeyAction::NextStep => "^J",
+            KeyAction::PrevStep => "^K",
+            KeyAction::AskAgent => "A",
+            KeyAction::ReadDescription => "D",
+            KeyAction::ConversationTab => "C",
+            KeyAction::VerdictTab => "V",
+            KeyAction::Cancel => "esc",
+            KeyAction::ToggleSidebar => "⌘B",
+            KeyAction::CopyForAgent => "Y",
+            KeyAction::NextChange => "]c",
+            KeyAction::PrevChange => "[c",
+            KeyAction::CollapseContext => "zc",
+            KeyAction::Help => "?",
+            KeyAction::BackToQueue => "Q",
+            KeyAction::ReviewFirst => "P",
+            KeyAction::Confirm => "↵",
+        }
+    }
+}
+
+/// Parse one keystroke in visualizer/plain notation.
+///
+/// Accepts (case rules noted): `j k space l u m V y a d c v Y q p ? [ ] \ {`
+/// (note `V`≠`v`, `Y`≠`y` are distinct), `^D ^U ^J ^K`, `esc`, `enter`/`↵`,
+/// `CmdB`/`⌘B`, `]c`, `[c`, `zc`. Returns `None` for unknown input.
+pub fn parse_key(raw: &str) -> Option<KeyAction> {
+    if raw == " " {
+        return Some(KeyAction::ToggleFold);
+    }
+    let s = raw.trim();
+    // Multi-char tokens first (case-insensitive for word tokens only).
+    let lower = s.to_ascii_lowercase();
+    match lower.as_str() {
+        "space" => return Some(KeyAction::ToggleFold),
+        "esc" | "escape" => return Some(KeyAction::Cancel),
+        "enter" | "return" | "↵" => return Some(KeyAction::Confirm),
+        "cmdb" | "⌘b" => return Some(KeyAction::ToggleSidebar),
+        "]c" => return Some(KeyAction::NextChange),
+        "[c" => return Some(KeyAction::PrevChange),
+        "zc" => return Some(KeyAction::CollapseContext),
+        "^d" => return Some(KeyAction::HalfPageDown),
+        "^u" => return Some(KeyAction::HalfPageUp),
+        "^j" => return Some(KeyAction::NextStep),
+        "^k" => return Some(KeyAction::PrevStep),
+        _ => {}
+    }
+    // Visualizer shift glyphs.
+    match s {
+        "⇧/" | "?" => return Some(KeyAction::Help),
+        "⌥↵" => return Some(KeyAction::AskAgent),
+        "⌘↵" => return Some(KeyAction::Confirm),
+        _ => {}
+    }
+    // Single characters: V/v and Y/y are distinct actions.
+    match s {
+        "j" | "J" => Some(KeyAction::MoveDown),
+        "k" | "K" => Some(KeyAction::MoveUp),
+        "[" => Some(KeyAction::ExpandAbove),
+        "]" => Some(KeyAction::ExpandBelow),
+        "\\" => Some(KeyAction::ExpandGapAlt),
+        "{" => Some(KeyAction::LoadFunction),
+        " " => Some(KeyAction::ToggleFold),
+        "l" | "L" => Some(KeyAction::Approve),
+        "u" | "U" => Some(KeyAction::UndoApprove),
+        "m" | "M" => Some(KeyAction::Comment),
+        "V" => Some(KeyAction::VisualLine),
+        "v" => Some(KeyAction::VerdictTab),
+        "y" => Some(KeyAction::Yank),
+        "Y" => Some(KeyAction::CopyForAgent),
+        "a" | "A" => Some(KeyAction::AskAgent),
+        "d" | "D" => Some(KeyAction::ReadDescription),
+        "c" | "C" => Some(KeyAction::ConversationTab),
+        "q" | "Q" => Some(KeyAction::BackToQueue),
+        "p" | "P" => Some(KeyAction::ReviewFirst),
+        "?" => Some(KeyAction::Help),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_core_motions() {
+        assert_eq!(parse_key("j"), Some(KeyAction::MoveDown));
+        assert_eq!(parse_key("k"), Some(KeyAction::MoveUp));
+    }
+
+    #[test]
+    fn parses_fold_approve_undo() {
+        assert_eq!(parse_key("space"), Some(KeyAction::ToggleFold));
+        assert_eq!(parse_key(" "), Some(KeyAction::ToggleFold));
+        assert_eq!(parse_key("l"), Some(KeyAction::Approve));
+        assert_eq!(parse_key("u"), Some(KeyAction::UndoApprove));
+    }
+
+    #[test]
+    fn parses_ctrl_j_and_esc() {
+        assert_eq!(parse_key("^J"), Some(KeyAction::NextStep));
+        assert_eq!(parse_key("^j"), Some(KeyAction::NextStep));
+        assert_eq!(parse_key("esc"), Some(KeyAction::Cancel));
+        assert_eq!(parse_key("ESC"), Some(KeyAction::Cancel));
+    }
+
+    #[test]
+    fn keeps_case_distinct_pairs() {
+        assert_eq!(parse_key("V"), Some(KeyAction::VisualLine));
+        assert_eq!(parse_key("v"), Some(KeyAction::VerdictTab));
+        assert_eq!(parse_key("Y"), Some(KeyAction::CopyForAgent));
+        assert_eq!(parse_key("y"), Some(KeyAction::Yank));
+    }
+
+    #[test]
+    fn parses_full_canonical_set() {
+        let cases = [
+            ("^D", KeyAction::HalfPageDown),
+            ("^U", KeyAction::HalfPageUp),
+            ("[", KeyAction::ExpandAbove),
+            ("]", KeyAction::ExpandBelow),
+            ("\\", KeyAction::ExpandGapAlt),
+            ("{", KeyAction::LoadFunction),
+            ("m", KeyAction::Comment),
+            ("^K", KeyAction::PrevStep),
+            ("a", KeyAction::AskAgent),
+            ("d", KeyAction::ReadDescription),
+            ("c", KeyAction::ConversationTab),
+            ("CmdB", KeyAction::ToggleSidebar),
+            ("]c", KeyAction::NextChange),
+            ("[c", KeyAction::PrevChange),
+            ("zc", KeyAction::CollapseContext),
+            ("?", KeyAction::Help),
+            ("q", KeyAction::BackToQueue),
+            ("p", KeyAction::ReviewFirst),
+            ("Enter", KeyAction::Confirm),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(parse_key(raw), Some(want), "parse_key({raw:?})");
+        }
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        assert_eq!(parse_key("gg"), None);
+        assert_eq!(parse_key(""), None);
+    }
+}

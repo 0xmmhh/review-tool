@@ -1,0 +1,142 @@
+//! Hunk card rendering: dual gutters, change bar, word-level spans, cursor.
+
+use diff::{diff_spans, FileStatus, Hunk, LineKind};
+use gpui::{
+    div, prelude::*, px, rgb, rgba, FontWeight, HighlightStyle, Rgba, StyledText,
+};
+use crate::syntax::{self, Seg, Tok};
+use shell::Theme;
+use std::ops::Range;
+
+const MONO: &str = "Menlo";
+
+/// Per-line word-level spans: Del/Add runs are paired positionally.
+fn word_spans(h: &Hunk) -> Vec<Vec<Range<usize>>> {
+    let mut out = vec![Vec::new(); h.lines.len()];
+    let mut i = 0;
+    while i < h.lines.len() {
+        if h.lines[i].kind != LineKind::Del {
+            i += 1;
+            continue;
+        }
+        let ds = i;
+        while i < h.lines.len() && h.lines[i].kind == LineKind::Del { i += 1; }
+        let as_ = i;
+        while i < h.lines.len() && h.lines[i].kind == LineKind::Add { i += 1; }
+        for k in 0..(as_ - ds).min(i - as_) {
+            let (o, n) = diff_spans(&h.lines[ds + k].text, &h.lines[as_ + k].text);
+            out[ds + k] = o.iter().map(|s| s.start..s.end).collect();
+            out[as_ + k] = n.iter().map(|s| s.start..s.end).collect();
+        }
+    }
+    out
+}
+
+fn badge(s: FileStatus) -> &'static str {
+    match s {
+        FileStatus::Modified => "M",
+        FileStatus::Added => "A",
+        FileStatus::Deleted => "D",
+        FileStatus::Renamed => "R",
+    }
+}
+
+/// Everything a card needs besides the hunk itself.
+pub struct Card<'a> {
+    pub scope: &'a str,
+    pub focused: bool,
+    pub cursor: usize,
+    pub approved: bool,
+    /// Agent category ("Plumbing") when the hunk is collapsed by default.
+    pub category: Option<&'a str>,
+    /// Context lines revealed above the hunk (dimmed).
+    pub above: Vec<diff::Line>,
+    /// Lines still hidden above the hunk.
+    pub hidden_above: u32,
+}
+
+fn tok_color(t: &Theme, k: Tok) -> Rgba {
+    match k {
+        Tok::Keyword => rgb(0xC792EA),
+        Tok::String => rgb(t.accent_green),
+        Tok::Number => rgb(t.accent_orange),
+        Tok::Comment => rgb(t.text_muted),
+        Tok::Type => rgb(0x7FDBCA),
+    }
+}
+
+/// Render one hunk card (file-card header + gap separator + lines).
+pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
+    let (focused, approved) = (c.focused, c.approved);
+    let (dir, file) = h.path.rsplit_once('/').map(|(d, f)| (format!("{d}/"), f.to_string()))
+        .unwrap_or((String::new(), h.path.clone()));
+    let header = div().flex().items_center().gap_2().px_3().py_2()
+        .when(c.category.is_some(), |d| d.child(div().text_color(rgb(t.text_muted)).child("⌄")))
+        .child(div().px_1p5().rounded(px(4.)).bg(rgba(0xffffff1a)).text_xs().child(badge(h.status)))
+        .child(div().font_family(MONO).text_sm()
+            .child(div().flex()
+                .child(div().text_color(rgb(t.text_muted)).child(dir))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(file))))
+        .child(div().flex_1().text_xs().text_color(rgb(t.text_muted)).child(c.scope.to_string()))
+        .when_some(c.category, |d, cat| d.child(
+            div().flex().gap_2().text_xs().text_color(rgb(t.text_muted))
+                .child(cat.to_string()).child("space unfold")))
+        .when(approved, |d| d.child(div().text_color(rgb(t.accent_green)).child("✓ Looks good")))
+        .when(!approved && focused && c.category.is_none(), |d| d.child(
+            div().px_2().rounded_full().bg(rgba(0x3ecf6e26)).text_xs().text_color(rgb(t.accent_green)).child("✓ L")));
+
+    let mut card = div().flex().flex_col().min_w_0().flex_none().rounded(px(t.radius_px as f32)).overflow_hidden()
+        .bg(rgb(t.card_fill)).border_1()
+        .border_color(rgb(if focused { t.focus_border } else { t.card_border }))
+        .child(header);
+    if approved || c.category.is_some() {
+        return card;
+    }
+
+    // Gap separator: instant, dim, with the keys that reveal more.
+    if c.hidden_above > 0 {
+        card = card.child(
+            div().flex().gap_3().px_3().py_1().bg(rgba(0xffffff08)).text_xs().text_color(rgb(t.text_muted))
+                .child(format!("↑ {} lines hidden", c.hidden_above))
+                .child("[ read 20").child("{ whole function"),
+        );
+    }
+
+    let texts: Vec<&str> = c.above.iter().map(|l| l.text.as_str())
+        .chain(h.lines.iter().map(|l| l.text.as_str())).collect();
+    let syn = syntax::highlight_lines(&texts);
+    let words = word_spans(h);
+    let (del_bg, add_bg): (Rgba, Rgba) = (rgba(0xe5534b26), rgba(0x3ecf6e26));
+    let n_above = c.above.len();
+    for (i, l) in c.above.iter().chain(h.lines.iter()).enumerate() {
+        let hi = i.checked_sub(n_above); // index into h.lines
+        let (line_bg, word_bg, bar) = match l.kind {
+            LineKind::Del => (Some(del_bg), rgba(0xe5534b66), Some(t.accent_red)),
+            LineKind::Add => (Some(add_bg), rgba(0x3ecf6e66), Some(t.accent_green)),
+            LineKind::Context => (None, rgba(0x00000000), None),
+        };
+        let marker = match l.kind { LineKind::Del => "−", LineKind::Add => "+", LineKind::Context => " " };
+        let w: &[Range<usize>] = hi.map(|k| words[k].as_slice()).unwrap_or(&[]);
+        let hl = syntax::merge(l.text.len(), &syn[i], w).into_iter().map(|(r, Seg { tok, changed })| {
+            (r, HighlightStyle {
+                color: tok.map(|k| tok_color(t, k).into()),
+                background_color: changed.then(|| word_bg.into()),
+                ..Default::default()
+            })
+        }).collect::<Vec<_>>();
+        let num = |n: Option<u32>| div().w(px(36.)).text_right().text_color(rgb(t.text_muted))
+            .child(n.map(|n| n.to_string()).unwrap_or_default());
+        card = card.child(
+            div().flex().font_family(MONO).text_sm().gap_2().pr_3()
+                .when_some(line_bg, |d, c| d.bg(c))
+                .when(focused && hi == Some(c.cursor), |d| d.bg(rgba(0x5b8def2e)))
+                .child(num(l.old_no)).child(num(l.new_no))
+                .child(div().w(px(3.)).h_full().when_some(bar, |d, c| d.bg(rgb(c))))
+                .child(div().w(px(10.)).child(marker))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap()
+                    .child(StyledText::new(l.text.clone()).with_highlights(hl)))
+                .when(l.dim, |d| d.opacity(0.55)),
+        );
+    }
+    card
+}
