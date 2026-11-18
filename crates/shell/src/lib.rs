@@ -8,7 +8,7 @@ pub mod keys;
 pub mod theme;
 
 pub use keys::{KeyAction, parse_key};
-pub use theme::Theme;
+pub use theme::{Appearance, SyntaxRole, Theme};
 
 /// Workspace tab. `c` / `v` select Conversation / Verdict; `esc` returns to Changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
