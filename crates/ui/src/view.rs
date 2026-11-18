@@ -134,10 +134,10 @@ impl Root {
             KeyAction::ExpandGapAlt => self.expand_current(Some(100)),
             KeyAction::LoadFunction => self.expand_current(None),
             KeyAction::ToggleFold => {
-                if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
-                    if !self.unfolded.remove(&id) {
-                        self.unfolded.insert(id);
-                    }
+                if let Some(id) = self.current_hunk().map(|h| h.id.clone())
+                    && !self.unfolded.remove(&id)
+                {
+                    self.unfolded.insert(id);
                 }
             }
             KeyAction::MoveDown => self.move_cursor(1),
