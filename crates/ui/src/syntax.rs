@@ -131,7 +131,8 @@ mod tests {
     #[test]
     fn merge_is_sorted_and_disjoint() {
         let toks = vec![(0..3, Tok::Keyword), (4..9, Tok::Type)];
-        let words = vec![2..6];
+        let changed = 2..6;
+        let words = [changed];
         let m = merge(10, &toks, &words);
         for w in m.windows(2) {
             assert!(w[0].0.end <= w[1].0.start);

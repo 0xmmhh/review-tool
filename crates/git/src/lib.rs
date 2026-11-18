@@ -499,16 +499,6 @@ pub enum Verdict {
     Comment,
 }
 
-impl Verdict {
-    fn event(self) -> &'static str {
-        match self {
-            Verdict::Approve => "APPROVE",
-            Verdict::RequestChanges => "REQUEST_CHANGES",
-            Verdict::Comment => "COMMENT",
-        }
-    }
-}
-
 /// What GitHub actually receives after the own-PR rule is applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectiveVerdict {

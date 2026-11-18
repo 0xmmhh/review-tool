@@ -21,7 +21,7 @@ pub fn default_dir() -> PathBuf {
 /// Make sure the sandbox exists (rebuilding it when `reset`), returning its path.
 pub fn ensure(dir: &Path, reset: bool) -> Result<PathBuf, String> {
     let exists = dir.join(MARKER).exists();
-    if dir.exists() && !exists && dir.read_dir().map_or(false, |mut d| d.next().is_some()) {
+    if dir.exists() && !exists && dir.read_dir().is_ok_and(|mut d| d.next().is_some()) {
         return Err(format!(
             "{} exists and is not a review sandbox; refusing to touch it",
             dir.display()

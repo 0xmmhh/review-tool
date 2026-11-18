@@ -125,7 +125,7 @@ impl Store {
                 row.get::<_, i64>(0)
             })
             .optional()
-            .map(|v| v.map_or(false, |o| o != 0))
+            .map(|v| v.is_some_and(|o| o != 0))
             .unwrap_or(false)
     }
 
