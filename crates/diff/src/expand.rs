@@ -19,7 +19,11 @@ pub struct Gap {
 impl Gap {
     pub fn new(start: u32, end: u32) -> Self {
         let collapsed = end.saturating_sub(start);
-        Self { start, end, collapsed }
+        Self {
+            start,
+            end,
+            collapsed,
+        }
     }
 
     /// Reveal `n` more lines of file context; returns lines still collapsed.
@@ -102,7 +106,9 @@ pub fn function_context(
 ) -> HunkContext {
     let distance = hunk_start.saturating_sub(func_start);
     if distance <= NEAR_CONTEXT_LINES {
-        HunkContext::Inline { new_start: func_start }
+        HunkContext::Inline {
+            new_start: func_start,
+        }
     } else {
         HunkContext::Scope(ScopeRow {
             signature: signature.into(),
@@ -140,14 +146,24 @@ mod tests {
     #[test]
     fn near_function_extends_to_signature() {
         // Change on line 331, function starts on 323 (~8 above).
-        let ctx = function_context(323, "export default function fffExtension(pi: ExtensionAPI) {", 60, 331);
+        let ctx = function_context(
+            323,
+            "export default function fffExtension(pi: ExtensionAPI) {",
+            60,
+            331,
+        );
         assert_eq!(ctx, HunkContext::Inline { new_start: 323 });
     }
 
     #[test]
     fn far_function_shows_scope_row() {
         // Hunk at ~851 inside a 528-line function.
-        let ctx = function_context(323, "export default function fffExtension(pi: ExtensionAPI) {", 528, 851);
+        let ctx = function_context(
+            323,
+            "export default function fffExtension(pi: ExtensionAPI) {",
+            528,
+            851,
+        );
         match ctx {
             HunkContext::Scope(row) => {
                 assert_eq!(row.func_start, 323);

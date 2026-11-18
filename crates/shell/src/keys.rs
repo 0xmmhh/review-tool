@@ -69,7 +69,6 @@ pub enum KeyAction {
     Confirm,
 }
 
-
 impl KeyAction {
     /// Canonical keycap chip text shown in the UI.
     pub fn keycap(self) -> &'static str {

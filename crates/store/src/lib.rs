@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 const SCHEMA: &str = include_str!("../schema.sql");
 
@@ -121,13 +121,11 @@ impl Store {
     /// Whether this PR has local review progress (queue "Opened" badge).
     pub fn is_opened(&self, pr: &str) -> bool {
         self.conn
-            .query_row(
-                "SELECT opened FROM prs WHERE pr = ?1",
-                params![pr],
-                |row| row.get::<_, i64>(0),
-            )
+            .query_row("SELECT opened FROM prs WHERE pr = ?1", params![pr], |row| {
+                row.get::<_, i64>(0)
+            })
             .optional()
-            .map(|v| v.map_or(false, |o| o != 0))
+            .map(|v| v.is_some_and(|o| o != 0))
             .unwrap_or(false)
     }
 
@@ -166,7 +164,11 @@ impl Store {
     pub fn retain_approvals(&self, pr: &str, current: &[String]) -> Result<Vec<String>> {
         let kept: HashSet<&String> = current.iter().collect();
         let before = self.approvals(pr)?;
-        let reset: Vec<String> = before.iter().filter(|id| !kept.contains(id)).cloned().collect();
+        let reset: Vec<String> = before
+            .iter()
+            .filter(|id| !kept.contains(id))
+            .cloned()
+            .collect();
         for id in &reset {
             self.unapprove(pr, id)?;
         }
@@ -385,7 +387,9 @@ mod tests {
         store.approve(&pr, "hunk-a").unwrap();
         store.approve(&pr, "hunk-b").unwrap();
         store.cursor_put(&pr, 3, Some("hunk-b")).unwrap();
-        store.save_draft(&pr, &draft("hunk-a", "why two locks?")).unwrap();
+        store
+            .save_draft(&pr, &draft("hunk-a", "why two locks?"))
+            .unwrap();
         store.chat_put(&pr, r#"{"messages":[]}"#).unwrap();
         assert!(store.is_opened(&pr));
 

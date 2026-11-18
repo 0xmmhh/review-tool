@@ -3,8 +3,8 @@
 //! Pure logic + types, no GPUI. The [`AgentTransport`] trait is the seam;
 //! [`AcpTransport`] is the ACP-backed implementation (spawns `agent_cmd`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -145,7 +145,9 @@ pub fn fallback_plan(req: &PlanRequest) -> Plan {
                 .collect();
             Step {
                 title: format!("Review {path}"),
-                instruction: format!("Read the changed hunks in {path} and check they behave as described."),
+                instruction: format!(
+                    "Read the changed hunks in {path} and check they behave as described."
+                ),
                 hunks,
             }
         })
@@ -343,7 +345,11 @@ impl AgentTransport for AcpTransport {
         Ok(fallback_plan(req))
     }
 
-    fn ask(&self, _anchor: &Anchor, _question: &str) -> Box<dyn Iterator<Item = Chunk> + Send + '_> {
+    fn ask(
+        &self,
+        _anchor: &Anchor,
+        _question: &str,
+    ) -> Box<dyn Iterator<Item = Chunk> + Send + '_> {
         self.stopped.store(false, Ordering::SeqCst);
         // Streams ACP stdout chunks once the subprocess is wired up;
         // today there is nothing to stream yet, so terminate immediately.
@@ -478,7 +484,10 @@ mod tests {
     #[test]
     fn anchor_display_matches_panel_chip() {
         let line = Anchor::for_line("output.rs", 121, "fn floor_char_boundary(s:…");
-        assert_eq!(format!("{line}"), "output.rs:121 fn floor_char_boundary(s:…");
+        assert_eq!(
+            format!("{line}"),
+            "output.rs:121 fn floor_char_boundary(s:…"
+        );
         let hunk = Anchor::for_hunk("regex.rs", "h9", 74);
         assert_eq!(format!("{hunk}"), "regex.rs · hunk at 74");
     }
