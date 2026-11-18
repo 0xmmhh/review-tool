@@ -3,8 +3,9 @@ use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
 use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
-    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, rgba,
+    prelude::*, px, relative, rgb, rgba,
 };
+use shell::theme::scale;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme, parse_key};
 use std::collections::{HashMap, HashSet};
 
@@ -268,10 +269,10 @@ impl Root {
             .px_1p5()
             .rounded(px(5.))
             .border_1()
-            .border_color(rgb(self.theme.card_border))
+            .border_color(rgba(self.theme.colors.hairline_strong))
             .bg(rgba(0xffffff14))
             .text_xs()
-            .text_color(rgb(self.theme.text_muted))
+            .text_color(rgb(self.theme.colors.muted))
             .child(s.to_string())
     }
 
@@ -286,10 +287,10 @@ impl Root {
 
     fn card(&self) -> gpui::Div {
         div()
-            .rounded(px(self.theme.radius_px as f32))
-            .bg(rgb(self.theme.card_fill))
+            .rounded(px(scale::RADIUS_2XL))
+            .bg(rgb(self.theme.colors.surface))
             .border_1()
-            .border_color(rgb(self.theme.card_border))
+            .border_color(rgba(self.theme.colors.hairline_strong))
     }
 
     fn files_changed(&self) -> usize {
@@ -297,7 +298,7 @@ impl Root {
     }
 
     fn render_queue(&self) -> gpui::Div {
-        let t = self.theme;
+        let t = &self.theme;
         let s = &self.s;
         let empty = s.hunks.is_empty();
         div()
@@ -325,7 +326,7 @@ impl Root {
                             )
                             .child(
                                 div()
-                                    .text_color(rgb(t.text_muted))
+                                    .text_color(rgb(t.colors.muted))
                                     .child(format!("{} local review · {}", s.repo_name, s.target)),
                             ),
                     )
@@ -336,9 +337,9 @@ impl Root {
                             .px_2()
                             .pt_3()
                             .text_xs()
-                            .text_color(rgb(t.text_muted))
+                            .text_color(rgb(t.colors.muted))
                             .child("LOCAL CHANGES")
-                            .child(div().text_color(rgb(t.accent_blue)).child("1")),
+                            .child(div().text_color(rgb(t.colors.brand)).child("1")),
                     )
                     .child(
                         div()
@@ -350,16 +351,16 @@ impl Root {
                             .rounded(px(10.))
                             .bg(rgba(0xffffff12))
                             .border_1()
-                            .border_color(rgb(t.card_border))
+                            .border_color(rgba(t.colors.hairline_strong))
                             .child(
                                 div()
                                     .size(px(28.))
                                     .rounded_full()
-                                    .bg(rgb(t.accent_green))
+                                    .bg(rgb(t.colors.success))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_color(rgb(t.bg_deep))
+                                    .text_color(rgb(t.colors.frame))
                                     .child(
                                         s.repo_name
                                             .chars()
@@ -383,12 +384,12 @@ impl Root {
                                                     .rounded_full()
                                                     .bg(rgba(0x5b8def33))
                                                     .text_xs()
-                                                    .text_color(rgb(t.accent_blue))
+                                                    .text_color(rgb(t.colors.brand))
                                                     .child("Opened"),
                                             )
                                         },
                                     ))
-                                    .child(div().text_xs().text_color(rgb(t.text_muted)).child(
+                                    .child(div().text_xs().text_color(rgb(t.colors.muted)).child(
                                         if empty {
                                             "no changes to review".to_string()
                                         } else {
@@ -410,9 +411,9 @@ impl Root {
                             .px_3()
                             .py_2()
                             .rounded_full()
-                            .bg(rgb(t.card_fill))
+                            .bg(rgb(t.colors.surface))
                             .text_xs()
-                            .text_color(rgb(t.text_muted))
+                            .text_color(rgb(t.colors.muted))
                             .child(self.hint("↵", "review"))
                             .child(self.hint("?", "all keys"))
                             .child(self.hint("Q", "quit")),
@@ -421,7 +422,7 @@ impl Root {
     }
 
     fn render_description(&self) -> gpui::Div {
-        let t = self.theme;
+        let t = &self.theme;
         let s = &self.s;
         div()
             .flex()
@@ -442,7 +443,7 @@ impl Root {
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(s.branch.clone()),
                     )
-                    .child(div().text_color(rgb(t.text_muted)).child(format!(
+                    .child(div().text_color(rgb(t.colors.muted)).child(format!(
                         "{} · {}",
                         s.repo.display(),
                         s.target
@@ -454,13 +455,13 @@ impl Root {
                                 .gap_3()
                                 .child(
                                     div()
-                                        .text_color(rgb(t.accent_blue))
+                                        .text_color(rgb(t.colors.brand))
                                         .child(format!("{}", i + 1)),
                                 )
                                 .child(st.title.clone())
                                 .child(
                                     div()
-                                        .text_color(rgb(t.text_muted))
+                                        .text_color(rgb(t.colors.muted))
                                         .child(format!("{} hunks", st.hunks.len())),
                                 )
                         }),
@@ -472,7 +473,7 @@ impl Root {
                             .justify_between()
                             .items_center()
                             .child(
-                                div().text_color(rgb(t.text_primary)).child(format!(
+                                div().text_color(rgb(t.colors.ink)).child(format!(
                                     "Planned {} steps (one per file)",
                                     s.steps.len()
                                 )),
@@ -484,7 +485,7 @@ impl Root {
                                     .px_3()
                                     .py_1()
                                     .rounded_full()
-                                    .bg(rgb(t.accent_blue))
+                                    .bg(rgb(t.colors.brand))
                                     .child("→ Start the review")
                                     .child(self.keycap("↵")),
                             ),
@@ -493,7 +494,7 @@ impl Root {
     }
 
     fn render_sidebar(&self, tab: Tab, step: usize) -> gpui::Div {
-        let t = self.theme;
+        let t = &self.theme;
         let prog = self.progress();
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
             div()
@@ -510,7 +511,7 @@ impl Root {
                     None => x.label().to_string(),
                 })
                 .when(x == Tab::Verdict, |d| {
-                    d.child(div().text_color(rgb(t.text_muted)).child(prog.short()))
+                    d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
                 })
         });
         div()
@@ -523,7 +524,7 @@ impl Root {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(t.text_muted))
+                    .text_color(rgb(t.colors.muted))
                     .child(self.nav.back_label()),
             )
             .child(
@@ -533,7 +534,7 @@ impl Root {
                     .items_center()
                     .child(
                         div()
-                            .text_color(rgb(t.text_muted))
+                            .text_color(rgb(t.colors.muted))
                             .child(self.s.repo_name.clone()),
                     )
                     .child(
@@ -541,7 +542,7 @@ impl Root {
                             .px_2()
                             .rounded_full()
                             .bg(rgba(0x3ecf6e33))
-                            .text_color(rgb(t.accent_green))
+                            .text_color(rgb(t.colors.success))
                             .text_xs()
                             .child("Local"),
                     ),
@@ -566,7 +567,7 @@ impl Root {
                     .flex()
                     .justify_between()
                     .text_xs()
-                    .text_color(rgb(t.text_muted))
+                    .text_color(rgb(t.colors.muted))
                     .child(format!("{} STEPS", self.s.steps.len()))
                     .child(prog.counter()),
             )
@@ -581,7 +582,7 @@ impl Root {
                             .h_full()
                             .w(relative(prog.fraction() as f32))
                             .rounded_full()
-                            .bg(rgb(t.accent_green)),
+                            .bg(rgb(t.colors.success)),
                     ),
             )
             .child(
@@ -606,9 +607,9 @@ impl Root {
                             .p_2()
                             .rounded(px(10.))
                             .when(cur, |d| {
-                                d.bg(rgb(t.card_fill))
+                                d.bg(rgb(t.colors.surface))
                                     .border_1()
-                                    .border_color(rgb(t.card_border))
+                                    .border_color(rgba(t.colors.hairline_strong))
                             })
                             .child(
                                 div()
@@ -618,9 +619,9 @@ impl Root {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .when(cur, |d| d.bg(rgb(t.accent_blue)))
+                                    .when(cur, |d| d.bg(rgb(t.colors.brand)))
                                     .when(done == total && total > 0, |d| {
-                                        d.text_color(rgb(t.accent_green))
+                                        d.text_color(rgb(t.colors.success))
                                     })
                                     .child(if done == total && total > 0 {
                                         "✓".to_string()
@@ -638,7 +639,7 @@ impl Root {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(t.text_muted))
+                                            .text_color(rgb(t.colors.muted))
                                             .child(format!("{file} · {done}/{total}")),
                                     ),
                             )
@@ -650,14 +651,14 @@ impl Root {
                     .gap_2()
                     .items_center()
                     .text_xs()
-                    .text_color(rgb(t.text_muted))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent_green)))
+                    .text_color(rgb(t.colors.muted))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.colors.success)))
                     .child(format!("From {}", self.s.repo.display())),
             )
     }
 
     fn render_changes(&self, step: usize) -> gpui::Div {
-        let t = self.theme;
+        let t = &self.theme;
         let Some(st) = self.s.steps.get(step) else {
             return self
                 .card()
@@ -689,7 +690,7 @@ impl Root {
                 .category(k)
                 .filter(|_| !self.unfolded.contains(&h.id));
             diffview::hunk_card(
-                &t,
+                t,
                 h,
                 &Card {
                     scope: &scope,
@@ -724,7 +725,7 @@ impl Root {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(t.accent_blue))
+                                    .text_color(rgb(t.colors.brand))
                                     .child(format!(
                                         "STEP {} OF {}",
                                         step + 1,
@@ -739,7 +740,7 @@ impl Root {
                             )
                             .child(
                                 div()
-                                    .text_color(rgb(t.text_muted))
+                                    .text_color(rgb(t.colors.muted))
                                     .child(st.instruction.clone()),
                             ),
                     )
@@ -752,9 +753,9 @@ impl Root {
                             .child(
                                 div()
                                     .text_color(if done == total {
-                                        rgb(t.accent_green)
+                                        rgb(t.colors.success)
                                     } else {
-                                        rgb(t.text_muted)
+                                        rgb(t.colors.muted)
                                     })
                                     .child(if done == total {
                                         format!("{done} of {total} · all good")
@@ -768,7 +769,7 @@ impl Root {
                                         .mt_1()
                                         .px_3()
                                         .rounded_full()
-                                        .bg(rgb(t.accent_blue))
+                                        .bg(rgb(t.colors.brand))
                                         .child("→ Next step ^J"),
                                 )
                             }),
@@ -789,7 +790,7 @@ impl Root {
     }
 
     fn render_verdict(&self) -> gpui::Div {
-        let t = self.theme;
+        let t = &self.theme;
         let p = self.progress();
         let c = self.coverage();
         let bar = |label: &str, n: u64, color: u32| {
@@ -800,7 +801,7 @@ impl Root {
                 .child(
                     div()
                         .w(px(90.))
-                        .text_color(rgb(t.text_muted))
+                        .text_color(rgb(t.colors.muted))
                         .child(label.to_string()),
                 )
                 .child(
@@ -840,11 +841,11 @@ impl Root {
             )
             .child(
                 div()
-                    .text_color(rgb(t.text_muted))
+                    .text_color(rgb(t.colors.muted))
                     .child(format!("{}% of changed lines covered", c.seen_percent())),
             )
-            .child(bar("Looks good", c.good_lines, t.accent_green))
-            .child(bar("Not seen", c.unseen_lines, t.accent_orange))
+            .child(bar("Looks good", c.good_lines, t.colors.success))
+            .child(bar("Not seen", c.unseen_lines, t.colors.note_fg))
             .child(
                 div()
                     .flex()
@@ -859,9 +860,9 @@ impl Root {
                             .child(
                                 div()
                                     .text_color(if d == n {
-                                        rgb(t.accent_green)
+                                        rgb(t.colors.success)
                                     } else {
-                                        rgb(t.text_muted)
+                                        rgb(t.colors.muted)
                                     })
                                     .child(format!("{d}/{n}")),
                             )
@@ -870,14 +871,14 @@ impl Root {
     }
 
     fn render_workspace(&self, tab: Tab) -> gpui::Div {
-        let t = self.theme;
+        let t = &self.theme;
         let step = self.nav.step;
         let main = match tab {
             Tab::Changes => self.render_changes(step),
             Tab::Conversation => self
                 .card()
                 .p_4()
-                .text_color(rgb(t.text_muted))
+                .text_color(rgb(t.colors.muted))
                 .child("Conversation needs a GitHub PR — not part of the local MVP."),
             Tab::Verdict => self.render_verdict(),
         };
@@ -941,7 +942,7 @@ impl Focusable for Root {
 
 impl Render for Root {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
+        let t = &self.theme;
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(),
             Screen::Description { .. } => self.render_description(),
@@ -953,13 +954,9 @@ impl Render for Root {
             .on_key_down(cx.listener(|this, ev, _w, cx| this.on_key(ev, cx)))
             .size_full()
             .relative()
-            // Indigo base with a faint teal glow on the right edge ("aurora").
-            .bg(linear_gradient(
-                100.,
-                linear_color_stop(rgb(t.bg_deep), 0.),
-                linear_color_stop(rgb(0x123a44), 1.),
-            ))
-            .text_color(rgb(t.text_primary))
+            // Flat 1git backdrop; the workspace lays its own surfaces on top.
+            .bg(rgb(t.colors.frame))
+            .text_color(rgb(t.colors.ink))
             .child(body)
             .when(self.help, |d| d.child(self.render_help()))
     }
