@@ -1,0 +1,80 @@
+# Task index
+
+Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
+
+Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Reviewer prompt: `../review-tool-handoff/roles/opus-review.md`.
+
+## Wave 1: ready now
+
+| ID | Title | Milestone | Depends on | Risk | Size | Status |
+|---|---|---|---|---|---|---|
+| T-001 | Workspace hygiene + `scripts/check.sh` | M0 | — | low | S | ready |
+| T-002 | 1git theme tokens in `shell::theme` | M0 | T-001 | low | M | ready |
+| T-007 | Modal keymap engine with sequences | M0 | T-001 | medium | M | ready |
+| T-020 | GitHub queue + PR detail via `gh` | M1 | T-001 | medium | M | ready |
+| T-003 | Migrate UI to gpui-pre + gpui-component | M0 | T-001, T-002 | high | M | ready |
+| T-010 | Tree-sitter languages, highlighting, line tokens | M2 | T-002 | high | M | ready |
+
+**Order and parallelism:**
+1. Run **T-001 alone first**. Every card's gate script comes from it.
+2. Then **T-002, T-007, T-020 in parallel**, each in its own git worktree. They touch disjoint files: `shell/theme.rs` + `ui`, `shell/keys.rs` + `shell/keymap.rs`, and `git/github.rs`. The only shared file is `shell/src/lib.rs`: T-002 and T-007 each add one line there. Merge T-002 first; T-007 then resolves a trivial conflict.
+3. After T-002 is merged: **T-003 and T-010 in parallel** (`ui` vs. `diff`).
+
+## Later waves: cards written after wave 1 review
+
+| ID | Title | Milestone | Depends on | Risk |
+|---|---|---|---|---|
+| T-004 | App chrome: title-bar tabs, icon rail, content surface, frame + grain | M0 | T-003 | medium |
+| T-005 | Base components: keycap chip, mnemonic label, section label, buttons, list row, floating glass bar, tooltip | M0 | T-003 | low |
+| T-006 | Wire keymap engine into UI (modes, timer tick, `?` cheat sheet overlay) | M0 | T-003, T-007 | medium |
+| T-011 | Enclosing scope detection (tree-sitter node kinds per language) | M2 | T-010 | high |
+| T-012 | Token-level diff spans from tree-sitter tokens | M2 | T-010 | medium |
+| T-013 | HunkId re-match after PR update (D7) | M2 | T-001 | medium |
+| T-014 | Function-context rule on real files (`hunk_context`) + `fffExtension` fixture | M2 | T-011 | high |
+| T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium |
+| T-021 | Local checkout for PR head + `FileCache` + PR diff (merge-base) | M1 | T-020 | medium |
+| T-022 | Disk cache for queue/detail JSON + background refresh contract | M1 | T-020 | low |
+| T-023 | Conversation timeline + reply | M1 | T-020 | medium |
+| T-030 | `model` crate: rows, cursor, steps, approvals (ReviewModel) | M3 | T-012, T-014, T-015 | high |
+| T-031 | Diff row renderer over `model::Row` with `list()` virtualization | M3 | T-030, T-004, T-005 | high |
+| T-032 | Cursor, visual line mode, yank in UI | M3 | T-031, T-006 | medium |
+| T-033 | Hunk states: collapsed category, approved row, focus border, dim after focus | M3 | T-031 | medium |
+| T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low |
+| T-041 | Seen-line tracking + coverage | M4 | T-031 | medium |
+| T-050 | Review queue screen (1git home-list style) | M5 | T-005, T-020, T-022 | low |
+| T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium |
+| T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low |
+| T-061 | Step header card + step navigation | M6 | T-060 | low |
+| T-062 | Conversation tab UI | M6 | T-023, T-060 | medium |
+| T-070 | ACP client thread (`spawn_agent`) | M7 | T-001 | high |
+| T-071 | Plan prompt, validation, repair, cache | M7 | T-070 | high |
+| T-072 | Inline agent notes | M7 | T-033, T-071 | low |
+| T-073 | Ask panel: dock, context chip, streaming answer, tool log | M7 | T-070, T-032 | medium |
+| T-080 | Inline comment composer + pending review | M8 | T-032 | medium |
+| T-081 | Verdict screen (coverage donut, CI card, verdict text) | M8 | T-041, T-061 | medium |
+| T-082 | Submit review + "Copy for an agent" | M8 | T-080, T-081 | medium |
+| T-090 | Settings UI | M9 | T-040, T-005 | low |
+| T-091 | Error toasts, empty and loading states | M9 | T-050 | low |
+| T-092 | Performance pass on a 10k-line diff | M9 | T-031 | medium |
+| T-093 | Release build + app bundle | M9 | all | medium |
+
+## Coverage of `PROMPT.md` §7 acceptance checklist
+
+| §7 item | Cards |
+|---|---|
+| Queue screen | T-020, T-022, T-050 |
+| Description screen + Start bar | T-051 |
+| Workspace sidebar, step header | T-060, T-061 |
+| Hunk cards, dual numbers, intra-line, syntax + scope label, `[`/`]`, collapsed category, dim | T-010, T-011, T-012, T-015, T-031, T-033 |
+| Vim cursor, j/k, ⌃D/⌃U, visual line + yank | T-007, T-006, T-032 |
+| `l` / `u`, progress everywhere | T-030, T-033, T-060 |
+| Inline comment composer | T-080 |
+| Inline agent notes | T-072 |
+| Agent chat panel | T-070, T-073 |
+| Verdict screen | T-081, T-082 |
+| Persistence, plan cache, PR updates | T-013, T-040, T-071 |
+| Per-file cards, gap separators, dimmed expansion | T-015, T-031 |
+| Function context / scope row | T-011, T-014 |
+| Jump back to changes, re-collapse | T-007, T-015 |
+| Token diff, no `@@` | T-012, T-031 |
+| 1git look | T-002, T-004, T-005 |
