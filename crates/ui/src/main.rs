@@ -5,9 +5,7 @@ mod session;
 mod syntax;
 mod view;
 
-use gpui::{
-    App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size,
-};
+use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() {
     Application::new().run(|cx: &mut App| {
@@ -42,7 +40,11 @@ fn load_session() -> session::Session {
             eprintln!("review: {e}");
             std::process::exit(2);
         });
-        eprintln!("review: sandbox at {}{}", repo.display(), if reset { " (reset)" } else { "" });
+        eprintln!(
+            "review: sandbox at {}{}",
+            repo.display(),
+            if reset { " (reset)" } else { "" }
+        );
         return session::Session::load(&repo, None).unwrap_or_else(|e| {
             eprintln!("review: {e}");
             std::process::exit(2);

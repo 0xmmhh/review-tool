@@ -255,11 +255,7 @@ impl<R: Runner> LocalGit<R> {
 
     /// Ensure the repo is cloned, the PR head is fetched, and a detached
     /// worktree at the head SHA exists. Returns the worktree path.
-    pub fn ensure_checkout(
-        &self,
-        workspace_root: &Path,
-        pr: &PrRef,
-    ) -> Result<PathBuf, GitError> {
+    pub fn ensure_checkout(&self, workspace_root: &Path, pr: &PrRef) -> Result<PathBuf, GitError> {
         let repo_dir = self.repo_dir(workspace_root, pr);
         if !repo_dir.join(".git").exists() {
             let url = pr.repo_url();
@@ -287,10 +283,7 @@ impl<R: Runner> LocalGit<R> {
 
     /// Raw unified patch of the PR head vs its merge base (feeds M-diff).
     pub fn fetch_patch(&self, repo_dir: &Path, base: &str, head: &str) -> Result<String, GitError> {
-        self.git(
-            &["diff", "--unified=3", base, head, "--"],
-            Some(repo_dir),
-        )
+        self.git(&["diff", "--unified=3", base, head, "--"], Some(repo_dir))
     }
 }
 
@@ -544,7 +537,9 @@ pub fn resolve_verdict(
     if is_own_pr && verdict == Verdict::Approve {
         (
             EffectiveVerdict::Comment,
-            Some("This is your own pull request, so GitHub takes a comment from you but no approval."),
+            Some(
+                "This is your own pull request, so GitHub takes a comment from you but no approval.",
+            ),
         )
     } else {
         let effective = match verdict {
@@ -591,10 +586,7 @@ impl<R: Runner> GithubRest<R> {
 
     fn api(&self, endpoint: &str, fields: &[(&str, &str)]) -> Result<String, GitError> {
         let mut args = vec!["api", endpoint];
-        let owned: Vec<String> = fields
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
+        let owned: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let refs: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
         args.extend(refs);
         self.runner.run("gh", &args, None, None)
@@ -673,11 +665,7 @@ impl<R: Runner> GithubRest<R> {
     }
 
     /// Post one inline comment immediately ("Comment now" path).
-    pub fn post_inline_comment(
-        &self,
-        pr: &PrRef,
-        comment: &ReviewComment,
-    ) -> Result<(), GitError> {
+    pub fn post_inline_comment(&self, pr: &PrRef, comment: &ReviewComment) -> Result<(), GitError> {
         let endpoint = format!(
             "repos/{}/{}/pulls/{}/comments",
             pr.owner, pr.repo, pr.number
@@ -730,10 +718,8 @@ mod tests {
 
     #[test]
     fn ensure_checkout_clones_fetches_and_adds_worktree() {
-        let missing_root = std::env::temp_dir().join(format!(
-            "triag-test-{}-missing",
-            std::process::id()
-        ));
+        let missing_root =
+            std::env::temp_dir().join(format!("triag-test-{}-missing", std::process::id()));
         let _ = std::fs::remove_dir_all(&missing_root);
         let git = LocalGit::new(
             FakeRunner::new()
@@ -748,9 +734,11 @@ mod tests {
         let progs: Vec<&str> = calls.iter().map(|(p, _)| p.as_str()).collect();
         assert!(progs.contains(&"git"));
         assert!(calls.iter().any(|(_, a)| a.iter().any(|s| s == "clone")));
-        assert!(calls
-            .iter()
-            .any(|(_, a)| a.iter().any(|s| s == "refs/pull/1013/head")));
+        assert!(
+            calls
+                .iter()
+                .any(|(_, a)| a.iter().any(|s| s == "refs/pull/1013/head"))
+        );
     }
 
     #[test]
@@ -776,8 +764,7 @@ mod tests {
 
     #[test]
     fn approvals_survive_refetch_only_for_unchanged_hunks() {
-        let prev: HashSet<HunkId> =
-            ["a".to_string(), "b".to_string()].into_iter().collect();
+        let prev: HashSet<HunkId> = ["a".to_string(), "b".to_string()].into_iter().collect();
         let current = vec!["b".to_string(), "c".to_string()];
         let kept = retain_approvals(&prev, &current);
         assert_eq!(kept, ["b".to_string()].into_iter().collect());
@@ -849,7 +836,10 @@ mod tests {
             rfc3339_diff_secs("2026-01-01T00:00:00Z", "2026-01-01T00:05:47Z"),
             Some(347)
         );
-        assert_eq!(rfc3339_diff_secs("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            rfc3339_diff_secs("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+            Some(0)
+        );
         assert_eq!(rfc3339_diff_secs("bad", "2026-01-01T00:00:00Z"), None);
         assert_eq!(
             rfc3339_diff_secs("2026-01-01T00:01:00Z", "2026-01-01T00:00:00Z"),

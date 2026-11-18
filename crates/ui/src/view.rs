@@ -58,7 +58,10 @@ impl Root {
             self.nav.open_pr(0);
         }
         self.nav.start_review(self.s.steps.len());
-        self.nav.step = self.s.saved_step().min(self.s.steps.len().saturating_sub(1));
+        self.nav.step = self
+            .s
+            .saved_step()
+            .min(self.s.steps.len().saturating_sub(1));
         self.reset_cursor();
     }
 
@@ -78,7 +81,11 @@ impl Root {
             "space" => "space".into(),
             _ => {
                 let c = k.key_char.clone().unwrap_or_else(|| key.to_string());
-                if k.modifiers.shift && c.len() == 1 { c.to_uppercase() } else { c }
+                if k.modifiers.shift && c.len() == 1 {
+                    c.to_uppercase()
+                } else {
+                    c
+                }
             }
         }
     }
@@ -128,7 +135,9 @@ impl Root {
             KeyAction::LoadFunction => self.expand_current(None),
             KeyAction::ToggleFold => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
-                    if !self.unfolded.remove(&id) { self.unfolded.insert(id); }
+                    if !self.unfolded.remove(&id) {
+                        self.unfolded.insert(id);
+                    }
                 }
             }
             KeyAction::MoveDown => self.move_cursor(1),
@@ -153,11 +162,16 @@ impl Root {
     }
 
     fn step_hunks(&self) -> &[usize] {
-        self.s.steps.get(self.nav.step).map_or(&[], |s| s.hunks.as_slice())
+        self.s
+            .steps
+            .get(self.nav.step)
+            .map_or(&[], |s| s.hunks.as_slice())
     }
 
     fn current_hunk(&self) -> Option<&Hunk> {
-        self.step_hunks().get(self.hunk_cur).map(|&i| &self.s.hunks[i])
+        self.step_hunks()
+            .get(self.hunk_cur)
+            .map(|&i| &self.s.hunks[i])
     }
 
     /// `[` / `\` reveal `n` lines above the focused hunk; `{` (None) reveals everything hidden.
@@ -166,7 +180,8 @@ impl Root {
         let (id, start) = (h.id.clone(), h.new.start);
         let max = start.saturating_sub(1);
         let cur = self.expand.get(&id).copied().unwrap_or(0);
-        self.expand.insert(id, n.map_or(max, |n| (cur + n).min(max)));
+        self.expand
+            .insert(id, n.map_or(max, |n| (cur + n).min(max)));
     }
 
     fn reset_cursor(&mut self) {
@@ -184,7 +199,9 @@ impl Root {
             self.line_cur = next as usize;
         } else if next < 0 && self.hunk_cur > 0 {
             self.hunk_cur -= 1;
-            self.line_cur = self.current_hunk().map_or(0, |h| h.lines.len().saturating_sub(1));
+            self.line_cur = self
+                .current_hunk()
+                .map_or(0, |h| h.lines.len().saturating_sub(1));
         } else if next >= n as isize && self.hunk_cur + 1 < self.step_hunks().len() {
             self.hunk_cur += 1;
             self.line_cur = 0;
@@ -192,10 +209,15 @@ impl Root {
     }
 
     fn approve_current(&mut self) {
-        let Some(id) = self.current_hunk().map(|h| h.id.clone()) else { return };
+        let Some(id) = self.current_hunk().map(|h| h.id.clone()) else {
+            return;
+        };
         self.s.set_approved(&id, true);
         self.approved.insert(id);
-        let next = self.step_hunks().iter().position(|&k| !self.approved.contains(&self.s.hunks[k].id));
+        let next = self
+            .step_hunks()
+            .iter()
+            .position(|&k| !self.approved.contains(&self.s.hunks[k].id));
         if let Some(i) = next {
             self.hunk_cur = i;
             self.line_cur = 0;
@@ -212,7 +234,10 @@ impl Root {
 
     fn step_done(&self, i: usize) -> (u32, u32) {
         let hs = self.s.steps.get(i).map_or(&[][..], |s| s.hunks.as_slice());
-        let done = hs.iter().filter(|&&k| self.approved.contains(&self.s.hunks[k].id)).count();
+        let done = hs
+            .iter()
+            .filter(|&&k| self.approved.contains(&self.s.hunks[k].id))
+            .count();
         (done as u32, hs.len() as u32)
     }
 
@@ -220,10 +245,22 @@ impl Root {
     fn coverage(&self) -> Coverage {
         let (mut good, mut unseen) = (0u64, 0u64);
         for h in &self.s.hunks {
-            let n = h.lines.iter().filter(|l| l.kind != LineKind::Context).count() as u64;
-            if self.approved.contains(&h.id) { good += n } else { unseen += n }
+            let n = h
+                .lines
+                .iter()
+                .filter(|l| l.kind != LineKind::Context)
+                .count() as u64;
+            if self.approved.contains(&h.id) {
+                good += n
+            } else {
+                unseen += n
+            }
         }
-        Coverage { good_lines: good, read_lines: 0, unseen_lines: unseen }
+        Coverage {
+            good_lines: good,
+            read_lines: 0,
+            unseen_lines: unseen,
+        }
     }
 
     fn keycap(&self, s: &str) -> impl IntoElement {
@@ -239,7 +276,12 @@ impl Root {
     }
 
     fn hint(&self, cap: &str, label: &str) -> impl IntoElement {
-        div().flex().gap_1p5().items_center().child(self.keycap(cap)).child(label.to_string())
+        div()
+            .flex()
+            .gap_1p5()
+            .items_center()
+            .child(self.keycap(cap))
+            .child(label.to_string())
     }
 
     fn card(&self) -> gpui::Div {
@@ -258,126 +300,492 @@ impl Root {
         let t = self.theme;
         let s = &self.s;
         let empty = s.hunks.is_empty();
-        div().flex().flex_col().items_center().size_full().pt_8().child(
-            div().w(px(800.)).flex().flex_col().gap_2()
-                .child(self.card().p_4().flex().flex_col()
-                    .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child("Review queue"))
-                    .child(div().text_color(rgb(t.text_muted)).child(format!("{} local review · {}", s.repo_name, s.target))))
-                .child(div().flex().gap_2().px_2().pt_3().text_xs().text_color(rgb(t.text_muted))
-                    .child("LOCAL CHANGES").child(div().text_color(rgb(t.accent_blue)).child("1")))
-                .child(div().flex().items_center().gap_3().px_3().py_2().rounded(px(10.))
-                    .bg(rgba(0xffffff12)).border_1().border_color(rgb(t.card_border))
-                    .child(div().size(px(28.)).rounded_full().bg(rgb(t.accent_green)).flex().items_center().justify_center()
-                        .text_color(rgb(t.bg_deep)).child(s.repo_name.chars().next().unwrap_or('?').to_uppercase().to_string()))
-                    .child(div().flex_1().flex().flex_col()
-                        .child(div().flex().gap_2().child(s.branch.clone())
-                            .when(self.progress().approved > 0, |d| d.child(
-                                div().px_2().rounded_full().bg(rgba(0x5b8def33)).text_xs().text_color(rgb(t.accent_blue)).child("Opened"))))
-                        .child(div().text_xs().text_color(rgb(t.text_muted)).child(if empty {
-                            "no changes to review".to_string()
-                        } else {
-                            format!("{} hunks in {} files · {}", s.hunks.len(), self.files_changed(), self.progress().counter())
-                        }))))
-                .child(div().mt_4().flex().gap_4().px_3().py_2().rounded_full().bg(rgb(t.card_fill))
-                    .text_xs().text_color(rgb(t.text_muted))
-                    .child(self.hint("↵", "review")).child(self.hint("?", "all keys")).child(self.hint("Q", "quit"))),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .size_full()
+            .pt_8()
+            .child(
+                div()
+                    .w(px(800.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        self.card()
+                            .p_4()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child("Review queue"),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(t.text_muted))
+                                    .child(format!("{} local review · {}", s.repo_name, s.target)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .px_2()
+                            .pt_3()
+                            .text_xs()
+                            .text_color(rgb(t.text_muted))
+                            .child("LOCAL CHANGES")
+                            .child(div().text_color(rgb(t.accent_blue)).child("1")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(10.))
+                            .bg(rgba(0xffffff12))
+                            .border_1()
+                            .border_color(rgb(t.card_border))
+                            .child(
+                                div()
+                                    .size(px(28.))
+                                    .rounded_full()
+                                    .bg(rgb(t.accent_green))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(t.bg_deep))
+                                    .child(
+                                        s.repo_name
+                                            .chars()
+                                            .next()
+                                            .unwrap_or('?')
+                                            .to_uppercase()
+                                            .to_string(),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().flex().gap_2().child(s.branch.clone()).when(
+                                        self.progress().approved > 0,
+                                        |d| {
+                                            d.child(
+                                                div()
+                                                    .px_2()
+                                                    .rounded_full()
+                                                    .bg(rgba(0x5b8def33))
+                                                    .text_xs()
+                                                    .text_color(rgb(t.accent_blue))
+                                                    .child("Opened"),
+                                            )
+                                        },
+                                    ))
+                                    .child(div().text_xs().text_color(rgb(t.text_muted)).child(
+                                        if empty {
+                                            "no changes to review".to_string()
+                                        } else {
+                                            format!(
+                                                "{} hunks in {} files · {}",
+                                                s.hunks.len(),
+                                                self.files_changed(),
+                                                self.progress().counter()
+                                            )
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt_4()
+                            .flex()
+                            .gap_4()
+                            .px_3()
+                            .py_2()
+                            .rounded_full()
+                            .bg(rgb(t.card_fill))
+                            .text_xs()
+                            .text_color(rgb(t.text_muted))
+                            .child(self.hint("↵", "review"))
+                            .child(self.hint("?", "all keys"))
+                            .child(self.hint("Q", "quit")),
+                    ),
+            )
     }
 
     fn render_description(&self) -> gpui::Div {
         let t = self.theme;
         let s = &self.s;
-        div().flex().flex_col().items_center().size_full().pt_8().child(
-            self.card().w(px(840.)).p_6().flex().flex_col().gap_3()
-                .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(s.branch.clone()))
-                .child(div().text_color(rgb(t.text_muted)).child(format!("{} · {}", s.repo.display(), s.target)))
-                .child(div().flex().flex_col().gap_1().children(s.steps.iter().enumerate().map(|(i, st)| {
-                    div().flex().gap_3().child(div().text_color(rgb(t.accent_blue)).child(format!("{}", i + 1)))
-                        .child(st.title.clone()).child(div().text_color(rgb(t.text_muted)).child(format!("{} hunks", st.hunks.len())))
-                })))
-                .child(div().mt_4().flex().justify_between().items_center()
-                    .child(div().text_color(rgb(t.text_primary)).child(format!("Planned {} steps (one per file)", s.steps.len())))
-                    .child(div().flex().gap_2().px_3().py_1().rounded_full().bg(rgb(t.accent_blue))
-                        .child("→ Start the review").child(self.keycap("↵")))),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .size_full()
+            .pt_8()
+            .child(
+                self.card()
+                    .w(px(840.))
+                    .p_6()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(s.branch.clone()),
+                    )
+                    .child(div().text_color(rgb(t.text_muted)).child(format!(
+                        "{} · {}",
+                        s.repo.display(),
+                        s.target
+                    )))
+                    .child(div().flex().flex_col().gap_1().children(
+                        s.steps.iter().enumerate().map(|(i, st)| {
+                            div()
+                                .flex()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_color(rgb(t.accent_blue))
+                                        .child(format!("{}", i + 1)),
+                                )
+                                .child(st.title.clone())
+                                .child(
+                                    div()
+                                        .text_color(rgb(t.text_muted))
+                                        .child(format!("{} hunks", st.hunks.len())),
+                                )
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .mt_4()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                div().text_color(rgb(t.text_primary)).child(format!(
+                                    "Planned {} steps (one per file)",
+                                    s.steps.len()
+                                )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(rgb(t.accent_blue))
+                                    .child("→ Start the review")
+                                    .child(self.keycap("↵")),
+                            ),
+                    ),
+            )
     }
 
     fn render_sidebar(&self, tab: Tab, step: usize) -> gpui::Div {
         let t = self.theme;
         let prog = self.progress();
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
-            div().flex_1().flex().gap_1().justify_center().py_1().rounded(px(8.))
+            div()
+                .flex_1()
+                .flex()
+                .gap_1()
+                .justify_center()
+                .py_1()
+                .rounded(px(8.))
                 .when(x == tab, |d| d.bg(rgba(0xffffff1a)))
                 .when_some(x.keycap(), |d, c| d.child(self.keycap(&c.to_string())))
-                .child(match x.keycap() { Some(_) => x.label()[1..].to_string(), None => x.label().to_string() })
-                .when(x == Tab::Verdict, |d| d.child(div().text_color(rgb(t.text_muted)).child(prog.short())))
+                .child(match x.keycap() {
+                    Some(_) => x.label()[1..].to_string(),
+                    None => x.label().to_string(),
+                })
+                .when(x == Tab::Verdict, |d| {
+                    d.child(div().text_color(rgb(t.text_muted)).child(prog.short()))
+                })
         });
-        div().w(px(360.)).h_full().flex().flex_col().gap_3().p_4()
-            .child(div().text_xs().text_color(rgb(t.text_muted)).child(self.nav.back_label()))
-            .child(div().flex().gap_2().items_center()
-                .child(div().text_color(rgb(t.text_muted)).child(self.s.repo_name.clone()))
-                .child(div().px_2().rounded_full().bg(rgba(0x3ecf6e33)).text_color(rgb(t.accent_green)).text_xs().child("Local")))
-            .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child(self.s.branch.clone()))
-            .child(div().flex().gap_1().p_1().rounded(px(10.)).bg(rgba(0xffffff0d)).children(tabs))
-            .child(div().flex().justify_between().text_xs().text_color(rgb(t.text_muted))
-                .child(format!("{} STEPS", self.s.steps.len())).child(prog.counter()))
-            .child(div().h(px(3.)).w_full().rounded_full().bg(rgba(0xffffff14))
-                .child(div().h_full().w(relative(prog.fraction() as f32)).rounded_full().bg(rgb(t.accent_green))))
-            .child(div().id("steps").flex_1().overflow_y_scroll().flex().flex_col().gap_1()
-                .children(self.s.steps.iter().enumerate().map(|(i, st)| {
-                    let cur = i == step;
-                    let (done, total) = self.step_done(i);
-                    let file = st.hunks.first().map(|&k| self.s.hunks[k].path.clone()).unwrap_or_default();
-                    div().flex().gap_3().p_2().rounded(px(10.))
-                        .when(cur, |d| d.bg(rgb(t.card_fill)).border_1().border_color(rgb(t.card_border)))
-                        .child(div().size(px(22.)).flex_none().rounded_full().flex().items_center().justify_center()
-                            .when(cur, |d| d.bg(rgb(t.accent_blue)))
-                            .when(done == total && total > 0, |d| d.text_color(rgb(t.accent_green)))
-                            .child(if done == total && total > 0 { "✓".to_string() } else { (i + 1).to_string() }))
-                        .child(div().flex().flex_col().flex_1().min_w_0()
-                            .child(div().text_sm().child(st.title.clone()))
-                            .child(div().text_xs().text_color(rgb(t.text_muted)).child(format!("{file} · {done}/{total}"))))
-                })))
-            .child(div().flex().gap_2().items_center().text_xs().text_color(rgb(t.text_muted))
-                .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent_green)))
-                .child(format!("From {}", self.s.repo.display())))
+        div()
+            .w(px(360.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.text_muted))
+                    .child(self.nav.back_label()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_color(rgb(t.text_muted))
+                            .child(self.s.repo_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .rounded_full()
+                            .bg(rgba(0x3ecf6e33))
+                            .text_color(rgb(t.accent_green))
+                            .text_xs()
+                            .child("Local"),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(self.s.branch.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .p_1()
+                    .rounded(px(10.))
+                    .bg(rgba(0xffffff0d))
+                    .children(tabs),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(rgb(t.text_muted))
+                    .child(format!("{} STEPS", self.s.steps.len()))
+                    .child(prog.counter()),
+            )
+            .child(
+                div()
+                    .h(px(3.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(rgba(0xffffff14))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(prog.fraction() as f32))
+                            .rounded_full()
+                            .bg(rgb(t.accent_green)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("steps")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(self.s.steps.iter().enumerate().map(|(i, st)| {
+                        let cur = i == step;
+                        let (done, total) = self.step_done(i);
+                        let file = st
+                            .hunks
+                            .first()
+                            .map(|&k| self.s.hunks[k].path.clone())
+                            .unwrap_or_default();
+                        div()
+                            .flex()
+                            .gap_3()
+                            .p_2()
+                            .rounded(px(10.))
+                            .when(cur, |d| {
+                                d.bg(rgb(t.card_fill))
+                                    .border_1()
+                                    .border_color(rgb(t.card_border))
+                            })
+                            .child(
+                                div()
+                                    .size(px(22.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(cur, |d| d.bg(rgb(t.accent_blue)))
+                                    .when(done == total && total > 0, |d| {
+                                        d.text_color(rgb(t.accent_green))
+                                    })
+                                    .child(if done == total && total > 0 {
+                                        "✓".to_string()
+                                    } else {
+                                        (i + 1).to_string()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_sm().child(st.title.clone()))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(t.text_muted))
+                                            .child(format!("{file} · {done}/{total}")),
+                                    ),
+                            )
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(t.text_muted))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent_green)))
+                    .child(format!("From {}", self.s.repo.display())),
+            )
     }
 
     fn render_changes(&self, step: usize) -> gpui::Div {
         let t = self.theme;
         let Some(st) = self.s.steps.get(step) else {
-            return self.card().p_4().child("Nothing to review — the diff is empty.");
+            return self
+                .card()
+                .p_4()
+                .child("Nothing to review — the diff is empty.");
         };
         let (done, total) = self.step_done(step);
         let cards = self.step_hunks().iter().enumerate().map(|(i, &k)| {
             let h = &self.s.hunks[k];
             let file = self.s.file(&h.path);
-            let revealed = self.expand.get(&h.id).copied().unwrap_or(0).min(h.new.start.saturating_sub(1));
-            let above = (h.new.start - revealed..h.new.start).map(|n| diff::Line {
-                kind: LineKind::Context, old_no: Some(n), new_no: Some(n),
-                text: file.get(n as usize - 1).cloned().unwrap_or_default(), dim: true,
-            }).collect();
+            let revealed = self
+                .expand
+                .get(&h.id)
+                .copied()
+                .unwrap_or(0)
+                .min(h.new.start.saturating_sub(1));
+            let above = (h.new.start - revealed..h.new.start)
+                .map(|n| diff::Line {
+                    kind: LineKind::Context,
+                    old_no: Some(n),
+                    new_no: Some(n),
+                    text: file.get(n as usize - 1).cloned().unwrap_or_default(),
+                    dim: true,
+                })
+                .collect();
             let scope = self.s.scope(&h.path, h.new.start);
-            let category = self.s.category(k).filter(|_| !self.unfolded.contains(&h.id));
-            diffview::hunk_card(&t, h, &Card {
-                scope: &scope, focused: i == self.hunk_cur, cursor: self.line_cur,
-                approved: self.approved.contains(&h.id), category, above,
-                hidden_above: h.new.start.saturating_sub(1) - revealed,
-            })
+            let category = self
+                .s
+                .category(k)
+                .filter(|_| !self.unfolded.contains(&h.id));
+            diffview::hunk_card(
+                &t,
+                h,
+                &Card {
+                    scope: &scope,
+                    focused: i == self.hunk_cur,
+                    cursor: self.line_cur,
+                    approved: self.approved.contains(&h.id),
+                    category,
+                    above,
+                    hidden_above: h.new.start.saturating_sub(1) - revealed,
+                },
+            )
         });
-        div().flex().flex_col().gap_3().size_full().min_w_0()
-            .child(self.card().p_4().flex().justify_between().gap_4()
-                .child(div().flex().flex_col().gap_1().flex_1().min_w_0()
-                    .child(div().text_xs().text_color(rgb(t.accent_blue)).child(format!("STEP {} OF {}", step + 1, self.nav.total_steps)))
-                    .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child(st.title.clone()))
-                    .child(div().text_color(rgb(t.text_muted)).child(st.instruction.clone())))
-                .child(div().flex().flex_col().items_end().flex_none()
-                    .child(div().text_color(if done == total { rgb(t.accent_green) } else { rgb(t.text_muted) })
-                        .child(if done == total { format!("{done} of {total} · all good") } else { format!("{done} of {total}") }))
-                    .when(done == total && step + 1 < self.nav.total_steps, |d| d.child(
-                        div().mt_1().px_3().rounded_full().bg(rgb(t.accent_blue)).child("→ Next step ^J")))))
-            .child(div().id("diff").track_scroll(&self.scroll).flex_1().min_w_0().overflow_y_scroll()
-                .flex().flex_col().gap_3().children(cards))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .size_full()
+            .min_w_0()
+            .child(
+                self.card()
+                    .p_4()
+                    .flex()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.accent_blue))
+                                    .child(format!(
+                                        "STEP {} OF {}",
+                                        step + 1,
+                                        self.nav.total_steps
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(st.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(t.text_muted))
+                                    .child(st.instruction.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .flex_none()
+                            .child(
+                                div()
+                                    .text_color(if done == total {
+                                        rgb(t.accent_green)
+                                    } else {
+                                        rgb(t.text_muted)
+                                    })
+                                    .child(if done == total {
+                                        format!("{done} of {total} · all good")
+                                    } else {
+                                        format!("{done} of {total}")
+                                    }),
+                            )
+                            .when(done == total && step + 1 < self.nav.total_steps, |d| {
+                                d.child(
+                                    div()
+                                        .mt_1()
+                                        .px_3()
+                                        .rounded_full()
+                                        .bg(rgb(t.accent_blue))
+                                        .child("→ Next step ^J"),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("diff")
+                    .track_scroll(&self.scroll)
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(cards),
+            )
     }
 
     fn render_verdict(&self) -> gpui::Div {
@@ -385,28 +793,80 @@ impl Root {
         let p = self.progress();
         let c = self.coverage();
         let bar = |label: &str, n: u64, color: u32| {
-            div().flex().items_center().gap_3()
-                .child(div().w(px(90.)).text_color(rgb(t.text_muted)).child(label.to_string()))
-                .child(div().flex_1().h(px(8.)).rounded_full().bg(rgba(0xffffff14))
-                    .child(div().h_full().w(relative(if c.total() == 0 { 0.0 } else { n as f32 / c.total() as f32 }))
-                        .rounded_full().bg(rgb(color))))
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(90.))
+                        .text_color(rgb(t.text_muted))
+                        .child(label.to_string()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(rgba(0xffffff14))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(if c.total() == 0 {
+                                    0.0
+                                } else {
+                                    n as f32 / c.total() as f32
+                                }))
+                                .rounded_full()
+                                .bg(rgb(color)),
+                        ),
+                )
                 .child(div().w(px(70.)).text_right().child(format!("{n} lines")))
         };
-        self.card().p_6().flex().flex_col().gap_4()
-            .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(if p.is_complete() {
-                "All hunks reviewed".to_string()
-            } else {
-                p.headline_remaining()
-            }))
-            .child(div().text_color(rgb(t.text_muted)).child(format!("{}% of changed lines covered", c.seen_percent())))
+        self.card()
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(if p.is_complete() {
+                        "All hunks reviewed".to_string()
+                    } else {
+                        p.headline_remaining()
+                    }),
+            )
+            .child(
+                div()
+                    .text_color(rgb(t.text_muted))
+                    .child(format!("{}% of changed lines covered", c.seen_percent())),
+            )
             .child(bar("Looks good", c.good_lines, t.accent_green))
             .child(bar("Not seen", c.unseen_lines, t.accent_orange))
-            .child(div().flex().flex_col().gap_1().children(self.s.steps.iter().enumerate().map(|(i, st)| {
-                let (d, n) = self.step_done(i);
-                div().flex().justify_between()
-                    .child(st.title.clone())
-                    .child(div().text_color(if d == n { rgb(t.accent_green) } else { rgb(t.text_muted) }).child(format!("{d}/{n}")))
-            })))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(self.s.steps.iter().enumerate().map(|(i, st)| {
+                        let (d, n) = self.step_done(i);
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(st.title.clone())
+                            .child(
+                                div()
+                                    .text_color(if d == n {
+                                        rgb(t.accent_green)
+                                    } else {
+                                        rgb(t.text_muted)
+                                    })
+                                    .child(format!("{d}/{n}")),
+                            )
+                    })),
+            )
     }
 
     fn render_workspace(&self, tab: Tab) -> gpui::Div {
@@ -414,32 +874,69 @@ impl Root {
         let step = self.nav.step;
         let main = match tab {
             Tab::Changes => self.render_changes(step),
-            Tab::Conversation => self.card().p_4().text_color(rgb(t.text_muted))
+            Tab::Conversation => self
+                .card()
+                .p_4()
+                .text_color(rgb(t.text_muted))
                 .child("Conversation needs a GitHub PR — not part of the local MVP."),
             Tab::Verdict => self.render_verdict(),
         };
-        div().flex().size_full()
+        div()
+            .flex()
+            .size_full()
             .when(self.sidebar, |d| d.child(self.render_sidebar(tab, step)))
             .child(div().flex_1().min_w_0().h_full().p_4().child(main))
     }
 
     fn render_help(&self) -> gpui::Div {
         let rows = [
-            ("j / k", "move"), ("↵", "open / confirm"), ("^J / ^K", "next / prev step"),
-            ("l / u", "approve / undo"), ("[ \\ {", "reveal context above"), ("space", "fold / unfold"),
-            ("c / v", "Conversation / Verdict"), ("d", "overview"),
-            ("⌘B", "toggle sidebar"), ("esc / q", "back"), ("?", "this help"),
+            ("j / k", "move"),
+            ("↵", "open / confirm"),
+            ("^J / ^K", "next / prev step"),
+            ("l / u", "approve / undo"),
+            ("[ \\ {", "reveal context above"),
+            ("space", "fold / unfold"),
+            ("c / v", "Conversation / Verdict"),
+            ("d", "overview"),
+            ("⌘B", "toggle sidebar"),
+            ("esc / q", "back"),
+            ("?", "this help"),
         ];
-        div().absolute().size_full().flex().items_center().justify_center().bg(rgba(0x00000099)).child(
-            self.card().p_6().w(px(420.)).flex().flex_col().gap_2()
-                .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Keys"))
-                .children(rows.map(|(k, d)| div().flex().justify_between().child(self.keycap(k)).child(d.to_string()))),
-        )
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x00000099))
+            .child(
+                self.card()
+                    .p_6()
+                    .w(px(420.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Keys"),
+                    )
+                    .children(rows.map(|(k, d)| {
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(self.keycap(k))
+                            .child(d.to_string())
+                    })),
+            )
     }
 }
 
 impl Focusable for Root {
-    fn focus_handle(&self, _: &gpui::App) -> FocusHandle { self.focus.clone() }
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Render for Root {
@@ -451,11 +948,17 @@ impl Render for Root {
             Screen::Workspace { tab, .. } => self.render_workspace(tab),
         };
         div()
-            .id("root").track_focus(&self.focus)
+            .id("root")
+            .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev, _w, cx| this.on_key(ev, cx)))
-            .size_full().relative()
+            .size_full()
+            .relative()
             // Indigo base with a faint teal glow on the right edge ("aurora").
-            .bg(linear_gradient(100., linear_color_stop(rgb(t.bg_deep), 0.), linear_color_stop(rgb(0x123a44), 1.)))
+            .bg(linear_gradient(
+                100.,
+                linear_color_stop(rgb(t.bg_deep), 0.),
+                linear_color_stop(rgb(0x123a44), 1.),
+            ))
             .text_color(rgb(t.text_primary))
             .child(body)
             .when(self.help, |d| d.child(self.render_help()))
