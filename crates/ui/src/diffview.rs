@@ -4,6 +4,7 @@ use crate::syntax::{self, Seg, Tok};
 use diff::{FileStatus, Hunk, LineKind, diff_spans};
 use gpui::{FontWeight, HighlightStyle, Rgba, StyledText, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
+use shell::theme::scale;
 use std::ops::Range;
 
 const MONO: &str = "Menlo";
@@ -60,9 +61,9 @@ pub struct Card<'a> {
 fn tok_color(t: &Theme, k: Tok) -> Rgba {
     match k {
         Tok::Keyword => rgb(0xC792EA),
-        Tok::String => rgb(t.accent_green),
-        Tok::Number => rgb(t.accent_orange),
-        Tok::Comment => rgb(t.text_muted),
+        Tok::String => rgb(t.colors.success),
+        Tok::Number => rgb(t.colors.note_fg),
+        Tok::Comment => rgb(t.colors.muted),
         Tok::Type => rgb(0x7FDBCA),
     }
 }
@@ -82,7 +83,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .px_3()
         .py_2()
         .when(c.category.is_some(), |d| {
-            d.child(div().text_color(rgb(t.text_muted)).child("⌄"))
+            d.child(div().text_color(rgb(t.colors.muted)).child("⌄"))
         })
         .child(
             div()
@@ -96,7 +97,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
             div().font_family(MONO).text_sm().child(
                 div()
                     .flex()
-                    .child(div().text_color(rgb(t.text_muted)).child(dir))
+                    .child(div().text_color(rgb(t.colors.muted)).child(dir))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(file)),
             ),
         )
@@ -104,7 +105,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
             div()
                 .flex_1()
                 .text_xs()
-                .text_color(rgb(t.text_muted))
+                .text_color(rgb(t.colors.muted))
                 .child(c.scope.to_string()),
         )
         .when_some(c.category, |d, cat| {
@@ -113,13 +114,17 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                     .flex()
                     .gap_2()
                     .text_xs()
-                    .text_color(rgb(t.text_muted))
+                    .text_color(rgb(t.colors.muted))
                     .child(cat.to_string())
                     .child("space unfold"),
             )
         })
         .when(approved, |d| {
-            d.child(div().text_color(rgb(t.accent_green)).child("✓ Looks good"))
+            d.child(
+                div()
+                    .text_color(rgb(t.colors.success))
+                    .child("✓ Looks good"),
+            )
         })
         .when(!approved && focused && c.category.is_none(), |d| {
             d.child(
@@ -128,7 +133,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                     .rounded_full()
                     .bg(rgba(0x3ecf6e26))
                     .text_xs()
-                    .text_color(rgb(t.accent_green))
+                    .text_color(rgb(t.colors.success))
                     .child("✓ L"),
             )
         });
@@ -138,14 +143,14 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .flex_col()
         .min_w_0()
         .flex_none()
-        .rounded(px(t.radius_px as f32))
+        .rounded(px(scale::RADIUS_2XL))
         .overflow_hidden()
-        .bg(rgb(t.card_fill))
+        .bg(rgb(t.colors.surface))
         .border_1()
-        .border_color(rgb(if focused {
-            t.focus_border
+        .border_color(rgba(if focused {
+            t.colors.brand
         } else {
-            t.card_border
+            t.colors.hairline_strong
         }))
         .child(header);
     if approved || c.category.is_some() {
@@ -162,7 +167,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                 .py_1()
                 .bg(rgba(0xffffff08))
                 .text_xs()
-                .text_color(rgb(t.text_muted))
+                .text_color(rgb(t.colors.muted))
                 .child(format!("↑ {} lines hidden", c.hidden_above))
                 .child("[ read 20")
                 .child("{ whole function"),
@@ -182,8 +187,8 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
     for (i, l) in c.above.iter().chain(h.lines.iter()).enumerate() {
         let hi = i.checked_sub(n_above); // index into h.lines
         let (line_bg, word_bg, bar) = match l.kind {
-            LineKind::Del => (Some(del_bg), rgba(0xe5534b66), Some(t.accent_red)),
-            LineKind::Add => (Some(add_bg), rgba(0x3ecf6e66), Some(t.accent_green)),
+            LineKind::Del => (Some(del_bg), rgba(0xe5534b66), Some(t.colors.deletion)),
+            LineKind::Add => (Some(add_bg), rgba(0x3ecf6e66), Some(t.colors.success)),
             LineKind::Context => (None, rgba(0x00000000), None),
         };
         let marker = match l.kind {
@@ -209,7 +214,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
             div()
                 .w(px(36.))
                 .text_right()
-                .text_color(rgb(t.text_muted))
+                .text_color(rgb(t.colors.muted))
                 .child(n.map(|n| n.to_string()).unwrap_or_default())
         };
         card = card.child(
