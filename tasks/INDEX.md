@@ -8,7 +8,7 @@ Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Review
 
 | ID | Title | Milestone | Depends on | Risk | Size | Status |
 |---|---|---|---|---|---|---|
-| T-001 | Workspace hygiene + `scripts/check.sh` | M0 | — | low | S | ready |
+| T-001 | Workspace hygiene + `scripts/check.sh` | M0 | — | low | S | done |
 | T-002 | 1git theme tokens in `shell::theme` | M0 | T-001 | low | M | ready |
 | T-007 | Modal keymap engine with sequences | M0 | T-001 | medium | M | ready |
 | T-020 | GitHub queue + PR detail via `gh` | M1 | T-001 | medium | M | ready |
