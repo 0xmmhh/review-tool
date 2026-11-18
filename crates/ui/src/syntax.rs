@@ -23,14 +23,19 @@ pub enum Tok {
 pub fn highlight_lines(lines: &[&str]) -> Vec<Vec<(Range<usize>, Tok)>> {
     const PRE: &str = "fn _() {\n";
     let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&tree_sitter_rust::LANGUAGE.into()).is_err() {
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
         return vec![Vec::new(); lines.len()];
     }
     lines
         .iter()
         .map(|line| {
             let src = format!("{PRE}{line}\n}}");
-            let Some(tree) = parser.parse(&src, None) else { return Vec::new() };
+            let Some(tree) = parser.parse(&src, None) else {
+                return Vec::new();
+            };
             let mut toks = Vec::new();
             let mut cursor = tree.walk();
             let mut stack = vec![tree.root_node()];
@@ -72,7 +77,11 @@ pub struct Seg {
 
 /// Merge syntax tokens and word-diff spans into non-overlapping segments covering
 /// only the parts that need styling (so GPUI gets sorted, disjoint runs).
-pub fn merge(len: usize, toks: &[(Range<usize>, Tok)], words: &[Range<usize>]) -> Vec<(Range<usize>, Seg)> {
+pub fn merge(
+    len: usize,
+    toks: &[(Range<usize>, Tok)],
+    words: &[Range<usize>],
+) -> Vec<(Range<usize>, Seg)> {
     let mut cuts = vec![0, len];
     for (r, _) in toks {
         cuts.extend([r.start.min(len), r.end.min(len)]);
@@ -85,7 +94,10 @@ pub fn merge(len: usize, toks: &[(Range<usize>, Tok)], words: &[Range<usize>]) -
     let mut out = Vec::new();
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let tok = toks.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|(_, t)| *t);
+        let tok = toks
+            .iter()
+            .find(|(r, _)| r.start <= a && b <= r.end)
+            .map(|(_, t)| *t);
         let changed = words.iter().any(|r| r.start <= a && b <= r.end);
         if tok.is_some() || changed {
             out.push((a..b, Seg { tok, changed }));
@@ -119,12 +131,16 @@ mod tests {
     #[test]
     fn merge_is_sorted_and_disjoint() {
         let toks = vec![(0..3, Tok::Keyword), (4..9, Tok::Type)];
-        let words = vec![2..6];
+        let changed = 2..6;
+        let words = [changed];
         let m = merge(10, &toks, &words);
         for w in m.windows(2) {
             assert!(w[0].0.end <= w[1].0.start);
         }
-        assert!(m.iter().any(|(r, s)| r == &(2..3) && s.changed && s.tok == Some(Tok::Keyword)));
+        assert!(
+            m.iter()
+                .any(|(r, s)| r == &(2..3) && s.changed && s.tok == Some(Tok::Keyword))
+        );
         assert!(m.iter().all(|(r, _)| r.end <= 10));
     }
 }

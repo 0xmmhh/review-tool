@@ -48,7 +48,7 @@ pub enum Screen {
 impl Screen {
     pub fn tab(&self) -> Option<Tab> {
         match self {
-            Screen::Workspace { tab, .. } => Some(tab.clone()),
+            Screen::Workspace { tab, .. } => Some(*tab),
             _ => None,
         }
     }

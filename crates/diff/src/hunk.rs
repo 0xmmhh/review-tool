@@ -113,23 +113,18 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
     let mut old_path = String::new();
 
     let flush = |hunks: &mut Vec<Hunk>,
-                     lines: &mut Vec<Line>,
-                     raw_lines: &mut Vec<String>,
-                     in_hunk: &mut bool,
-                     cur_path: &str,
-                     cur_status: FileStatus,
-                     old_start: u32,
-                     old_count: u32,
-                     new_start: u32,
-                     new_count: u32| {
+                 lines: &mut Vec<Line>,
+                 raw_lines: &mut Vec<String>,
+                 in_hunk: &mut bool,
+                 cur_path: &str,
+                 cur_status: FileStatus,
+                 old_start: u32,
+                 old_count: u32,
+                 new_start: u32,
+                 new_count: u32| {
         if *in_hunk {
             let id = hunk_id(
-                cur_path,
-                old_start,
-                old_count,
-                new_start,
-                new_count,
-                raw_lines,
+                cur_path, old_start, old_count, new_start, new_count, raw_lines,
             );
             hunks.push(Hunk {
                 id,
@@ -147,8 +142,16 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
     for line in diff.lines() {
         if line.starts_with("diff --git") {
             flush(
-                &mut hunks, &mut lines, &mut raw_lines, &mut in_hunk, &cur_path,
-                cur_status, old_start, old_count, new_start, new_count,
+                &mut hunks,
+                &mut lines,
+                &mut raw_lines,
+                &mut in_hunk,
+                &cur_path,
+                cur_status,
+                old_start,
+                old_count,
+                new_start,
+                new_count,
             );
             status = FileStatus::Modified;
             path.clear();
@@ -171,8 +174,16 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
             cur_status = status;
         } else if line.starts_with("@@ ") {
             flush(
-                &mut hunks, &mut lines, &mut raw_lines, &mut in_hunk, &cur_path,
-                cur_status, old_start, old_count, new_start, new_count,
+                &mut hunks,
+                &mut lines,
+                &mut raw_lines,
+                &mut in_hunk,
+                &cur_path,
+                cur_status,
+                old_start,
+                old_count,
+                new_start,
+                new_count,
             );
             if let Some((os, oc, ns, nc)) = parse_hunk_header(line) {
                 old_start = os;
@@ -231,8 +242,16 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
         }
     }
     flush(
-        &mut hunks, &mut lines, &mut raw_lines, &mut in_hunk, &cur_path, cur_status,
-        old_start, old_count, new_start, new_count,
+        &mut hunks,
+        &mut lines,
+        &mut raw_lines,
+        &mut in_hunk,
+        &cur_path,
+        cur_status,
+        old_start,
+        old_count,
+        new_start,
+        new_count,
     );
     hunks
 }
@@ -412,9 +431,7 @@ fn runs_to_spans(toks: &[(&str, usize, usize)], changed: &[bool]) -> Vec<Span> {
 
 /// Minimal self-contained SHA-1 (FIPS 180-4) to keep this crate dependency-free.
 fn sha1_hex(input: &[u8]) -> String {
-    let mut h: [u32; 5] = [
-        0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0,
-    ];
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut msg = input.to_vec();
     let bit_len = (input.len() as u64).wrapping_mul(8);
     msg.push(0x80);
@@ -423,10 +440,15 @@ fn sha1_hex(input: &[u8]) -> String {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
