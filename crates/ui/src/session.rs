@@ -4,9 +4,9 @@
 use diff::{Hunk, HunkId, LineKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 
 pub struct StepInfo {
     pub title: String,
@@ -29,7 +29,12 @@ pub struct Session {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(repo).args(args).output().map_err(|e| e.to_string())?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -39,93 +44,190 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
 impl Session {
     /// Diff `base...HEAD`; with no base, try main/master, else uncommitted changes.
     pub fn load(repo: &Path, base: Option<&str>) -> Result<Self, String> {
-        let repo = repo.canonicalize().map_err(|e| format!("{}: {e}", repo.display()))?;
-        git(&repo, &["rev-parse", "--git-dir"]).map_err(|_| format!("{} is not a git repository", repo.display()))?;
-        let branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default().trim().to_string();
+        let repo = repo
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", repo.display()))?;
+        git(&repo, &["rev-parse", "--git-dir"])
+            .map_err(|_| format!("{} is not a git repository", repo.display()))?;
+        let branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let (target, raw) = match base {
-            Some(b) => (format!("{b}...HEAD"), git(&repo, &["diff", "--no-color", &format!("{b}...HEAD")])?),
+            Some(b) => (
+                format!("{b}...HEAD"),
+                git(&repo, &["diff", "--no-color", &format!("{b}...HEAD")])?,
+            ),
             None => {
                 let mut found = None;
                 for b in ["main", "master"] {
                     if branch != b && git(&repo, &["rev-parse", "--verify", "-q", b]).is_ok() {
                         let d = git(&repo, &["diff", "--no-color", &format!("{b}...HEAD")])?;
-                        if !d.trim().is_empty() { found = Some((format!("{b}...HEAD"), d)); break; }
+                        if !d.trim().is_empty() {
+                            found = Some((format!("{b}...HEAD"), d));
+                            break;
+                        }
                     }
                 }
                 match found {
                     Some(f) => f,
-                    None => ("uncommitted".into(), git(&repo, &["diff", "--no-color", "HEAD"])?),
+                    None => (
+                        "uncommitted".into(),
+                        git(&repo, &["diff", "--no-color", "HEAD"])?,
+                    ),
                 }
             }
         };
-        let repo_name = repo.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let repo_name = repo
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let hunks = diff::parse_unified_diff(&raw);
-        let git_dir = git(&repo, &["rev-parse", "--absolute-git-dir"]).map(|s| PathBuf::from(s.trim())).ok();
+        let git_dir = git(&repo, &["rev-parse", "--absolute-git-dir"])
+            .map(|s| PathBuf::from(s.trim()))
+            .ok();
         let store = git_dir.and_then(|d| store::Store::open(d.join("review.sqlite")).ok());
         let key = store::pr_key("local", &repo_name, 0) + &format!("@{target}");
-        Ok(Self::from_hunks(repo, repo_name, branch, target, hunks, store, key))
+        Ok(Self::from_hunks(
+            repo, repo_name, branch, target, hunks, store, key,
+        ))
     }
 
     /// Built-in sample so the app is explorable without a repo (`--demo`).
     pub fn demo() -> Self {
         let hunks = diff::parse_unified_diff(crate::demo::DIFF);
-        Self::from_hunks(PathBuf::new(), "demo".into(), "demo".into(), "sample diff".into(), hunks, None, "demo".into())
+        Self::from_hunks(
+            PathBuf::new(),
+            "demo".into(),
+            "demo".into(),
+            "sample diff".into(),
+            hunks,
+            None,
+            "demo".into(),
+        )
     }
 
-    fn from_hunks(repo: PathBuf, repo_name: String, branch: String, target: String, hunks: Vec<Hunk>,
-                  store: Option<store::Store>, key: String) -> Self {
+    fn from_hunks(
+        repo: PathBuf,
+        repo_name: String,
+        branch: String,
+        target: String,
+        hunks: Vec<Hunk>,
+        store: Option<store::Store>,
+        key: String,
+    ) -> Self {
         let req = agent::PlanRequest {
             pr_title: branch.clone(),
             pr_body: String::new(),
-            hunks: hunks.iter().map(|h| agent::HunkRef { id: h.id.0.clone(), path: h.path.clone() }).collect(),
+            hunks: hunks
+                .iter()
+                .map(|h| agent::HunkRef {
+                    id: h.id.0.clone(),
+                    path: h.path.clone(),
+                })
+                .collect(),
         };
         let plan = agent::fallback_plan(&req);
-        let index: HashMap<&str, usize> = hunks.iter().enumerate().map(|(i, h)| (h.id.0.as_str(), i)).collect();
-        let steps = plan.steps.iter().map(|s| StepInfo {
-            title: s.title.clone(),
-            instruction: s.instruction.clone(),
-            hunks: s.hunks.iter().filter_map(|h| index.get(h.id.as_str()).copied()).collect(),
-        }).collect();
-        Self { repo, repo_name, branch, target, hunks, steps, store, key, files: Default::default() }
+        let index: HashMap<&str, usize> = hunks
+            .iter()
+            .enumerate()
+            .map(|(i, h)| (h.id.0.as_str(), i))
+            .collect();
+        let steps = plan
+            .steps
+            .iter()
+            .map(|s| StepInfo {
+                title: s.title.clone(),
+                instruction: s.instruction.clone(),
+                hunks: s
+                    .hunks
+                    .iter()
+                    .filter_map(|h| index.get(h.id.as_str()).copied())
+                    .collect(),
+            })
+            .collect();
+        Self {
+            repo,
+            repo_name,
+            branch,
+            target,
+            hunks,
+            steps,
+            store,
+            key,
+            files: Default::default(),
+        }
     }
 
     /// Lines of `path` in the working tree (cached). Empty when unreadable/demo.
     pub fn file(&self, path: &str) -> Rc<Vec<String>> {
-        self.files.borrow_mut().entry(path.to_string()).or_insert_with(|| {
-            Rc::new(std::fs::read_to_string(self.repo.join(path)).map(|s| s.lines().map(String::from).collect()).unwrap_or_default())
-        }).clone()
+        self.files
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| {
+                Rc::new(
+                    std::fs::read_to_string(self.repo.join(path))
+                        .map(|s| s.lines().map(String::from).collect())
+                        .unwrap_or_default(),
+                )
+            })
+            .clone()
     }
 
     /// Nearest enclosing item header above `line` (1-based), trimmed.
     pub fn scope(&self, path: &str, line: u32) -> String {
         let file = self.file(path);
         let upto = (line as usize).saturating_sub(1).min(file.len());
-        file[..upto].iter().rev().find(|l| is_scope_header(l)).map(|l| l.trim().to_string()).unwrap_or_default()
+        file[..upto]
+            .iter()
+            .rev()
+            .find(|l| is_scope_header(l))
+            .map(|l| l.trim().to_string())
+            .unwrap_or_default()
     }
 
     /// Hunks that touch nothing but imports/blank lines are "Plumbing" (collapsed by default).
     pub fn category(&self, hunk: usize) -> Option<&'static str> {
         let h = &self.hunks[hunk];
-        let changed: Vec<_> = h.lines.iter().filter(|l| l.kind != LineKind::Context).collect();
-        let plumbing = !changed.is_empty() && changed.iter().all(|l| {
-            let t = l.text.trim();
-            t.is_empty() || t.starts_with("use ") || t.starts_with("import ") || t.starts_with("from ")
-                || t.starts_with("mod ") || t.starts_with("#include")
-        });
+        let changed: Vec<_> = h
+            .lines
+            .iter()
+            .filter(|l| l.kind != LineKind::Context)
+            .collect();
+        let plumbing = !changed.is_empty()
+            && changed.iter().all(|l| {
+                let t = l.text.trim();
+                t.is_empty()
+                    || t.starts_with("use ")
+                    || t.starts_with("import ")
+                    || t.starts_with("from ")
+                    || t.starts_with("mod ")
+                    || t.starts_with("#include")
+            });
         plumbing.then_some("Plumbing")
     }
 
     pub fn approvals(&self) -> std::collections::HashSet<HunkId> {
         let ids: Vec<String> = self.hunks.iter().map(|h| h.id.0.clone()).collect();
-        let Some(s) = &self.store else { return Default::default() };
+        let Some(s) = &self.store else {
+            return Default::default();
+        };
         // Approvals survive re-fetch; ones whose hunk changed are dropped.
         s.retain_approvals(&self.key, &ids).ok();
-        s.approvals(&self.key).unwrap_or_default().into_iter().map(HunkId).collect()
+        s.approvals(&self.key)
+            .unwrap_or_default()
+            .into_iter()
+            .map(HunkId)
+            .collect()
     }
 
     pub fn set_approved(&self, id: &HunkId, on: bool) {
         if let Some(s) = &self.store {
-            let _ = if on { s.approve(&self.key, &id.0) } else { s.unapprove(&self.key, &id.0) };
+            let _ = if on {
+                s.approve(&self.key, &id.0)
+            } else {
+                s.unapprove(&self.key, &id.0)
+            };
         }
     }
 
@@ -136,16 +238,35 @@ impl Session {
     }
 
     pub fn saved_step(&self) -> usize {
-        self.store.as_ref().and_then(|s| s.cursor_get(&self.key).ok().flatten()).map_or(0, |c| c.step as usize)
+        self.store
+            .as_ref()
+            .and_then(|s| s.cursor_get(&self.key).ok().flatten())
+            .map_or(0, |c| c.step as usize)
     }
 }
 
 fn is_scope_header(l: &str) -> bool {
     let t = l.trim_start();
     let indent = l.len() - t.len();
-    let t = t.strip_prefix("pub ").or_else(|| t.strip_prefix("pub(crate) ")).unwrap_or(t);
+    let t = t
+        .strip_prefix("pub ")
+        .or_else(|| t.strip_prefix("pub(crate) "))
+        .unwrap_or(t);
     let t = t.strip_prefix("async ").unwrap_or(t);
-    indent <= 4 && ["fn ", "impl", "mod ", "struct ", "enum ", "trait ", "def ", "class ", "function "].iter().any(|p| t.starts_with(p))
+    indent <= 4
+        && [
+            "fn ",
+            "impl",
+            "mod ",
+            "struct ",
+            "enum ",
+            "trait ",
+            "def ",
+            "class ",
+            "function ",
+        ]
+        .iter()
+        .any(|p| t.starts_with(p))
 }
 
 #[cfg(test)]
@@ -153,16 +274,33 @@ mod tests {
     use super::*;
 
     fn sh(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git").arg("-C").arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
-            .args(args).output().unwrap().status.success();
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
         assert!(ok, "git {args:?}");
     }
 
     fn repo() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         sh(d.path(), &["init", "-q", "-b", "main"]);
-        std::fs::write(d.path().join("a.rs"), "use std::fmt;\n\nimpl Foo {\n    fn bar() {\n        let x = 1;\n    }\n}\n").unwrap();
+        std::fs::write(
+            d.path().join("a.rs"),
+            "use std::fmt;\n\nimpl Foo {\n    fn bar() {\n        let x = 1;\n    }\n}\n",
+        )
+        .unwrap();
         std::fs::write(d.path().join("b.rs"), "fn b() {}\n").unwrap();
         sh(d.path(), &["add", "."]);
         sh(d.path(), &["commit", "-qm", "init"]);
@@ -172,7 +310,11 @@ mod tests {
     #[test]
     fn uncommitted_diff_becomes_steps_per_file() {
         let d = repo();
-        std::fs::write(d.path().join("a.rs"), "use std::fmt;\n\nimpl Foo {\n    fn bar() {\n        let x = 2;\n    }\n}\n").unwrap();
+        std::fs::write(
+            d.path().join("a.rs"),
+            "use std::fmt;\n\nimpl Foo {\n    fn bar() {\n        let x = 2;\n    }\n}\n",
+        )
+        .unwrap();
         std::fs::write(d.path().join("b.rs"), "fn b() { 1 }\n").unwrap();
         let s = Session::load(d.path(), None).unwrap();
         assert_eq!(s.target, "uncommitted");
@@ -205,7 +347,12 @@ mod tests {
         let s2 = Session::load(d.path(), None).unwrap();
         assert!(s2.approvals().contains(&id));
         s2.set_approved(&id, false);
-        assert!(Session::load(d.path(), None).unwrap().approvals().is_empty());
+        assert!(
+            Session::load(d.path(), None)
+                .unwrap()
+                .approvals()
+                .is_empty()
+        );
     }
 
     #[test]
