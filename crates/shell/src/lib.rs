@@ -4,9 +4,11 @@
 //! [`Progress`] counters, [`Coverage`] passthrough for the Verdict donut,
 //! [`fmt_relative`] timestamps, and key parsing (see [`keys`]).
 
+pub mod keymap;
 pub mod keys;
 pub mod theme;
 
+pub use keymap::{Feed, Key, Keymap, Mode};
 pub use keys::{KeyAction, parse_key};
 pub use theme::Theme;
 
