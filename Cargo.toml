@@ -1,9 +1,11 @@
-[package]
-name = "review-app"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-
 [workspace]
+resolver = "3"
 members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+
+[profile.dev.package."*"]
+opt-level = 2
