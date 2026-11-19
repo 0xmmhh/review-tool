@@ -9,7 +9,10 @@ path = "src/main.rs"
 
 [dependencies]
 shell = { path = "../shell" }
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui-component = { version = "=0.11.0", default-features = false }
+anyhow = "1"
 diff = { path = "../diff" }
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
