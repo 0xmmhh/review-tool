@@ -7,8 +7,8 @@ mod syntax;
 mod view;
 
 use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px,
-    size,
+    App, Application, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, point, prelude::*, px, size,
 };
 
 fn main() {
@@ -27,6 +27,7 @@ fn main() {
                         traffic_light_position: Some(point(px(14.), px(14.))),
                     }),
                     app_owns_titlebar_drag: true,
+                    window_background: WindowBackgroundAppearance::Blurred,
                     ..Default::default()
                 },
                 |window, cx| {

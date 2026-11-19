@@ -42,7 +42,9 @@ pub fn chrome(
 ) -> Div {
     div()
         .size_full()
-        .bg(rgb(theme.colors.frame))
+        .bg(rgba(
+            (theme.colors.frame << 8) | (scale::FRAME_OPACITY * 255.) as u32,
+        ))
         .flex()
         .flex_col()
         .child(title_bar(theme, tabs))
