@@ -79,3 +79,35 @@ fn line_tokens_scale_linearly() {
     // Quadratic walking took seconds here; pruned walking takes a few ms even in debug.
     assert!(ms < 1500, "line_tokens over 4000 lines took {ms} ms");
 }
+
+#[test]
+fn scopes_on_repository_sources_are_consistent() {
+    use diff::enclosing_scope;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut checked = 0;
+    for crate_name in ["diff", "git", "shell", "store", "agent", "ui"] {
+        let dir = root.join(crate_name).join("src");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let file = ParsedFile::parse(Lang::Rust, &source).unwrap();
+            for line in 1..=file.line_count() as u32 {
+                if let Some(scope) = enclosing_scope(&file, line) {
+                    assert!(
+                        scope.start_line <= line && line <= scope.end_line,
+                        "{}:{line}: {scope:?}",
+                        path.display()
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 1000, "only {checked} lines had a scope");
+}

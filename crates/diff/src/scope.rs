@@ -49,14 +49,26 @@ pub fn enclosing_scope(file: &ParsedFile, line: u32) -> Option<Scope> {
     }
     let row = (line - 1) as usize;
     let text = file.line(row);
-    let trimmed = text.trim_start();
-    let column = if trimmed.is_empty() {
-        0
-    } else {
-        text.len() - trimmed.len()
-    };
-    let point = Point { row, column };
+    let first = text.len() - text.trim_start().len();
+    let last = text
+        .trim_end()
+        .char_indices()
+        .last()
+        .map_or(0, |(index, _)| index);
+    // Anchor at both ends of the line's code and keep the innermost result:
+    // the first token of `export function f() {` belongs to the export
+    // statement, not the function, while the last token (`{`) is inside it.
+    let at_first = scope_at(file, row, first);
+    let at_last = scope_at(file, row, last);
+    match (at_first, at_last) {
+        (Some(a), Some(b)) => Some(if b.start_line > a.start_line { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
 
+/// Innermost scope node on the parent chain of the node at `(row, column)`.
+fn scope_at(file: &ParsedFile, row: usize, column: usize) -> Option<Scope> {
+    let point = Point { row, column };
     let mut node = file.root().descendant_for_point_range(point, point);
     while let Some(current) = node {
         if current.start_position().row <= row
@@ -254,6 +266,38 @@ mod tests {
             7,
             11,
             "const onStart = async (ctx) => {",
+        );
+    }
+
+    #[test]
+    fn signature_lines_belong_to_their_own_scope() {
+        let file = parse(Lang::TypeScript, TYPESCRIPT);
+        // `export` starts the line but the function is what the line declares.
+        assert_scope(
+            &file,
+            2,
+            ScopeKind::Function,
+            2,
+            12,
+            "export default function fffExtension(pi: ExtensionAPI) {",
+        );
+        // A named arrow function's own first line, not the outer function.
+        assert_scope(
+            &file,
+            7,
+            ScopeKind::Function,
+            7,
+            11,
+            "const onStart = async (ctx) => {",
+        );
+        let big = parse(Lang::TypeScript, &big_function());
+        assert_scope(
+            &big,
+            1,
+            ScopeKind::Function,
+            1,
+            528,
+            "export default function big(pi: ExtensionAPI) {",
         );
     }
 
