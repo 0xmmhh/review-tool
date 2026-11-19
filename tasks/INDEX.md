@@ -20,19 +20,26 @@ Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Review
 2. Then **T-002, T-007, T-020 in parallel**, each in its own git worktree. They touch disjoint files: `shell/theme.rs` + `ui`, `shell/keys.rs` + `shell/keymap.rs`, and `git/github.rs`. The only shared file is `shell/src/lib.rs`: T-002 and T-007 each add one line there. Merge T-002 first; T-007 then resolves a trivial conflict.
 3. After T-002 is merged: **T-003 and T-010 in parallel** (`ui` vs. `diff`).
 
-## Later waves: cards written after wave 1 review
+## Wave 2: ready now (all four can run in parallel)
+
+| ID | Title | Milestone | Depends on | Risk | Size | Status |
+|---|---|---|---|---|---|---|
+| T-004 | App chrome in 1git style + min window size | M0 | T-003 | medium | M | ready |
+| T-011 | Enclosing scope detection | M2 | T-010 | high | M | ready |
+| T-012 | Intra-line highlighting (pairing + syntax tokens) | M2 | T-010 | medium | M | ready |
+| T-021 | Local PR checkout, PR diff, file cache | M1 | T-020 | medium | M | ready |
+
+Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `diff/intraline.rs`; both add one line to `diff/src/lib.rs`, which is a trivial conflict. T-021 is `git` only.
+
+## Later waves: cards written after the previous wave is reviewed
 
 | ID | Title | Milestone | Depends on | Risk |
 |---|---|---|---|---|
-| T-004 | App chrome: title-bar tabs, icon rail, content surface, frame + grain | M0 | T-003 | medium |
 | T-005 | Base components: keycap chip, mnemonic label, section label, buttons, list row, floating glass bar, tooltip | M0 | T-003 | low |
 | T-006 | Wire keymap engine into UI (modes, timer tick, `?` cheat sheet overlay) | M0 | T-003, T-007 | medium |
-| T-011 | Enclosing scope detection (tree-sitter node kinds per language) | M2 | T-010 | high |
-| T-012 | Token-level diff spans from tree-sitter tokens | M2 | T-010 | medium |
 | T-013 | HunkId re-match after PR update (D7) | M2 | T-001 | medium |
 | T-014 | Function-context rule on real files (`hunk_context`) + `fffExtension` fixture | M2 | T-011 | high |
 | T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium |
-| T-021 | Local checkout for PR head + `FileCache` + PR diff (merge-base) | M1 | T-020 | medium |
 | T-022 | Disk cache for queue/detail JSON + background refresh contract | M1 | T-020 | low |
 | T-023 | Conversation timeline + reply | M1 | T-020 | medium |
 | T-030 | `model` crate: rows, cursor, steps, approvals (ReviewModel) | M3 | T-012, T-014, T-015 | high |
