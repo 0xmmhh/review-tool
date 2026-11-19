@@ -17,7 +17,7 @@ fn main() {
             },
             |window, cx| {
                 let session = load_session();
-                let view = cx.new(|cx| view::Root::new(session, cx));
+                let view = cx.new(|cx| view::AppView::new(session, cx));
                 window.focus(&view.read(cx).focus.clone());
                 view
             },

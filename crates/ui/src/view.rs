@@ -9,7 +9,7 @@ use shell::theme::scale;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme, parse_key};
 use std::collections::{HashMap, HashSet};
 
-pub struct Root {
+pub struct AppView {
     pub focus: FocusHandle,
     nav: Navigator,
     theme: Theme,
@@ -25,7 +25,7 @@ pub struct Root {
     scroll: ScrollHandle,
 }
 
-impl Root {
+impl AppView {
     pub fn new(s: Session, cx: &mut Context<Self>) -> Self {
         let mut me = Self {
             focus: cx.focus_handle(),
@@ -934,13 +934,13 @@ impl Root {
     }
 }
 
-impl Focusable for Root {
+impl Focusable for AppView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl Render for Root {
+impl Render for AppView {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let body = match self.nav.screen.clone() {
