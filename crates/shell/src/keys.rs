@@ -67,6 +67,10 @@ pub enum KeyAction {
     ReviewFirst,
     /// `Enter` open / confirm / start review.
     Confirm,
+    /// `gg` first row.
+    GoTop,
+    /// `G` last row.
+    GoBottom,
 }
 
 impl KeyAction {
@@ -103,6 +107,8 @@ impl KeyAction {
             KeyAction::BackToQueue => "Q",
             KeyAction::ReviewFirst => "P",
             KeyAction::Confirm => "↵",
+            KeyAction::GoTop => "gg",
+            KeyAction::GoBottom => "G",
         }
     }
 }

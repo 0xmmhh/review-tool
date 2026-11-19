@@ -1,0 +1,809 @@
+//! Modal keymap: one table decides what every key does in every mode.
+//!
+//! Feed raw GPUI keystrokes in through [`Keymap::feed`] and get [`KeyAction`]s
+//! out. Two-key sequences (`gg`, `]c`, `[c`, `zc`) are resolved here, including
+//! [`SEQUENCE_TIMEOUT_MS`] so a lone prefix still fires its single-key action.
+//! Keycap chips and the `?` cheat sheet come from the same table.
+
+use crate::keys::KeyAction;
+
+/// Which surface owns the keyboard right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    Normal,
+    VisualLine,
+    Insert,
+    Overlay,
+}
+
+/// A keystroke as GPUI reports it: `key` is the base key, lowercase, without modifiers
+/// ("j", "g", "/", "[", "\\", "enter", "escape", "space", "tab", "up", "down").
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub key: String,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub cmd: bool,
+}
+
+impl Key {
+    /// Parse "ctrl-d", "shift-g", "cmd-b", "shift-/", "enter", "]": modifiers (ctrl, alt, shift, cmd)
+    /// joined by '-', base key last. A "-" base key is not supported.
+    /// Returns None on empty input or an unknown modifier.
+    pub fn parse(s: &str) -> Option<Key> {
+        let mut parts = s.trim().split('-');
+        let base = parts.next_back()?;
+        if base.is_empty() {
+            return None;
+        }
+        let mut key = Key {
+            key: base.to_ascii_lowercase(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            cmd: false,
+        };
+        for modifier in parts {
+            match modifier {
+                "ctrl" => key.ctrl = true,
+                "alt" => key.alt = true,
+                "shift" => key.shift = true,
+                "cmd" => key.cmd = true,
+                _ => return None,
+            }
+        }
+        Some(key)
+    }
+}
+
+/// Result of feeding one keystroke.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Feed {
+    /// Zero or more actions resolved by this key. Two actions happen when a pending prefix
+    /// (e.g. "[") is resolved by a key that does not continue it, and that key is itself bound.
+    Actions(Vec<KeyAction>),
+    /// Key accepted as a prefix; wait for the next key or `tick`.
+    Pending,
+    /// Key not bound in this mode (and no pending prefix was resolved).
+    Unbound,
+}
+
+/// How long a prefix may wait for its second key before it resolves to its own action.
+pub const SEQUENCE_TIMEOUT_MS: u64 = 600;
+
+/// `(mode, keys, action)`. Sequence notation: space-separated keys, so
+/// `&["g", "g"]` is the two-key `gg` sequence.
+const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
+    // Normal mode.
+    (Mode::Normal, &["j"], KeyAction::MoveDown),
+    (Mode::Normal, &["down"], KeyAction::MoveDown),
+    (Mode::Normal, &["k"], KeyAction::MoveUp),
+    (Mode::Normal, &["up"], KeyAction::MoveUp),
+    (Mode::Normal, &["ctrl-d"], KeyAction::HalfPageDown),
+    (Mode::Normal, &["ctrl-u"], KeyAction::HalfPageUp),
+    (Mode::Normal, &["g", "g"], KeyAction::GoTop),
+    (Mode::Normal, &["shift-g"], KeyAction::GoBottom),
+    (Mode::Normal, &["]", "c"], KeyAction::NextChange),
+    (Mode::Normal, &["[", "c"], KeyAction::PrevChange),
+    (Mode::Normal, &["ctrl-j"], KeyAction::NextStep),
+    (Mode::Normal, &["ctrl-k"], KeyAction::PrevStep),
+    (Mode::Normal, &["["], KeyAction::ExpandAbove),
+    (Mode::Normal, &["]"], KeyAction::ExpandBelow),
+    (Mode::Normal, &["\\"], KeyAction::ExpandGapAlt),
+    (Mode::Normal, &["shift-["], KeyAction::LoadFunction),
+    (Mode::Normal, &["z", "c"], KeyAction::CollapseContext),
+    (Mode::Normal, &["space"], KeyAction::ToggleFold),
+    (Mode::Normal, &["l"], KeyAction::Approve),
+    (Mode::Normal, &["u"], KeyAction::UndoApprove),
+    (Mode::Normal, &["m"], KeyAction::Comment),
+    (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
+    (Mode::Normal, &["y"], KeyAction::Yank),
+    (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
+    (Mode::Normal, &["a"], KeyAction::AskAgent),
+    (Mode::Normal, &["d"], KeyAction::ReadDescription),
+    (Mode::Normal, &["c"], KeyAction::ConversationTab),
+    (Mode::Normal, &["v"], KeyAction::VerdictTab),
+    (Mode::Normal, &["cmd-b"], KeyAction::ToggleSidebar),
+    (Mode::Normal, &["escape"], KeyAction::Cancel),
+    (Mode::Normal, &["shift-/"], KeyAction::Help),
+    (Mode::Normal, &["q"], KeyAction::BackToQueue),
+    (Mode::Normal, &["p"], KeyAction::ReviewFirst),
+    (Mode::Normal, &["enter"], KeyAction::Confirm),
+    // Visual line mode.
+    (Mode::VisualLine, &["j"], KeyAction::MoveDown),
+    (Mode::VisualLine, &["down"], KeyAction::MoveDown),
+    (Mode::VisualLine, &["k"], KeyAction::MoveUp),
+    (Mode::VisualLine, &["up"], KeyAction::MoveUp),
+    (Mode::VisualLine, &["ctrl-d"], KeyAction::HalfPageDown),
+    (Mode::VisualLine, &["ctrl-u"], KeyAction::HalfPageUp),
+    (Mode::VisualLine, &["y"], KeyAction::Yank),
+    (Mode::VisualLine, &["escape"], KeyAction::Cancel),
+    (Mode::VisualLine, &["a"], KeyAction::AskAgent),
+    // Insert mode: the focused text field owns everything except escape.
+    (Mode::Insert, &["escape"], KeyAction::Cancel),
+    // Overlay mode.
+    (Mode::Overlay, &["j"], KeyAction::MoveDown),
+    (Mode::Overlay, &["down"], KeyAction::MoveDown),
+    (Mode::Overlay, &["k"], KeyAction::MoveUp),
+    (Mode::Overlay, &["up"], KeyAction::MoveUp),
+    (Mode::Overlay, &["enter"], KeyAction::Confirm),
+    (Mode::Overlay, &["escape"], KeyAction::Cancel),
+    (Mode::Overlay, &["shift-/"], KeyAction::Help),
+];
+
+/// `?` overlay rows, in display order: group name + `(action, label)`.
+const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
+    (
+        "Move",
+        &[
+            (KeyAction::MoveDown, "Line down"),
+            (KeyAction::MoveUp, "Line up"),
+            (KeyAction::HalfPageDown, "Half page down"),
+            (KeyAction::HalfPageUp, "Half page up"),
+            (KeyAction::GoTop, "First line"),
+            (KeyAction::GoBottom, "Last line"),
+            (KeyAction::NextChange, "Next change"),
+            (KeyAction::PrevChange, "Previous change"),
+            (KeyAction::NextStep, "Next step"),
+            (KeyAction::PrevStep, "Previous step"),
+        ],
+    ),
+    (
+        "Context",
+        &[
+            (KeyAction::ExpandAbove, "Read 20 lines above"),
+            (KeyAction::ExpandBelow, "Expand gap below"),
+            (KeyAction::ExpandGapAlt, "Expand this gap"),
+            (KeyAction::LoadFunction, "Load whole function"),
+            (KeyAction::CollapseContext, "Collapse context"),
+            (KeyAction::ToggleFold, "Fold / unfold hunk"),
+        ],
+    ),
+    (
+        "Review",
+        &[
+            (KeyAction::Approve, "Looks good"),
+            (KeyAction::UndoApprove, "Undo looks good"),
+            (KeyAction::Comment, "Comment on line"),
+            (KeyAction::VisualLine, "Visual line select"),
+            (KeyAction::Yank, "Copy selection"),
+            (KeyAction::CopyForAgent, "Copy review for an agent"),
+        ],
+    ),
+    (
+        "Panels",
+        &[
+            (KeyAction::AskAgent, "Ask the agent"),
+            (KeyAction::ReadDescription, "Read the description"),
+            (KeyAction::ConversationTab, "Conversation"),
+            (KeyAction::VerdictTab, "Verdict"),
+            (KeyAction::ToggleSidebar, "Toggle sidebar"),
+        ],
+    ),
+    (
+        "App",
+        &[
+            (KeyAction::Cancel, "Close / back"),
+            (KeyAction::Help, "All keys"),
+            (KeyAction::BackToQueue, "Back to queue / quit"),
+            (KeyAction::ReviewFirst, "Review first"),
+            (KeyAction::Confirm, "Open / confirm"),
+        ],
+    ),
+];
+
+/// Parsed key table plus the one in-flight prefix.
+pub struct Keymap {
+    bindings: Vec<(Mode, Vec<Key>, KeyAction)>,
+    pending: Option<(Vec<Key>, Mode, u64 /*started_ms*/)>,
+}
+
+impl Keymap {
+    pub fn default_bindings() -> Self {
+        let bindings = BINDINGS
+            .iter()
+            .map(|(mode, keys, action)| {
+                let keys = keys
+                    .iter()
+                    .map(|raw| Key::parse(raw).expect("binding key parses"))
+                    .collect();
+                (*mode, keys, *action)
+            })
+            .collect();
+        Self {
+            bindings,
+            pending: None,
+        }
+    }
+
+    pub fn feed(&mut self, mode: Mode, key: &Key, now_ms: u64) -> Feed {
+        // Rule 3: escape always drops a pending prefix without resolving it.
+        if key.key.eq_ignore_ascii_case("escape") {
+            self.pending = None;
+            return match self.single(mode, key) {
+                Some(action) => Feed::Actions(vec![action]),
+                None => Feed::Unbound,
+            };
+        }
+        let Some((seq, seq_mode, started)) = self.pending.take() else {
+            return self.feed_fresh(mode, key, now_ms);
+        };
+        // Rule 4: a mode change discards the prefix silently.
+        if seq_mode != mode {
+            return self.feed_fresh(mode, key, now_ms);
+        }
+        let timed_out = now_ms.saturating_sub(started) >= SEQUENCE_TIMEOUT_MS;
+        // Rule 2: only a key that arrives in time may complete the sequence.
+        if !timed_out {
+            let mut full = seq.clone();
+            full.push(key.clone());
+            if let Some(action) = self.sequence(mode, &full) {
+                return Feed::Actions(vec![action]);
+            }
+        }
+        let prefix = self.prefix_action(mode, &seq);
+        let next = self.feed_fresh(mode, key, now_ms);
+        Self::combine(prefix, next)
+    }
+
+    /// Call periodically (UI timer). If a prefix has been pending >= SEQUENCE_TIMEOUT_MS,
+    /// resolve it to its single-key action (if any) and clear it.
+    pub fn tick(&mut self, now_ms: u64) -> Option<KeyAction> {
+        let (seq, mode, started) = self.pending.take()?;
+        if now_ms.saturating_sub(started) >= SEQUENCE_TIMEOUT_MS {
+            self.prefix_action(mode, &seq)
+        } else {
+            self.pending = Some((seq, mode, started));
+            None
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Display keycap for the action's primary binding in Normal mode (e.g. "J", "^D", "]c", "⌘B", "?").
+    pub fn keycap(&self, action: KeyAction) -> &'static str {
+        action.keycap()
+    }
+
+    /// Groups for the `?` overlay, in this order: "Move", "Context", "Review", "Panels", "App".
+    pub fn cheat_sheet(&self) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
+        CHEAT_SHEET
+            .iter()
+            .map(|(group, rows)| {
+                let rows = rows
+                    .iter()
+                    .map(|(action, label)| (self.keycap(*action), *label))
+                    .collect();
+                (*group, rows)
+            })
+            .collect()
+    }
+
+    /// Rule 1: a fresh key starts a sequence if one starts with it, else it is a
+    /// single-key binding, else it is unbound.
+    fn feed_fresh(&mut self, mode: Mode, key: &Key, now_ms: u64) -> Feed {
+        if self.starts_sequence(mode, key) {
+            self.pending = Some((vec![key.clone()], mode, now_ms));
+            return Feed::Pending;
+        }
+        match self.single(mode, key) {
+            Some(action) => Feed::Actions(vec![action]),
+            None => Feed::Unbound,
+        }
+    }
+
+    /// The single-key action of the first key of `seq` (the key that went pending).
+    fn prefix_action(&self, mode: Mode, seq: &[Key]) -> Option<KeyAction> {
+        match seq {
+            [first] => self.single(mode, first),
+            _ => None,
+        }
+    }
+
+    /// Merge a resolved prefix action with the result of processing the new key.
+    fn combine(prefix: Option<KeyAction>, next: Feed) -> Feed {
+        match next {
+            Feed::Actions(mut actions) => {
+                if let Some(action) = prefix {
+                    actions.insert(0, action);
+                }
+                Feed::Actions(actions)
+            }
+            Feed::Pending => match prefix {
+                Some(action) => Feed::Actions(vec![action]),
+                None => Feed::Pending,
+            },
+            Feed::Unbound => match prefix {
+                Some(action) => Feed::Actions(vec![action]),
+                None => Feed::Unbound,
+            },
+        }
+    }
+
+    fn single(&self, mode: Mode, key: &Key) -> Option<KeyAction> {
+        self.bindings
+            .iter()
+            .find_map(|(binding_mode, keys, action)| {
+                (keys.len() == 1 && *binding_mode == mode && same_key(&keys[0], key))
+                    .then_some(*action)
+            })
+    }
+
+    fn starts_sequence(&self, mode: Mode, key: &Key) -> bool {
+        self.bindings.iter().any(|(binding_mode, keys, _)| {
+            keys.len() > 1 && *binding_mode == mode && same_key(&keys[0], key)
+        })
+    }
+
+    fn sequence(&self, mode: Mode, seq: &[Key]) -> Option<KeyAction> {
+        self.bindings
+            .iter()
+            .find_map(|(binding_mode, keys, action)| {
+                (*binding_mode == mode
+                    && keys.len() == seq.len()
+                    && keys.iter().zip(seq).all(|(a, b)| same_key(a, b)))
+                .then_some(*action)
+            })
+    }
+}
+
+/// Rule 6: every flag must match; the base key compares case-insensitively.
+fn same_key(a: &Key, b: &Key) -> bool {
+    a.key.eq_ignore_ascii_case(&b.key)
+        && a.ctrl == b.ctrl
+        && a.alt == b.alt
+        && a.shift == b.shift
+        && a.cmd == b.cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(s: &str) -> Key {
+        Key::parse(s).expect("test key parses")
+    }
+
+    fn press(km: &mut Keymap, mode: Mode, s: &str, now_ms: u64) -> Feed {
+        km.feed(mode, &key(s), now_ms)
+    }
+
+    fn acts(actions: &[KeyAction]) -> Feed {
+        Feed::Actions(actions.to_vec())
+    }
+
+    #[test]
+    fn parses_modifiers_and_rejects_unknown() {
+        assert_eq!(Key::parse("j"), Some(key("j")));
+        assert_eq!(
+            Key::parse("ctrl-shift-x"),
+            Some(Key {
+                ctrl: true,
+                shift: true,
+                alt: false,
+                cmd: false,
+                ..key("x")
+            })
+        );
+        assert_eq!(
+            Key::parse("shift-g"),
+            Some(Key {
+                shift: true,
+                ..key("g")
+            })
+        );
+        assert_eq!(
+            Key::parse("cmd-b"),
+            Some(Key {
+                cmd: true,
+                ..key("b")
+            })
+        );
+        assert_eq!(
+            Key::parse("shift-/"),
+            Some(Key {
+                shift: true,
+                ..key("/")
+            })
+        );
+        assert_eq!(Key::parse("]"), Some(key("]")));
+        assert_eq!(Key::parse("enter"), Some(key("enter")));
+        assert_eq!(Key::parse("escape"), Some(key("escape")));
+        assert_eq!(Key::parse("space"), Some(key("space")));
+        // The base key is normalized to lowercase.
+        assert_eq!(Key::parse("J"), Some(key("j")));
+        assert_eq!(Key::parse(""), None);
+        assert_eq!(Key::parse("hyper-x"), None);
+        assert_eq!(Key::parse("-"), None);
+        assert_eq!(Key::parse("ctrl-"), None);
+    }
+
+    #[test]
+    fn normal_single_keys_resolve() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(
+            press(&mut km, Mode::Normal, "j", 0),
+            acts(&[KeyAction::MoveDown])
+        );
+        assert!(!km.is_pending());
+        assert_eq!(
+            press(&mut km, Mode::Normal, "ctrl-d", 0),
+            acts(&[KeyAction::HalfPageDown])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "shift-g", 0),
+            acts(&[KeyAction::GoBottom])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "shift-/", 0),
+            acts(&[KeyAction::Help])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "cmd-b", 0),
+            acts(&[KeyAction::ToggleSidebar])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "down", 0),
+            acts(&[KeyAction::MoveDown])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "up", 0),
+            acts(&[KeyAction::MoveUp])
+        );
+    }
+
+    #[test]
+    fn g_then_g_goes_top() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
+        assert!(km.is_pending());
+        assert_eq!(
+            press(&mut km, Mode::Normal, "g", 100),
+            acts(&[KeyAction::GoTop])
+        );
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn bracket_c_sequences() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "]", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "c", 100),
+            acts(&[KeyAction::NextChange])
+        );
+        assert!(!km.is_pending());
+
+        assert_eq!(press(&mut km, Mode::Normal, "[", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "c", 100),
+            acts(&[KeyAction::PrevChange])
+        );
+        assert!(!km.is_pending());
+
+        assert_eq!(press(&mut km, Mode::Normal, "z", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "c", 100),
+            acts(&[KeyAction::CollapseContext])
+        );
+    }
+
+    #[test]
+    fn prefix_then_other_bound_key_yields_two_actions() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "]", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "j", 100),
+            acts(&[KeyAction::ExpandBelow, KeyAction::MoveDown])
+        );
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn tick_resolves_prefix_after_timeout() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "[", 0), Feed::Pending);
+        assert_eq!(km.tick(SEQUENCE_TIMEOUT_MS - 1), None);
+        assert!(km.is_pending());
+        assert_eq!(km.tick(SEQUENCE_TIMEOUT_MS), Some(KeyAction::ExpandAbove));
+        assert!(!km.is_pending());
+        assert_eq!(km.tick(SEQUENCE_TIMEOUT_MS + 100), None);
+
+        assert_eq!(press(&mut km, Mode::Normal, "]", 0), Feed::Pending);
+        assert_eq!(km.tick(SEQUENCE_TIMEOUT_MS), Some(KeyAction::ExpandBelow));
+
+        // g and z have no single-key action to resolve to.
+        assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
+        assert_eq!(km.tick(SEQUENCE_TIMEOUT_MS), None);
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn repeated_bracket_prefix_resolves_and_stays_pending() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "[", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "[", 100),
+            acts(&[KeyAction::ExpandAbove])
+        );
+        assert!(km.is_pending());
+        assert_eq!(
+            km.tick(100 + SEQUENCE_TIMEOUT_MS),
+            Some(KeyAction::ExpandAbove)
+        );
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn unbound_after_prefix_clears_it() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
+        assert_eq!(press(&mut km, Mode::Normal, "x", 100), Feed::Unbound);
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn escape_clears_pending_without_resolving() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "z", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "escape", 100),
+            acts(&[KeyAction::Cancel])
+        );
+        assert!(!km.is_pending());
+
+        assert_eq!(press(&mut km, Mode::Normal, "[", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "escape", 100),
+            acts(&[KeyAction::Cancel])
+        );
+    }
+
+    #[test]
+    fn timeout_resolves_prefix_then_processes_new_key() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "[", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "j", SEQUENCE_TIMEOUT_MS),
+            acts(&[KeyAction::ExpandAbove, KeyAction::MoveDown])
+        );
+        assert!(!km.is_pending());
+
+        // g has no single action, so the new g just goes pending.
+        assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "g", SEQUENCE_TIMEOUT_MS),
+            Feed::Pending
+        );
+        assert!(km.is_pending());
+    }
+
+    #[test]
+    fn mode_change_discards_pending() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut km, Mode::Overlay, "j", 100),
+            acts(&[KeyAction::MoveDown])
+        );
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn insert_mode_only_escape_is_bound() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Insert, "j", 0), Feed::Unbound);
+        assert_eq!(press(&mut km, Mode::Insert, "ctrl-d", 0), Feed::Unbound);
+        assert_eq!(
+            press(&mut km, Mode::Insert, "escape", 0),
+            acts(&[KeyAction::Cancel])
+        );
+        assert!(!km.is_pending());
+    }
+
+    #[test]
+    fn visual_line_mode_bindings() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(
+            press(&mut km, Mode::VisualLine, "y", 0),
+            acts(&[KeyAction::Yank])
+        );
+        assert_eq!(press(&mut km, Mode::VisualLine, "l", 0), Feed::Unbound);
+        assert_eq!(
+            press(&mut km, Mode::VisualLine, "ctrl-u", 0),
+            acts(&[KeyAction::HalfPageUp])
+        );
+        assert_eq!(
+            press(&mut km, Mode::VisualLine, "down", 0),
+            acts(&[KeyAction::MoveDown])
+        );
+        assert_eq!(
+            press(&mut km, Mode::VisualLine, "a", 0),
+            acts(&[KeyAction::AskAgent])
+        );
+        assert_eq!(
+            press(&mut km, Mode::VisualLine, "escape", 0),
+            acts(&[KeyAction::Cancel])
+        );
+        // No sequences in this mode, so g is simply unbound.
+        assert_eq!(press(&mut km, Mode::VisualLine, "g", 0), Feed::Unbound);
+    }
+
+    #[test]
+    fn overlay_mode_bindings() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(
+            press(&mut km, Mode::Overlay, "j", 0),
+            acts(&[KeyAction::MoveDown])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Overlay, "k", 0),
+            acts(&[KeyAction::MoveUp])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Overlay, "enter", 0),
+            acts(&[KeyAction::Confirm])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Overlay, "escape", 0),
+            acts(&[KeyAction::Cancel])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Overlay, "shift-/", 0),
+            acts(&[KeyAction::Help])
+        );
+        assert_eq!(press(&mut km, Mode::Overlay, "q", 0), Feed::Unbound);
+    }
+
+    #[test]
+    fn reset_clears_pending() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
+        km.reset();
+        assert!(!km.is_pending());
+        assert_eq!(km.tick(SEQUENCE_TIMEOUT_MS), None);
+    }
+
+    #[test]
+    fn keycaps_follow_the_table() {
+        let km = Keymap::default_bindings();
+        assert_eq!(km.keycap(KeyAction::LoadFunction), "{");
+        assert_eq!(km.keycap(KeyAction::NextChange), "]c");
+        assert_eq!(km.keycap(KeyAction::GoTop), "gg");
+        assert_eq!(km.keycap(KeyAction::GoBottom), "G");
+        assert_eq!(km.keycap(KeyAction::ToggleSidebar), "⌘B");
+        assert_eq!(km.keycap(KeyAction::Help), "?");
+        for (mode, _, action) in &km.bindings {
+            if *mode == Mode::Normal {
+                assert_eq!(km.keycap(*action), action.keycap());
+            }
+        }
+    }
+
+    #[test]
+    fn cheat_sheet_matches_spec() {
+        let km = Keymap::default_bindings();
+        let expected: &[(&str, &[(&str, &str)])] = &[
+            (
+                "Move",
+                &[
+                    ("J", "Line down"),
+                    ("K", "Line up"),
+                    ("^D", "Half page down"),
+                    ("^U", "Half page up"),
+                    ("gg", "First line"),
+                    ("G", "Last line"),
+                    ("]c", "Next change"),
+                    ("[c", "Previous change"),
+                    ("^J", "Next step"),
+                    ("^K", "Previous step"),
+                ],
+            ),
+            (
+                "Context",
+                &[
+                    ("[", "Read 20 lines above"),
+                    ("]", "Expand gap below"),
+                    ("\\", "Expand this gap"),
+                    ("{", "Load whole function"),
+                    ("zc", "Collapse context"),
+                    ("space", "Fold / unfold hunk"),
+                ],
+            ),
+            (
+                "Review",
+                &[
+                    ("L", "Looks good"),
+                    ("U", "Undo looks good"),
+                    ("M", "Comment on line"),
+                    ("V", "Visual line select"),
+                    ("y", "Copy selection"),
+                    ("Y", "Copy review for an agent"),
+                ],
+            ),
+            (
+                "Panels",
+                &[
+                    ("A", "Ask the agent"),
+                    ("D", "Read the description"),
+                    ("C", "Conversation"),
+                    ("V", "Verdict"),
+                    ("⌘B", "Toggle sidebar"),
+                ],
+            ),
+            (
+                "App",
+                &[
+                    ("esc", "Close / back"),
+                    ("?", "All keys"),
+                    ("Q", "Back to queue / quit"),
+                    ("P", "Review first"),
+                    ("↵", "Open / confirm"),
+                ],
+            ),
+        ];
+        let sheet = km.cheat_sheet();
+        assert_eq!(sheet.len(), expected.len());
+        for ((group, rows), (want_group, want_rows)) in sheet.iter().zip(expected) {
+            assert_eq!(group, want_group);
+            assert_eq!(rows.as_slice(), *want_rows, "rows for {group}");
+        }
+    }
+
+    #[test]
+    fn cheat_sheet_covers_every_normal_action_once() {
+        let km = Keymap::default_bindings();
+        let sheet = km.cheat_sheet();
+
+        let mut sheet_caps: Vec<&str> = sheet
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|(cap, _)| *cap))
+            .collect();
+        let mut binding_caps: Vec<&str> = {
+            let mut actions: Vec<KeyAction> = Vec::new();
+            for (mode, _, action) in &km.bindings {
+                if *mode == Mode::Normal && !actions.contains(action) {
+                    actions.push(*action);
+                }
+            }
+            actions.iter().map(|action| action.keycap()).collect()
+        };
+        sheet_caps.sort_unstable();
+        binding_caps.sort_unstable();
+        assert_eq!(sheet_caps, binding_caps);
+    }
+
+    #[test]
+    fn bindings_are_unique_per_mode() {
+        let km = Keymap::default_bindings();
+        for (i, (mode, keys, action)) in km.bindings.iter().enumerate() {
+            assert!(!keys.is_empty(), "empty binding for {action:?}");
+            for (other_mode, other_keys, other_action) in km.bindings.iter().skip(i + 1) {
+                let duplicate = mode == other_mode
+                    && keys.len() == other_keys.len()
+                    && keys.iter().zip(other_keys).all(|(a, b)| same_key(a, b));
+                assert!(
+                    !duplicate,
+                    "duplicate binding {mode:?} {keys:?} ({action:?} / {other_action:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sequences_only_exist_in_normal_mode() {
+        let km = Keymap::default_bindings();
+        for (mode, keys, _) in &km.bindings {
+            if *mode != Mode::Normal {
+                assert_eq!(keys.len(), 1, "{mode:?} has a sequence: {keys:?}");
+            }
+        }
+    }
+}
