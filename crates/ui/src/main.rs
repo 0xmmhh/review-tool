@@ -8,21 +8,27 @@ mod view;
 use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    let app = Application::with_platform(gpui_platform::current_platform(false));
+    app.run(|cx: &mut App| {
+        gpui_component::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            |window, cx| {
-                let session = load_session();
-                let view = cx.new(|cx| view::AppView::new(session, cx));
-                window.focus(&view.read(cx).focus.clone());
-                view
-            },
-        )
-        .unwrap();
+        cx.spawn(async move |cx| {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    let session = load_session();
+                    let view = cx.new(|cx| view::AppView::new(session, cx));
+                    let focus = view.read(cx).focus.clone();
+                    window.focus(&focus, cx);
+                    cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                },
+            )?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .detach();
         cx.activate(true);
     });
 }
