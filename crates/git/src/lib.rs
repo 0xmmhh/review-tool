@@ -1,7 +1,8 @@
 //! M-git: local checkout management, hunk stability, CI checks, review submission.
 //!
-//! Seams (CONTRACT.md): `ensure_checkout(pr) -> path`, `hunks(pr, sha)` (raw
-//! patch fetch + [`retain_approvals`]; Hunk parsing itself lives in M-diff),
+//! Seams (CONTRACT.md): `ensure_pr(detail) -> path`, `pr_diff(base, head)`,
+//! `file_at(sha, path)` + [`FileCache`], `hunks(pr, sha)` (raw patch fetch +
+//! [`retain_approvals`]; Hunk parsing itself lives in M-diff),
 //! `submit_review(pr, verdict, held)`, `checks(pr)`.
 //!
 //! Adapters: [`LocalGit`] shells out to the `git` CLI, [`GithubRest`] shells
@@ -9,6 +10,7 @@
 //! All process execution goes through [`Runner`] so tests use [`FakeRunner`]
 //! and never touch the network or disk. This crate has no HTTP/client deps.
 
+pub mod files;
 pub mod github;
 
 use std::cell::RefCell;
@@ -18,6 +20,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+pub use files::FileCache;
 pub use github::*;
 
 /// Canonical hunk id: `sha1(path | old_start,count | new_start,count | norm_lines)`.
@@ -261,32 +264,106 @@ impl<R: Runner> LocalGit<R> {
         self.runner.run(&self.git_bin, args, cwd, None)
     }
 
-    /// Ensure the repo is cloned, the PR head is fetched, and a detached
-    /// worktree at the head SHA exists. Returns the worktree path.
-    pub fn ensure_checkout(&self, workspace_root: &Path, pr: &PrRef) -> Result<PathBuf, GitError> {
-        let repo_dir = self.repo_dir(workspace_root, pr);
+    /// Clone if missing, fetch base and head commits, create/update a detached
+    /// worktree at head. Returns the worktree path.
+    pub fn ensure_pr(&self, workspace_root: &Path, detail: &PrDetail) -> Result<PathBuf, GitError> {
+        let repo_dir = self.repo_dir(workspace_root, &detail.pr);
         if !repo_dir.join(".git").exists() {
-            let url = pr.repo_url();
-            let repo_str = repo_dir.to_string_lossy().to_string();
-            self.git(
-                &["clone", url.as_str(), repo_str.as_str()],
+            std::fs::create_dir_all(workspace_root).map_err(|e| GitError::Command {
+                prog: "create_dir_all".to_string(),
+                message: e.to_string(),
+            })?;
+            let repo_arg = repo_dir.to_string_lossy().to_string();
+            let repo_spec = format!("{}/{}", detail.pr.owner, detail.pr.repo);
+            self.runner.run(
+                "gh",
+                &[
+                    "repo",
+                    "clone",
+                    repo_spec.as_str(),
+                    repo_arg.as_str(),
+                    "--",
+                    "--filter=blob:none",
+                ],
                 Some(workspace_root),
+                None,
             )?;
         }
-        let fetch_ref = pr.fetch_ref();
-        self.git(&["fetch", "origin", fetch_ref.as_str()], Some(&repo_dir))?;
-        let sha = self.git(&["rev-parse", "FETCH_HEAD"], Some(&repo_dir))?;
-        let worktree = self.worktree_dir(workspace_root, pr);
-        if !worktree.exists() {
-            let wt_str = worktree.to_string_lossy().to_string();
+        let head = detail.head_sha.as_str();
+        let base = detail.base_sha.as_str();
+        if self
+            .git(&["fetch", "origin", head, base], Some(&repo_dir))
+            .is_err()
+        {
+            // Some servers refuse fetching by SHA; fall back to the PR ref and
+            // verify the SHAs are present afterwards.
+            let fetch_ref = detail.pr.fetch_ref();
             self.git(
-                &["worktree", "add", "--detach", wt_str.as_str(), sha.as_str()],
+                &[
+                    "fetch",
+                    "origin",
+                    fetch_ref.as_str(),
+                    detail.base_ref.as_str(),
+                ],
+                Some(&repo_dir),
+            )?;
+            let head_commit = format!("{head}^{{commit}}");
+            let base_commit = format!("{base}^{{commit}}");
+            self.git(&["cat-file", "-e", head_commit.as_str()], Some(&repo_dir))?;
+            self.git(&["cat-file", "-e", base_commit.as_str()], Some(&repo_dir))?;
+        }
+        let worktree = self.worktree_dir(workspace_root, &detail.pr);
+        if !worktree.exists() {
+            let wt_arg = worktree.to_string_lossy().to_string();
+            self.git(
+                &["worktree", "add", "--detach", wt_arg.as_str(), head],
                 Some(&repo_dir),
             )?;
         } else {
-            self.git(&["checkout", "--detach", sha.as_str()], Some(&worktree))?;
+            self.git(&["checkout", "--detach", head], Some(&worktree))?;
         }
         Ok(worktree)
+    }
+
+    /// Unified diff of `head` against merge-base(base, head), i.e. `git diff base...head`.
+    pub fn pr_diff(
+        &self,
+        repo_dir: &Path,
+        base_sha: &str,
+        head_sha: &str,
+    ) -> Result<String, GitError> {
+        let range = format!("{base_sha}...{head_sha}");
+        self.git(
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--unified=3",
+                range.as_str(),
+                "--",
+            ],
+            Some(repo_dir),
+        )
+    }
+
+    /// File lines at `sha`; Ok(None) if the path does not exist at that commit.
+    pub fn file_at(
+        &self,
+        repo_dir: &Path,
+        sha: &str,
+        path: &str,
+    ) -> Result<Option<Vec<String>>, GitError> {
+        let spec = format!("{sha}:{path}");
+        match self.git(&["show", spec.as_str()], Some(repo_dir)) {
+            Ok(out) => Ok(Some(out.lines().map(str::to_string).collect())),
+            Err(GitError::Command { message, .. })
+                if message.contains("does not exist")
+                    || message.contains("exists on disk, but not in") =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Raw unified patch of the PR head vs its merge base (feeds M-diff).
@@ -689,9 +766,58 @@ impl<R: Runner> GithubRest<R> {
 // Tests
 // ---------------------------------------------------------------------------
 
+/// Test-only runners. [`FakeRunner`] cannot produce a custom stderr message,
+/// so tests that need one (e.g. `file_at`'s missing-path detection) use this.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    use crate::{GitError, Runner};
+
+    /// Fails every call with the same message; logs calls like [`FakeRunner`].
+    #[derive(Debug)]
+    pub struct FailingRunner {
+        pub message: String,
+        pub calls: RefCell<Vec<(String, Vec<String>)>>,
+    }
+
+    impl FailingRunner {
+        pub fn new(message: &str) -> Self {
+            Self {
+                message: message.to_string(),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Runner for FailingRunner {
+        fn run(
+            &self,
+            prog: &str,
+            args: &[&str],
+            cwd: Option<&Path>,
+            _stdin: Option<&[u8]>,
+        ) -> Result<String, GitError> {
+            self.calls.borrow_mut().push((
+                prog.to_string(),
+                args.iter()
+                    .map(|s| s.to_string())
+                    .chain(cwd.map(|p| format!("cwd={}", p.display())))
+                    .collect(),
+            ));
+            Err(GitError::Command {
+                prog: prog.to_string(),
+                message: self.message.clone(),
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::FailingRunner;
 
     fn pr() -> PrRef {
         PrRef::new("octo", "hunk", 1013)
@@ -714,50 +840,202 @@ mod tests {
         );
     }
 
+    const BASE_SHA: &str = "9f1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192";
+    const HEAD_SHA: &str = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+
+    fn detail() -> PrDetail {
+        PrDetail {
+            pr: pr(),
+            title: "chore: rust tooling".to_string(),
+            body: String::new(),
+            author: "octo".to_string(),
+            state: "OPEN".to_string(),
+            is_draft: false,
+            base_sha: BASE_SHA.to_string(),
+            head_sha: HEAD_SHA.to_string(),
+            base_ref: "main".to_string(),
+            head_ref: "chore/rust-tooling".to_string(),
+            viewer_is_author: false,
+            comments: 0,
+            url: "https://github.com/octo/hunk/pull/1013".to_string(),
+        }
+    }
+
     #[test]
-    fn ensure_checkout_clones_fetches_and_adds_worktree() {
-        let missing_root =
-            std::env::temp_dir().join(format!("triag-test-{}-missing", std::process::id()));
-        let _ = std::fs::remove_dir_all(&missing_root);
+    fn ensure_pr_clones_fetches_and_adds_worktree_in_order() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join("workspace");
         let git = LocalGit::new(
             FakeRunner::new()
-                .with("git", &["clone"], "cloned")
-                .with("git", &["fetch"], "")
-                .with("git", &["rev-parse"], "abc123\n")
-                .with("git", &["worktree"], ""),
+                .with("gh", &["repo", "clone", "octo/hunk"], "")
+                .with("git", &["fetch", "origin", HEAD_SHA, BASE_SHA], "")
+                .with("git", &["worktree", "add", "--detach"], ""),
         );
-        let path = git.ensure_checkout(&missing_root, &pr()).unwrap();
-        assert_eq!(path, missing_root.join("octo-hunk-pr1013"));
+
+        let path = git.ensure_pr(&root, &detail()).unwrap();
+        assert_eq!(path, root.join("octo-hunk-pr1013"));
+
         let calls = git.runner.calls.borrow();
-        let progs: Vec<&str> = calls.iter().map(|(p, _)| p.as_str()).collect();
-        assert!(progs.contains(&"git"));
-        assert!(calls.iter().any(|(_, a)| a.iter().any(|s| s == "clone")));
-        assert!(
-            calls
-                .iter()
-                .any(|(_, a)| a.iter().any(|s| s == "refs/pull/1013/head"))
+        assert_eq!(calls.len(), 3);
+
+        // 1. gh repo clone owner/repo <repo_dir_absolute> -- --filter=blob:none
+        assert_eq!(calls[0].0, "gh");
+        let repo_arg = root.join("octo-hunk").to_string_lossy().to_string();
+        assert_eq!(
+            &calls[0].1[..6],
+            &[
+                "repo",
+                "clone",
+                "octo/hunk",
+                repo_arg.as_str(),
+                "--",
+                "--filter=blob:none",
+            ]
+        );
+        assert_eq!(calls[0].1[6], format!("cwd={}", root.display()));
+
+        // 2. git fetch origin <head> <base>, in the clone.
+        assert_eq!(calls[1].0, "git");
+        assert_eq!(&calls[1].1[..4], &["fetch", "origin", HEAD_SHA, BASE_SHA]);
+        assert_eq!(calls[1].1[4], format!("cwd={}", repo_arg));
+
+        // 3. git worktree add --detach <wt> <head>, in the clone.
+        let wt_arg = root.join("octo-hunk-pr1013").to_string_lossy().to_string();
+        assert_eq!(calls[2].0, "git");
+        assert_eq!(
+            &calls[2].1[..5],
+            &["worktree", "add", "--detach", wt_arg.as_str(), HEAD_SHA]
+        );
+        assert_eq!(calls[2].1[5], format!("cwd={}", repo_arg));
+    }
+
+    #[test]
+    fn ensure_pr_falls_back_to_the_pull_ref_when_sha_fetch_fails() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let repo_dir = root.join("octo-hunk");
+        std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
+        let git = LocalGit::new(
+            FakeRunner::new()
+                .with("git", &["fetch", "origin", "refs/pull/1013/head"], "")
+                .with("git", &["cat-file", "-e"], "")
+                .with("git", &["worktree", "add", "--detach"], ""),
+        );
+
+        git.ensure_pr(root, &detail()).unwrap();
+
+        let calls = git.runner.calls.borrow();
+        // Failed SHA fetch, pull-ref fetch, two cat-file checks, worktree add.
+        assert_eq!(calls.len(), 5);
+        assert_eq!(&calls[0].1[..4], &["fetch", "origin", HEAD_SHA, BASE_SHA]);
+        assert_eq!(
+            &calls[1].1[..4],
+            &["fetch", "origin", "refs/pull/1013/head", "main"]
+        );
+        let head_commit = format!("{HEAD_SHA}^{{commit}}");
+        let base_commit = format!("{BASE_SHA}^{{commit}}");
+        assert_eq!(&calls[2].1[..3], &["cat-file", "-e", head_commit.as_str()]);
+        assert_eq!(&calls[3].1[..3], &["cat-file", "-e", base_commit.as_str()]);
+        assert_eq!(
+            &calls[4].1[..5],
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                root.join("octo-hunk-pr1013").to_string_lossy().as_ref(),
+                HEAD_SHA,
+            ]
         );
     }
 
     #[test]
-    fn ensure_checkout_reuses_existing_worktree() {
-        let root = std::env::temp_dir().join(format!("triag-test-{}", std::process::id()));
-        let wt = root.join("octo-hunk-pr1013");
-        std::fs::create_dir_all(&wt).unwrap();
+    fn ensure_pr_checkouts_an_existing_worktree_detached_at_head() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let repo_dir = root.join("octo-hunk");
+        std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("octo-hunk-pr1013")).unwrap();
         let git = LocalGit::new(
             FakeRunner::new()
-                .with("git", &["fetch"], "")
-                .with("git", &["rev-parse"], "abc123")
-                .with("git", &["checkout"], ""),
+                .with("git", &["fetch", "origin", HEAD_SHA, BASE_SHA], "")
+                .with("git", &["checkout", "--detach"], ""),
         );
-        // Repo dir exists with .git so no clone runs.
-        std::fs::create_dir_all(root.join("octo-hunk").join(".git")).unwrap();
-        let path = git.ensure_checkout(&root, &pr()).unwrap();
-        assert_eq!(path, wt);
+
+        let path = git.ensure_pr(root, &detail()).unwrap();
+        assert_eq!(path, root.join("octo-hunk-pr1013"));
+
         let calls = git.runner.calls.borrow();
-        assert!(calls.iter().any(|(_, a)| a.iter().any(|s| s == "--detach")));
+        assert_eq!(calls.len(), 2);
         assert!(!calls.iter().any(|(_, a)| a.iter().any(|s| s == "clone")));
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(&calls[1].1[..3], &["checkout", "--detach", HEAD_SHA]);
+        assert_eq!(
+            calls[1].1[3],
+            format!("cwd={}", root.join("octo-hunk-pr1013").display())
+        );
+    }
+
+    #[test]
+    fn pr_diff_uses_a_three_dot_range_as_one_argument() {
+        let git = LocalGit::new(FakeRunner::new().with(
+            "git",
+            &["diff"],
+            "--- a.txt\n+++ a.txt\n-two\n+TWO\n",
+        ));
+        let out = git.pr_diff(Path::new("/repo"), BASE_SHA, HEAD_SHA).unwrap();
+        assert_eq!(out, "--- a.txt\n+++ a.txt\n-two\n+TWO\n");
+
+        let calls = git.runner.calls.borrow();
+        assert_eq!(calls.len(), 1);
+        let args = &calls[0].1;
+        let range = format!("{BASE_SHA}...{HEAD_SHA}");
+        assert_eq!(
+            &args[..6],
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--unified=3",
+                range.as_str(),
+                "--",
+            ]
+        );
+        // The range is one argument, not two separate SHAs.
+        assert_eq!(args.iter().filter(|a| a.contains("...")).count(), 1);
+    }
+
+    #[test]
+    fn file_at_splits_lines_and_maps_missing_paths_to_none() {
+        let git =
+            LocalGit::new(FakeRunner::new().with("git", &["show", "abc:a.txt"], "one\ntwo\n"));
+        let lines = git
+            .file_at(Path::new("/repo"), "abc", "a.txt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(lines, vec!["one".to_string(), "two".to_string()]);
+        assert_eq!(git.runner.calls.borrow()[0].1[1], "abc:a.txt");
+
+        let missing = LocalGit::new(FailingRunner::new(
+            "fatal: path 'gone.txt' does not exist in 'abc'",
+        ));
+        assert_eq!(
+            missing
+                .file_at(Path::new("/repo"), "abc", "gone.txt")
+                .unwrap(),
+            None
+        );
+        let on_disk = LocalGit::new(FailingRunner::new(
+            "fatal: path 'x.txt' exists on disk, but not in 'abc'",
+        ));
+        assert_eq!(
+            on_disk.file_at(Path::new("/repo"), "abc", "x.txt").unwrap(),
+            None
+        );
+
+        let other = LocalGit::new(FailingRunner::new("fatal: not a git repository"));
+        let err = other
+            .file_at(Path::new("/repo"), "abc", "a.txt")
+            .unwrap_err();
+        assert!(err.to_string().contains("not a git repository"));
     }
 
     #[test]
