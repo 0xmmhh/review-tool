@@ -356,7 +356,7 @@ fn whole(s: &str) -> Span {
 /// Split into (token, byte_start, byte_end); tokens alternate between
 /// alphanumeric/underscore runs and single non-alphanumeric chars, so
 /// `Lazy` -> `LazyLock` aligns on the common `Lazy` token.
-fn tokenize(s: &str) -> Vec<(&str, usize, usize)> {
+pub(crate) fn tokenize(s: &str) -> Vec<(&str, usize, usize)> {
     let mut toks = Vec::new();
     let mut i = 0;
     let bytes = s.as_bytes();
