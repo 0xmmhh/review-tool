@@ -2,7 +2,8 @@
 //! Ignored by default (needs network + auth). Run with:
 //! `cargo test -p git --test live_github -- --ignored --nocapture`
 
-use git::{GithubRest, SystemRunner};
+use diff::{FileStatus, parse_unified_diff};
+use git::{FileCache, GithubRest, LocalGit, SystemRunner};
 
 #[test]
 #[ignore = "needs network and a gh login"]
@@ -28,6 +29,63 @@ fn queue_and_detail_against_real_github() {
             &detail.head_sha[..8]
         );
     }
+}
+
+/// Full open-PR path against the real GitHub API: queue -> detail -> clone,
+/// fetch, worktree -> diff -> every touched file loadable at head.
+#[test]
+#[ignore = "needs network and a gh login"]
+fn open_first_pr_checks_out_and_loads_every_file() {
+    let gh = GithubRest::new(SystemRunner);
+    let queue = gh.queue().expect("queue");
+    println!("queue={}", queue.len());
+    let Some(first) = queue.first() else {
+        println!("queue is empty, nothing to open");
+        return;
+    };
+    let detail = gh.pr_detail(&first.pr).expect("pr_detail");
+    println!(
+        "pr={} head={} base={}",
+        detail.pr.key(),
+        &detail.head_sha[..8],
+        &detail.base_sha[..8]
+    );
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let local = LocalGit::new(SystemRunner);
+    let worktree = local.ensure_pr(tmp.path(), &detail).expect("ensure_pr");
+    println!("worktree={}", worktree.display());
+    assert!(worktree.join(".git").exists(), "worktree has a .git file");
+
+    let repo = local.repo_dir(tmp.path(), &detail.pr);
+    let patch = local
+        .pr_diff(&repo, &detail.base_sha, &detail.head_sha)
+        .expect("pr_diff");
+    assert!(
+        !patch.trim().is_empty(),
+        "empty diff for {}",
+        detail.pr.key()
+    );
+
+    let hunks = parse_unified_diff(&patch);
+    println!("patch_bytes={} hunks={}", patch.len(), hunks.len());
+    let mut cache = FileCache::new();
+    for hunk in &hunks {
+        let loaded = cache
+            .get_or_load(&local, &repo, &detail.head_sha, &hunk.path)
+            .unwrap_or_else(|e| panic!("file_at head {}: {e}", hunk.path));
+        assert!(
+            loaded.is_some() || hunk.status == FileStatus::Deleted,
+            "missing at head: {} ({:?})",
+            hunk.path,
+            hunk.status
+        );
+    }
+    println!(
+        "loaded {} files at head from {} hunks",
+        cache.len(),
+        hunks.len()
+    );
 }
 
 /// Regression: SystemRunner must capture stdout/stderr instead of inheriting them.
