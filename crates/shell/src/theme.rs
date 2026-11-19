@@ -401,6 +401,9 @@ pub mod scale {
     pub const TOOLBAR_HEIGHT: f32 = 42.;
     pub const SURFACE_INSET: f32 = 6.;
     pub const SURFACE_RADIUS: f32 = 14.;
+    /// Opacity of the frame color over the blurred desktop (macOS vibrancy).
+    /// 1git's frame lets the wallpaper bleed through; the surface stays opaque.
+    pub const FRAME_OPACITY: f32 = 0.86;
     pub const ICON_RAIL_WIDTH: f32 = 44.;
 }
 
