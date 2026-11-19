@@ -12,7 +12,7 @@ Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Review
 | T-002 | 1git theme tokens in `shell::theme` | M0 | T-001 | low | M | done |
 | T-007 | Modal keymap engine with sequences | M0 | T-001 | medium | M | done |
 | T-020 | GitHub queue + PR detail via `gh` | M1 | T-001 | medium | M | done |
-| T-003 | Migrate UI to gpui-pre + gpui-component | M0 | T-001, T-002 | high | M | ready |
+| T-003 | Migrate UI to gpui-pre + gpui-component | M0 | T-001, T-002 | high | M | done |
 | T-010 | Tree-sitter languages, highlighting, line tokens | M2 | T-002 | high | M | ready |
 
 **Order and parallelism:**
