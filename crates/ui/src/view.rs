@@ -1,3 +1,4 @@
+use crate::chrome::{self, ChromeTab, RailItem};
 use crate::diffview::{self, Card};
 use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
@@ -121,6 +122,46 @@ impl AppView {
             Screen::Workspace { .. } => self.workspace_key(action),
         }
         cx.notify();
+    }
+
+    /// Back to the queue from any screen: what the queue tab, the Home button
+    /// and the rail's Queue icon do (`q`'s destination).
+    fn go_to_queue(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.nav.screen, Screen::Queue) {
+            self.nav.screen = Screen::Queue;
+        }
+        cx.notify();
+    }
+
+    /// Title-bar tabs for the current navigation state.
+    fn chrome_tabs(&self) -> Vec<ChromeTab> {
+        let mut tabs = vec![ChromeTab {
+            label: "Review queue".into(),
+            suffix: String::new(),
+            badge: Some(self.nav.queue_count.to_string()),
+            active: matches!(self.nav.screen, Screen::Queue),
+        }];
+        if let Some(pr) = self.open_pr_number() {
+            tabs.push(ChromeTab {
+                label: if self.s.repo_name.is_empty() {
+                    "demo".into()
+                } else {
+                    self.s.repo_name.clone()
+                },
+                suffix: pr_suffix(pr),
+                badge: None,
+                active: true,
+            });
+        }
+        tabs
+    }
+
+    /// The PR whose review screens are open, if any.
+    fn open_pr_number(&self) -> Option<u64> {
+        match &self.nav.screen {
+            Screen::Queue => None,
+            Screen::Description { pr } | Screen::Workspace { pr, .. } => Some(*pr),
+        }
     }
 
     fn workspace_key(&mut self, a: KeyAction) {
@@ -724,6 +765,10 @@ impl AppView {
                             .min_w_0()
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_xs()
                                     .text_color(rgb(t.colors.brand))
                                     .child(format!(
@@ -734,12 +779,20 @@ impl AppView {
                             )
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_xl()
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .child(st.title.clone()),
                             )
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_color(rgb(t.colors.muted))
                                     .child(st.instruction.clone()),
                             ),
@@ -934,6 +987,15 @@ impl AppView {
     }
 }
 
+/// Tab suffix for the PR tab: `#72`; empty for a local session (PR 0).
+fn pr_suffix(pr: u64) -> String {
+    if pr == 0 {
+        String::new()
+    } else {
+        format!("#{pr}")
+    }
+}
+
 impl Focusable for AppView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
@@ -948,16 +1010,33 @@ impl Render for AppView {
             Screen::Description { .. } => self.render_description(),
             Screen::Workspace { tab, .. } => self.render_workspace(tab),
         };
+        let tabs = self.chrome_tabs();
+        let rail = if matches!(self.nav.screen, Screen::Queue) {
+            RailItem::Queue
+        } else {
+            RailItem::Review
+        };
         div()
             .id("root")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev, _w, cx| this.on_key(ev, cx)))
+            .on_action(cx.listener(|this, _: &chrome::BackToQueue, _w, cx| this.go_to_queue(cx)))
             .size_full()
             .relative()
-            // Flat 1git backdrop; the workspace lays its own surfaces on top.
-            .bg(rgb(t.colors.frame))
             .text_color(rgb(t.colors.ink))
-            .child(body)
+            .child(chrome::chrome(t, &tabs, rail, body.into_any_element(), cx))
             .when(self.help, |d| d.child(self.render_help()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pr_suffix;
+
+    #[test]
+    fn pr_tab_suffix() {
+        assert_eq!(pr_suffix(0), "");
+        assert_eq!(pr_suffix(72), "#72");
+        assert_eq!(pr_suffix(1013), "#1013");
     }
 }
