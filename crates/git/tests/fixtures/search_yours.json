@@ -1,0 +1,28 @@
+{
+  "data": {
+    "search": {
+      "nodes": [
+        {
+          "number": 900,
+          "title": "feat: two-pass fuzzy matching",
+          "isDraft": false,
+          "updatedAt": "2026-11-21T12:00:00Z",
+          "url": "https://github.com/dmtrKovalenko/fff/pull/900",
+          "author": { "login": "dmtrKovalenko" },
+          "repository": { "name": "fff", "owner": { "login": "dmtrKovalenko" } },
+          "comments": { "totalCount": 7 }
+        },
+        {
+          "number": 77,
+          "title": "fix: keep hunk approvals across rebases",
+          "isDraft": true,
+          "updatedAt": "2026-11-18T09:30:00Z",
+          "url": "https://github.com/octo/hunk/pull/77",
+          "author": { "login": "dmtrKovalenko" },
+          "repository": { "name": "hunk", "owner": { "login": "octo" } },
+          "comments": { "totalCount": 0 }
+        }
+      ]
+    }
+  }
+}

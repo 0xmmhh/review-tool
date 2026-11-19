@@ -1,0 +1,28 @@
+{
+  "data": {
+    "search": {
+      "nodes": [
+        {
+          "number": 1013,
+          "title": "chore: update Rust tooling, adopt stable APIs and fix Clippy",
+          "isDraft": false,
+          "updatedAt": "2026-11-25T02:00:00Z",
+          "url": "https://github.com/dmtrKovalenko/fff/pull/1013",
+          "author": { "login": "dmtrKovalenko" },
+          "repository": { "name": "fff", "owner": { "login": "dmtrKovalenko" } },
+          "comments": { "totalCount": 4 }
+        },
+        {
+          "number": 55,
+          "title": "docs: describe the queue merge rules",
+          "isDraft": false,
+          "updatedAt": "2026-11-17T00:00:00Z",
+          "url": "https://github.com/octo/hunk/pull/55",
+          "author": { "login": "mona" },
+          "repository": { "name": "hunk", "owner": { "login": "octo" } },
+          "comments": { "totalCount": 1 }
+        }
+      ]
+    }
+  }
+}

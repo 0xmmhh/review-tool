@@ -1,0 +1,21 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "number": 1013,
+        "title": "chore: update Rust tooling, adopt stable APIs and fix Clippy",
+        "body": "Replaces the pinned nightly with stable 1.90 and clears the Clippy backlog.\n\n- bumps `cargo-deny`\n- fixes `needless_borrow` lints",
+        "state": "OPEN",
+        "isDraft": false,
+        "url": "https://github.com/dmtrKovalenko/fff/pull/1013",
+        "baseRefName": "main",
+        "headRefName": "chore/rust-tooling",
+        "baseRefOid": "9f1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192",
+        "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "author": { "login": "dmtrKovalenko" },
+        "comments": { "totalCount": 3 },
+        "reviewThreads": { "totalCount": 4 }
+      }
+    }
+  }
+}
