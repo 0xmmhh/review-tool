@@ -144,25 +144,42 @@ impl ParsedFile {
         }
 
         let mut tokens = Vec::new();
-        let mut cursor = self.tree.walk();
-        loop {
-            let node = cursor.node();
-            if node.named_child_count() == 0 {
-                let start = node.start_byte().max(line_start);
-                let end = node.end_byte().min(line_end);
-                if start < end && !self.source[start..end].trim().is_empty() {
-                    tokens.push(start - line_start..end - line_start);
-                }
-            } else if cursor.goto_first_child() {
-                continue;
+        self.collect_tokens(self.tree.root_node(), line_start, line_end, &mut tokens);
+        tokens
+    }
+
+    /// Visits only the children that overlap `[line_start, line_end)`: it jumps to the
+    /// first overlapping child by byte offset and stops at the first child past the line,
+    /// so cost is O(depth × log siblings + tokens on the line), not O(file).
+    fn collect_tokens(
+        &self,
+        node: tree_sitter::Node<'_>,
+        line_start: usize,
+        line_end: usize,
+        tokens: &mut Vec<Range<usize>>,
+    ) {
+        if node.named_child_count() == 0 {
+            let start = node.start_byte().max(line_start);
+            let end = node.end_byte().min(line_end);
+            if start < end && !self.source[start..end].trim().is_empty() {
+                tokens.push(start - line_start..end - line_start);
             }
-            loop {
-                if cursor.goto_next_sibling() {
-                    break;
-                }
-                if !cursor.goto_parent() {
-                    return tokens;
-                }
+            return;
+        }
+        let mut cursor = node.walk();
+        if cursor.goto_first_child_for_byte(line_start).is_none() {
+            return;
+        }
+        loop {
+            let child = cursor.node();
+            if child.start_byte() >= line_end {
+                break;
+            }
+            if child.end_byte() > line_start {
+                self.collect_tokens(child, line_start, line_end, tokens);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
             }
         }
     }
