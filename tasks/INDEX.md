@@ -24,10 +24,10 @@ Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Review
 
 | ID | Title | Milestone | Depends on | Risk | Size | Status |
 |---|---|---|---|---|---|---|
-| T-004 | App chrome in 1git style + min window size | M0 | T-003 | medium | M | ready |
-| T-011 | Enclosing scope detection | M2 | T-010 | high | M | ready |
-| T-012 | Intra-line highlighting (pairing + syntax tokens) | M2 | T-010 | medium | M | ready |
-| T-021 | Local PR checkout, PR diff, file cache | M1 | T-020 | medium | M | ready |
+| T-004 | App chrome in 1git style + min window size | M0 | T-003 | medium | M | done |
+| T-011 | Enclosing scope detection | M2 | T-010 | high | M | done |
+| T-012 | Intra-line highlighting (pairing + syntax tokens) | M2 | T-010 | medium | M | done |
+| T-021 | Local PR checkout, PR diff, file cache | M1 | T-020 | medium | M | done |
 
 Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `diff/intraline.rs`; both add one line to `diff/src/lib.rs`, which is a trivial conflict. T-021 is `git` only.
 
