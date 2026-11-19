@@ -1,3 +1,4 @@
+mod chrome;
 mod demo;
 mod diffview;
 mod sandbox;
@@ -5,7 +6,10 @@ mod session;
 mod syntax;
 mod view;
 
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px,
+    size,
+};
 
 fn main() {
     let app = Application::with_platform(gpui_platform::current_platform(false));
@@ -16,6 +20,13 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(1100.), px(700.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("review".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(14.), px(14.))),
+                    }),
+                    app_owns_titlebar_drag: true,
                     ..Default::default()
                 },
                 |window, cx| {
