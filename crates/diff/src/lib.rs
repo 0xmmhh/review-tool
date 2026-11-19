@@ -6,10 +6,12 @@
 
 mod expand;
 mod hunk;
+pub mod intraline;
 pub mod lang;
 pub use expand::{Gap, HunkContext, NEAR_CONTEXT_LINES, ScopeRow, expand_gap, function_context};
 pub use hunk::{
     FileStatus, Hunk, HunkCollapse, HunkId, Line, LineKind, Side, Span, diff_spans, hunk_id,
     parse_unified_diff,
 };
+pub use intraline::{PAIR_THRESHOLD, intra_line_spans, pair_lines, similarity};
 pub use lang::{Lang, ParsedFile, StyledSpan};
