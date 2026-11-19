@@ -123,6 +123,8 @@ impl Runner for SystemRunner {
         if stdin.is_some() {
             cmd.stdin(Stdio::piped());
         }
+        // `spawn` inherits stdout/stderr by default; pipe them so output is captured.
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| GitError::Command {
             prog: prog.to_string(),
             message: e.to_string(),
