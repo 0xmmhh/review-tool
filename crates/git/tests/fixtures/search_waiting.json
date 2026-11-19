@@ -1,0 +1,29 @@
+{
+  "data": {
+    "search": {
+      "nodes": [
+        {},
+        {
+          "number": 42,
+          "title": "feat: parse adaptive line ranges",
+          "isDraft": true,
+          "updatedAt": "2026-11-19T08:00:00Z",
+          "url": "https://github.com/octo/hunk/pull/42",
+          "author": { "login": "octocat" },
+          "repository": { "name": "hunk", "owner": { "login": "octo" } },
+          "comments": { "totalCount": 2 }
+        },
+        {
+          "number": 1013,
+          "title": "chore: update Rust tooling, adopt stable APIs and fix Clippy",
+          "isDraft": false,
+          "updatedAt": "2026-11-20T10:15:00Z",
+          "url": "https://github.com/dmtrKovalenko/fff/pull/1013",
+          "author": null,
+          "repository": { "name": "fff", "owner": { "login": "dmtrKovalenko" } },
+          "comments": { "totalCount": 4 }
+        }
+      ]
+    }
+  }
+}

@@ -9,10 +9,16 @@
 //! All process execution goes through [`Runner`] so tests use [`FakeRunner`]
 //! and never touch the network or disk. This crate has no HTTP/client deps.
 
+pub mod github;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+pub use github::*;
 
 /// Canonical hunk id: `sha1(path | old_start,count | new_start,count | norm_lines)`.
 /// Computed by M-diff; here it is an opaque string used only for equality.
@@ -23,7 +29,7 @@ pub type HunkId = String;
 // ---------------------------------------------------------------------------
 
 /// Which pull request we are operating on.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PrRef {
     pub owner: String,
     pub repo: String,
