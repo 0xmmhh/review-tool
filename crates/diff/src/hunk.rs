@@ -430,7 +430,7 @@ fn runs_to_spans(toks: &[(&str, usize, usize)], changed: &[bool]) -> Vec<Span> {
 }
 
 /// Minimal self-contained SHA-1 (FIPS 180-4) to keep this crate dependency-free.
-fn sha1_hex(input: &[u8]) -> String {
+pub(crate) fn sha1_hex(input: &[u8]) -> String {
     let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut msg = input.to_vec();
     let bit_len = (input.len() as u64).wrapping_mul(8);

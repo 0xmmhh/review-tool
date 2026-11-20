@@ -8,6 +8,7 @@ mod expand;
 mod hunk;
 pub mod intraline;
 pub mod lang;
+pub mod rematch;
 pub mod scope;
 pub use expand::{Gap, HunkContext, NEAR_CONTEXT_LINES, ScopeRow, expand_gap, function_context};
 pub use hunk::{
@@ -16,4 +17,5 @@ pub use hunk::{
 };
 pub use intraline::{PAIR_THRESHOLD, intra_line_spans, pair_lines, similarity};
 pub use lang::{Lang, ParsedFile, StyledSpan};
+pub use rematch::{Rematch, content_key, rematch};
 pub use scope::{Scope, ScopeKind, enclosing_scope};
