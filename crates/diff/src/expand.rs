@@ -1,6 +1,6 @@
 //! Gap model (collapsed lines between hunks) + function context.
 
-use crate::hunk::Line;
+use crate::hunk::{Line, LineKind};
 
 /// Collapsed line range between two hunks of the same file (or file edge).
 ///
@@ -58,6 +58,21 @@ impl Gap {
 /// Convenience wrapper so callers do not need the method form.
 pub fn expand_gap(gap: &mut Gap, n: u32) -> u32 {
     gap.expand(n)
+}
+
+/// Indices of the first line of every changed block (a run of Add/Del
+/// lines) in `lines`. Drives `]c` / `[c`.
+pub fn change_starts(lines: &[Line]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for (i, line) in lines.iter().enumerate() {
+        let changed = line.kind != LineKind::Context;
+        if changed && !in_block {
+            out.push(i);
+        }
+        in_block = changed;
+    }
+    out
 }
 
 /// Signature row shown when the enclosing function starts far above.
@@ -121,6 +136,24 @@ pub fn function_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn change_starts_finds_each_block() {
+        let line = |kind| Line {
+            kind,
+            old_no: None,
+            new_no: None,
+            text: String::new(),
+            dim: false,
+        };
+        use LineKind::*;
+        let lines: Vec<Line> = [Context, Del, Add, Context, Context, Add, Context, Del]
+            .into_iter()
+            .map(line)
+            .collect();
+        assert_eq!(change_starts(&lines), vec![1, 5, 7]);
+        assert!(change_starts(&[line(Context)]).is_empty());
+    }
 
     #[test]
     fn expand_172_by_100_leaves_72() {
