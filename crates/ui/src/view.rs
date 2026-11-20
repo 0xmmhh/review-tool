@@ -1,4 +1,6 @@
+use crate::assets::Icon;
 use crate::chrome::{self, ChromeTab, RailItem};
+use crate::components::{self, ButtonKind};
 use crate::diffview::{self, Card};
 use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
@@ -306,24 +308,11 @@ impl AppView {
     }
 
     fn keycap(&self, s: &str) -> impl IntoElement {
-        div()
-            .px_1p5()
-            .rounded(px(5.))
-            .border_1()
-            .border_color(rgba(self.theme.colors.hairline_strong))
-            .bg(rgba(0xffffff14))
-            .text_xs()
-            .text_color(rgb(self.theme.colors.muted))
-            .child(s.to_string())
+        components::keycap(&self.theme, s.to_string())
     }
 
     fn hint(&self, cap: &str, label: &str) -> impl IntoElement {
-        div()
-            .flex()
-            .gap_1p5()
-            .items_center()
-            .child(self.keycap(cap))
-            .child(label.to_string())
+        components::hint(&self.theme, cap, label)
     }
 
     fn card(&self) -> gpui::Div {
@@ -377,40 +366,17 @@ impl AppView {
                             .gap_2()
                             .px_2()
                             .pt_3()
-                            .text_xs()
-                            .text_color(rgb(t.colors.muted))
-                            .child("LOCAL CHANGES")
-                            .child(div().text_color(rgb(t.colors.brand)).child("1")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(10.))
-                            .bg(rgba(0xffffff12))
-                            .border_1()
-                            .border_color(rgba(t.colors.hairline_strong))
+                            .child(components::section_label(t, "Local changes"))
                             .child(
                                 div()
-                                    .size(px(28.))
-                                    .rounded_full()
-                                    .bg(rgb(t.colors.success))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(rgb(t.colors.frame))
-                                    .child(
-                                        s.repo_name
-                                            .chars()
-                                            .next()
-                                            .unwrap_or('?')
-                                            .to_uppercase()
-                                            .to_string(),
-                                    ),
-                            )
+                                    .text_size(px(scale::text("sm").0))
+                                    .text_color(rgb(t.colors.brand))
+                                    .child("1"),
+                            ),
+                    )
+                    .child(
+                        components::list_row(t, "queue-local", true)
+                            .child(components::avatar(t, &s.repo_name, 28., t.colors.success))
                             .child(
                                 div()
                                     .flex_1()
@@ -423,7 +389,10 @@ impl AppView {
                                                 div()
                                                     .px_2()
                                                     .rounded_full()
-                                                    .bg(rgba(0x5b8def33))
+                                                    .bg(rgba(components::with_alpha(
+                                                        t.colors.brand,
+                                                        0x33,
+                                                    )))
                                                     .text_xs()
                                                     .text_color(rgb(t.colors.brand))
                                                     .child("Opened"),
@@ -445,19 +414,12 @@ impl AppView {
                             ),
                     )
                     .child(
-                        div()
-                            .mt_4()
-                            .flex()
-                            .gap_4()
-                            .px_3()
-                            .py_2()
-                            .rounded_full()
-                            .bg(rgb(t.colors.surface))
-                            .text_xs()
-                            .text_color(rgb(t.colors.muted))
-                            .child(self.hint("↵", "review"))
-                            .child(self.hint("?", "all keys"))
-                            .child(self.hint("Q", "quit")),
+                        div().mt_4().flex().child(
+                            components::glass_bar(t)
+                                .child(self.hint("↵", "review"))
+                                .child(self.hint("?", "all keys"))
+                                .child(self.hint("Q", "quit")),
+                        ),
                     ),
             )
     }
@@ -519,17 +481,14 @@ impl AppView {
                                     s.steps.len()
                                 )),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_full()
-                                    .bg(rgb(t.colors.brand))
-                                    .child("→ Start the review")
-                                    .child(self.keycap("↵")),
-                            ),
+                            .child(components::button(
+                                t,
+                                "start-review",
+                                ButtonKind::Primary,
+                                Some(Icon::ArrowRight),
+                                "Start the review",
+                                Some("↵"),
+                            )),
                     ),
             )
     }
@@ -545,12 +504,15 @@ impl AppView {
                 .justify_center()
                 .py_1()
                 .rounded(px(8.))
-                .when(x == tab, |d| d.bg(rgba(0xffffff1a)))
-                .when_some(x.keycap(), |d, c| d.child(self.keycap(&c.to_string())))
-                .child(match x.keycap() {
-                    Some(_) => x.label()[1..].to_string(),
-                    None => x.label().to_string(),
-                })
+                .items_center()
+                .text_size(px(scale::text("lg").0))
+                .text_color(rgb(if x == tab {
+                    t.colors.ink
+                } else {
+                    t.colors.muted
+                }))
+                .when(x == tab, |d| d.bg(rgb(t.colors.sunken2)))
+                .child(components::mnemonic(t, x.label(), x.keycap().is_some()))
                 .when(x == Tab::Verdict, |d| {
                     d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
                 })
@@ -582,7 +544,7 @@ impl AppView {
                         div()
                             .px_2()
                             .rounded_full()
-                            .bg(rgba(0x3ecf6e33))
+                            .bg(rgba(components::with_alpha(t.colors.success, 0x33)))
                             .text_color(rgb(t.colors.success))
                             .text_xs()
                             .child("Local"),
@@ -600,7 +562,7 @@ impl AppView {
                     .gap_1()
                     .p_1()
                     .rounded(px(10.))
-                    .bg(rgba(0xffffff0d))
+                    .bg(rgb(t.colors.sunken))
                     .children(tabs),
             )
             .child(
@@ -609,23 +571,13 @@ impl AppView {
                     .justify_between()
                     .text_xs()
                     .text_color(rgb(t.colors.muted))
-                    .child(format!("{} STEPS", self.s.steps.len()))
+                    .child(components::section_label(
+                        t,
+                        &format!("{} steps", self.s.steps.len()),
+                    ))
                     .child(prog.counter()),
             )
-            .child(
-                div()
-                    .h(px(3.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(rgba(0xffffff14))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(prog.fraction() as f32))
-                            .rounded_full()
-                            .bg(rgb(t.colors.success)),
-                    ),
-            )
+            .child(components::progress_bar(t, prog.fraction() as f32))
             .child(
                 div()
                     .id("steps")
@@ -694,7 +646,15 @@ impl AppView {
                     .text_xs()
                     .text_color(rgb(t.colors.muted))
                     .child(div().size(px(6.)).rounded_full().bg(rgb(t.colors.success)))
-                    .child(format!("From {}", self.s.repo.display())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(format!("From {}", self.s.repo.display())),
+                    ),
             )
     }
 
