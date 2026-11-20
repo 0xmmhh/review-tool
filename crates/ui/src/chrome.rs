@@ -54,6 +54,8 @@ pub fn chrome(
         .child(
             div()
                 .flex_1()
+                // Lets the row shrink to the window instead of its content.
+                .min_h_0()
                 .flex()
                 .child(rail(theme, rail_active))
                 .child(surface(theme, content)),
@@ -243,6 +245,7 @@ fn rail_item(
 fn surface(theme: &Theme, content: AnyElement) -> Div {
     div()
         .flex_1()
+        .min_w_0()
         .mr(px(scale::SURFACE_INSET))
         .mb(px(scale::SURFACE_INSET))
         .rounded(px(scale::SURFACE_RADIUS))

@@ -39,7 +39,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-006 | Wire keymap engine into UI (modes, timer tick, `?` cheat sheet overlay) | M0 | T-003, T-007 | medium | done (Opus) |
 | T-013 | HunkId re-match after PR update (D7) | M2 | T-001 | medium | done (Opus) |
 | T-014 | Function-context rule on real files (`hunk_context`) + `fffExtension` fixture | M2 | T-011 | high | done (Opus) |
-| T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium |
+| T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium | done (Opus) |
 | T-022 | Disk cache for queue/detail JSON + background refresh contract | M1 | T-020 | low |
 | T-023 | Conversation timeline + reply | M1 | T-020 | medium |
 | T-030 | `model` crate: rows, cursor, steps, approvals (ReviewModel) | M3 | T-012, T-014, T-015 | high |

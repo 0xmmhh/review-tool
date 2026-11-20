@@ -12,7 +12,9 @@ pub mod lang;
 pub mod rematch;
 pub mod scope;
 pub use context::hunk_context;
-pub use expand::{Gap, HunkContext, NEAR_CONTEXT_LINES, ScopeRow, expand_gap, function_context};
+pub use expand::{
+    Gap, HunkContext, NEAR_CONTEXT_LINES, ScopeRow, change_starts, expand_gap, function_context,
+};
 pub use hunk::{
     FileStatus, Hunk, HunkCollapse, HunkId, Line, LineKind, Side, Span, diff_spans, hunk_id,
     parse_unified_diff,
