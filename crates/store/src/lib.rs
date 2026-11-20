@@ -101,6 +101,15 @@ impl Store {
 
     fn init(&self) -> Result<()> {
         self.conn.execute_batch(SCHEMA)?;
+        // Databases created before D7 lack `approvals.content_key`.
+        let has_key = self
+            .conn
+            .prepare("SELECT 1 FROM pragma_table_info('approvals') WHERE name = 'content_key'")?
+            .exists([])?;
+        if !has_key {
+            self.conn
+                .execute("ALTER TABLE approvals ADD COLUMN content_key TEXT", [])?;
+        }
         Ok(())
     }
 
@@ -138,6 +147,54 @@ impl Store {
              ON CONFLICT (pr, hunk_id) DO NOTHING",
             params![pr, hunk_id],
         )?;
+        Ok(())
+    }
+
+    /// Approve and remember the hunk's content key, so the approval survives
+    /// a PR update that only shifts the hunk (D7).
+    pub fn approve_keyed(&self, pr: &str, hunk_id: &str, content_key: &str) -> Result<()> {
+        self.touch(pr)?;
+        self.conn.execute(
+            "INSERT INTO approvals (pr, hunk_id, content_key) VALUES (?1, ?2, ?3)
+             ON CONFLICT (pr, hunk_id) DO UPDATE SET content_key = excluded.content_key",
+            params![pr, hunk_id, content_key],
+        )?;
+        Ok(())
+    }
+
+    /// Every approval with its content key (`None` for pre-D7 rows).
+    pub fn approval_keys(&self, pr: &str) -> Result<Vec<(String, Option<String>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hunk_id, content_key FROM approvals WHERE pr = ?1 ORDER BY approved_at, hunk_id",
+        )?;
+        let rows = stmt
+            .query_map(params![pr], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Apply a re-match decision in one transaction: re-point `moved`
+    /// approvals (old id → new id) and delete `dropped` ones.
+    pub fn apply_rematch(
+        &self,
+        pr: &str,
+        moved: &[(String, String)],
+        dropped: &[String],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (old, new) in moved {
+            tx.execute(
+                "UPDATE approvals SET hunk_id = ?3 WHERE pr = ?1 AND hunk_id = ?2",
+                params![pr, old, new],
+            )?;
+        }
+        for id in dropped {
+            tx.execute(
+                "DELETE FROM approvals WHERE pr = ?1 AND hunk_id = ?2",
+                params![pr, id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -441,6 +498,63 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn keyed_approvals_can_be_moved_and_dropped() {
+        let store = Store::open_in_memory().unwrap();
+        let pr = pr_key("octo", "hunk", 7);
+        store.approve_keyed(&pr, "old-a", "key-a").unwrap();
+        store.approve_keyed(&pr, "old-b", "key-b").unwrap();
+        store.approve(&pr, "legacy").unwrap();
+        let keys = store.approval_keys(&pr).unwrap();
+        assert!(keys.contains(&("old-a".to_string(), Some("key-a".to_string()))));
+        assert!(keys.contains(&("legacy".to_string(), None)));
+
+        store
+            .apply_rematch(
+                &pr,
+                &[("old-a".to_string(), "new-a".to_string())],
+                &["old-b".to_string()],
+            )
+            .unwrap();
+        let ids = store.approvals(&pr).unwrap();
+        assert_eq!(
+            ids,
+            ["new-a", "legacy"].iter().map(|s| s.to_string()).collect()
+        );
+        // The content key travels with the moved approval.
+        assert!(
+            store
+                .approval_keys(&pr)
+                .unwrap()
+                .contains(&("new-a".to_string(), Some("key-a".to_string())))
+        );
+    }
+
+    #[test]
+    fn pre_d7_databases_gain_the_content_key_column() {
+        let dir = std::env::temp_dir().join(format!("store-d7-{}", std::process::id()));
+        let _ = std::fs::remove_file(&dir);
+        {
+            let conn = Connection::open(&dir).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE approvals (pr TEXT NOT NULL, hunk_id TEXT NOT NULL,
+                 approved_at TEXT NOT NULL DEFAULT 'x', PRIMARY KEY (pr, hunk_id));
+                 INSERT INTO approvals (pr, hunk_id) VALUES ('p', 'h');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(
+            store.approval_keys("p").unwrap(),
+            vec![("h".to_string(), None)]
+        );
+        store.approve_keyed("p", "h2", "k").unwrap();
+        drop(store);
+        // Re-opening a migrated database is a no-op.
+        Store::open(&dir).unwrap();
+        let _ = std::fs::remove_file(&dir);
     }
 
     #[test]
