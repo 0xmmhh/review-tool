@@ -25,12 +25,6 @@ pub fn ease_out_quint(t: f32) -> f32 {
     1. - (1. - t).powi(5)
 }
 
-/// Gentler ease-out for short micro motions.
-pub fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    1. - (1. - t).powi(3)
-}
-
 /// Linear interpolation.
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -261,7 +255,6 @@ mod tests {
             assert!(v <= 1.);
             prev = v;
         }
-        assert!(ease_out_cubic(0.5) > 0.8);
     }
 
     #[test]

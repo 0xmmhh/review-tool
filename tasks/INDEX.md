@@ -36,8 +36,8 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | ID | Title | Status |
 |---|---|---|
 | T-100 | Look of the reference videos (theme, chrome, queue, description, workspace) | done (Opus) |
-| T-101 | Motion engine: eased values, cross-fades, animated anchored scroll | in progress |
-| T-102 | Cursor/scroll, expand, approve, step-change motions (M4–M7) | todo |
+| T-101 | Motion engine: eased values, cross-fades, animated anchored scroll | done (Opus) |
+| T-102 | Cursor/scroll, expand, approve, step-change motions (M4–M7) | done (Opus), polish items listed in T-102.md |
 | T-103 | Screen transitions incl. hero title (M2, M3) | todo |
 | T-104 | Agent panel morph (M8) with the agent panel | todo |
 
