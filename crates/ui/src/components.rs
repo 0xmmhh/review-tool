@@ -216,8 +216,9 @@ pub fn badge(t: &Theme, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// A round letter avatar: `D` for "demo". `color` fills it at low alpha.
-pub fn avatar(t: &Theme, label: &str, size: f32, color: u32) -> Div {
+/// A round letter avatar as in the videos: a solid colored circle with a
+/// white initial (`F` for fff, `D` for demo).
+pub fn avatar(_t: &Theme, label: &str, size: f32, color: u32) -> Div {
     div()
         .flex_none()
         .size(px(size))
@@ -225,10 +226,14 @@ pub fn avatar(t: &Theme, label: &str, size: f32, color: u32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgba(with_alpha(color, 0x40)))
+        .bg(gpui::linear_gradient(
+            135.,
+            gpui::linear_color_stop(rgb(color), 0.),
+            gpui::linear_color_stop(rgba(with_alpha(color, 0xb0)), 1.),
+        ))
         .text_size(px((size * 0.5).round()))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(t.colors.ink))
+        .text_color(rgb(0xffffff))
         .child(split_mnemonic(label).0)
 }
 
