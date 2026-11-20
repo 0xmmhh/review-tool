@@ -36,7 +36,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | ID | Title | Milestone | Depends on | Risk | Status |
 |---|---|---|---|---|---|
 | T-005 | Base components: keycap chip, mnemonic label, section label, buttons, list row, floating glass bar, tooltip | M0 | T-003 | low | done (Opus) |
-| T-006 | Wire keymap engine into UI (modes, timer tick, `?` cheat sheet overlay) | M0 | T-003, T-007 | medium |
+| T-006 | Wire keymap engine into UI (modes, timer tick, `?` cheat sheet overlay) | M0 | T-003, T-007 | medium | done (Opus) |
 | T-013 | HunkId re-match after PR update (D7) | M2 | T-001 | medium |
 | T-014 | Function-context rule on real files (`hunk_context`) + `fffExtension` fixture | M2 | T-011 | high |
 | T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium |

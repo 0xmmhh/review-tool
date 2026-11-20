@@ -8,9 +8,11 @@ use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
     prelude::*, px, relative, rgb, rgba,
 };
+use shell::keymap::{Feed, Key, Keymap, Mode, SEQUENCE_TIMEOUT_MS};
 use shell::theme::scale;
-use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme, parse_key};
+use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 pub struct AppView {
     pub focus: FocusHandle,
@@ -18,6 +20,8 @@ pub struct AppView {
     theme: Theme,
     s: Session,
     help: bool,
+    keymap: Keymap,
+    started: Instant,
     sidebar: bool,
     approved: HashSet<HunkId>,
     hunk_cur: usize,
@@ -37,6 +41,8 @@ impl AppView {
             approved: s.approvals(),
             s,
             help: false,
+            keymap: Keymap::default_bindings(),
+            started: Instant::now(),
             sidebar: true,
             hunk_cur: 0,
             line_cur: 0,
@@ -48,10 +54,20 @@ impl AppView {
         if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
             me.start_review();
         }
-        // REVIEW_KEYS="ljl" replays single-char tokens (dev; real keys can't be synthesised).
+        // REVIEW_KEYS="ljl?" replays typed characters through the keymap
+        // (dev; useful where real keystrokes can't be synthesised).
         if let Ok(keys) = std::env::var("REVIEW_KEYS") {
-            for c in keys.chars() {
-                me.on_token(&c.to_string(), cx);
+            for (i, c) in keys.chars().enumerate() {
+                let c = c.to_string();
+                let key = Key::from_platform(&c, Some(&c), false, false, false, false);
+                if let Feed::Actions(actions) = me.keymap.feed(me.mode(), &key, i as u64) {
+                    for action in actions {
+                        me.dispatch(action, cx);
+                    }
+                }
+            }
+            if let Some(action) = me.keymap.tick(u64::MAX) {
+                me.dispatch(action, cx);
             }
         }
         me
@@ -69,37 +85,57 @@ impl AppView {
         self.reset_cursor();
     }
 
-    /// Translate a GPUI keystroke into the notation `shell::parse_key` accepts.
-    fn token(ev: &KeyDownEvent) -> String {
-        let k = &ev.keystroke;
-        let key = k.key.as_str();
-        if k.modifiers.platform {
-            return format!("⌘{}", key.to_uppercase());
+    /// Which keymap mode owns the keyboard right now.
+    fn mode(&self) -> Mode {
+        if self.help {
+            Mode::Overlay
+        } else {
+            Mode::Normal
         }
-        if k.modifiers.control {
-            return format!("^{}", key.to_uppercase());
-        }
-        match key {
-            "escape" => "esc".into(),
-            "enter" => "enter".into(),
-            "space" => "space".into(),
-            _ => {
-                let c = k.key_char.clone().unwrap_or_else(|| key.to_string());
-                if k.modifiers.shift && c.len() == 1 {
-                    c.to_uppercase()
-                } else {
-                    c
-                }
-            }
-        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        self.on_token(&Self::token(ev), cx);
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        let key = Key::from_platform(
+            &k.key,
+            k.key_char.as_deref(),
+            m.control,
+            m.alt,
+            m.shift,
+            m.platform,
+        );
+        let fed = self.keymap.feed(self.mode(), &key, self.now_ms());
+        match fed {
+            Feed::Actions(actions) => {
+                for action in actions {
+                    self.dispatch(action, cx);
+                }
+            }
+            // A prefix (`g`, `[`, `]`, `z`): resolve it on its own if no
+            // second key arrives in time.
+            Feed::Pending => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(SEQUENCE_TIMEOUT_MS + 10))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        if let Some(action) = view.keymap.tick(view.now_ms()) {
+                            view.dispatch(action, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            Feed::Unbound => {}
+        }
     }
 
-    fn on_token(&mut self, tok: &str, cx: &mut Context<Self>) {
-        let Some(action) = parse_key(tok) else { return };
+    fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
         if self.help {
             if matches!(action, KeyAction::Help | KeyAction::Cancel) {
                 self.help = false;
@@ -902,47 +938,74 @@ impl AppView {
             .child(div().flex_1().min_w_0().h_full().p_4().child(main))
     }
 
+    /// `?` cheat sheet: every binding from the keymap table, grouped.
     fn render_help(&self) -> gpui::Div {
-        let rows = [
-            ("j / k", "move"),
-            ("↵", "open / confirm"),
-            ("^J / ^K", "next / prev step"),
-            ("l / u", "approve / undo"),
-            ("[ \\ {", "reveal context above"),
-            ("space", "fold / unfold"),
-            ("c / v", "Conversation / Verdict"),
-            ("d", "overview"),
-            ("⌘B", "toggle sidebar"),
-            ("esc / q", "back"),
-            ("?", "this help"),
-        ];
+        let t = &self.theme;
+        let groups = self.keymap.cheat_sheet();
         div()
+            // Without an inset the overlay sits at its static position, below
+            // the chrome and out of the window.
             .absolute()
+            .top_0()
+            .left_0()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x00000099))
+            .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
             .child(
                 self.card()
-                    .p_6()
-                    .w(px(420.))
+                    .p(px(scale::PAGE_PADDING))
+                    .w(px(880.))
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(scale::SECTION_GAP))
+                    .shadow_lg()
                     .child(
                         div()
-                            .text_xl()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("Keys"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(scale::text("xl").0))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child("All keys"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(scale::spacing(3.)))
+                                    .child(self.hint("?", "close"))
+                                    .child(self.hint("esc", "close")),
+                            ),
                     )
-                    .children(rows.map(|(k, d)| {
+                    .child(
                         div()
                             .flex()
-                            .justify_between()
-                            .child(self.keycap(k))
-                            .child(d.to_string())
-                    })),
+                            .flex_wrap()
+                            .gap_x(px(scale::spacing(8.)))
+                            .gap_y(px(scale::SECTION_GAP))
+                            .children(groups.into_iter().map(|(group, rows)| {
+                                div()
+                                    .w(px(240.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(scale::spacing(1.5)))
+                                    .child(components::section_label(t, group))
+                                    .children(rows.into_iter().map(|(key, label)| {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(scale::spacing(2.)))
+                                            .text_size(px(scale::text("md").0))
+                                            .child(div().w(px(48.)).flex().child(self.keycap(key)))
+                                            .child(
+                                                div().text_color(rgb(t.colors.muted)).child(label),
+                                            )
+                                    }))
+                            })),
+                    ),
             )
     }
 }
