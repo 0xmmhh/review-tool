@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::chrome::{self, ChromeTab, RailItem};
+use crate::chrome;
 use crate::components::{self, ButtonKind};
 use crate::diffview::{self, Card};
 use crate::session::Session;
@@ -10,6 +10,11 @@ use gpui::{
 };
 use shell::keymap::{Feed, Key, Keymap, Mode, SEQUENCE_TIMEOUT_MS};
 use shell::theme::scale;
+
+/// Card corner radius in the videos.
+const CARD_RADIUS: f32 = 14.;
+/// Sidebar width in the videos (logical px).
+const SIDEBAR_WIDTH: f32 = 375.;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -175,36 +180,6 @@ impl AppView {
     }
 
     /// Title-bar tabs for the current navigation state.
-    fn chrome_tabs(&self) -> Vec<ChromeTab> {
-        let mut tabs = vec![ChromeTab {
-            label: "Review queue".into(),
-            suffix: String::new(),
-            badge: Some(self.nav.queue_count.to_string()),
-            active: matches!(self.nav.screen, Screen::Queue),
-        }];
-        if let Some(pr) = self.open_pr_number() {
-            tabs.push(ChromeTab {
-                label: if self.s.repo_name.is_empty() {
-                    "demo".into()
-                } else {
-                    self.s.repo_name.clone()
-                },
-                suffix: pr_suffix(pr),
-                badge: None,
-                active: true,
-            });
-        }
-        tabs
-    }
-
-    /// The PR whose review screens are open, if any.
-    fn open_pr_number(&self) -> Option<u64> {
-        match &self.nav.screen {
-            Screen::Queue => None,
-            Screen::Description { pr } | Screen::Workspace { pr, .. } => Some(*pr),
-        }
-    }
-
     fn workspace_key(&mut self, a: KeyAction) {
         match a {
             KeyAction::NextStep => self.go_step(1),
@@ -457,10 +432,11 @@ impl AppView {
         components::hint(&self.theme, cap, label)
     }
 
+    /// A glass card as in the videos: dark navy, slightly translucent, hairline border.
     fn card(&self) -> gpui::Div {
         div()
-            .rounded(px(scale::RADIUS_2XL))
-            .bg(rgb(self.theme.colors.surface))
+            .rounded(px(CARD_RADIUS))
+            .bg(rgba(self.theme.colors.card))
             .border_1()
             .border_color(rgba(self.theme.colors.hairline_strong))
     }
@@ -469,122 +445,176 @@ impl AppView {
         self.s.steps.len()
     }
 
+    /// Review queue (v1-01): a centered column under a glass header card,
+    /// sections with counts, PR rows, and the key-hint bar bottom-left.
     fn render_queue(&self) -> gpui::Div {
         let t = &self.theme;
         let s = &self.s;
-        let empty = s.hunks.is_empty();
+        let subtitle = if s.hunks.is_empty() {
+            "no changes to review".to_string()
+        } else {
+            format!(
+                "{} hunks in {} files · {}",
+                s.hunks.len(),
+                self.files_changed(),
+                self.progress().counter()
+            )
+        };
+        let header = self
+            .card()
+            .bg(rgba(t.colors.glass_strong))
+            .shadow_lg()
+            .px(px(20.))
+            .py(px(12.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .line_height(px(36.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Review queue"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .text_color(rgb(t.colors.muted))
+                            .child("1 local review"),
+                    ),
+            )
+            .child(chrome::no_drag(components::button(
+                t,
+                "queue-refresh",
+                ButtonKind::Secondary,
+                Some(Icon::RefreshCw),
+                "Refresh",
+                None,
+            )));
+        let row = components::list_row(t, "queue-local", true)
+            .rounded(px(12.))
+            .px(px(12.))
+            .py(px(10.))
+            .gap(px(14.))
+            .bg(rgba(t.colors.glass_hover))
+            .border_1()
+            .border_color(rgba(t.colors.hairline_strong))
+            .child(components::avatar(t, &s.repo_name, 30., t.colors.brand))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(16.))
+                            .child(s.branch.clone())
+                            .when(self.progress().approved > 0, |d| {
+                                d.child(
+                                    div()
+                                        .px(px(7.))
+                                        .rounded(px(6.))
+                                        .bg(rgba(components::with_alpha(t.colors.accent, 0x55)))
+                                        .text_size(px(12.))
+                                        .text_color(rgb(t.colors.brand))
+                                        .child("Opened"),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(subtitle),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(t.colors.faint))
+                    .child(s.target.clone()),
+            );
         div()
+            .size_full()
+            .relative()
             .flex()
             .flex_col()
             .items_center()
-            .size_full()
-            .pt_8()
+            .pt(px(4.))
             .child(
                 div()
-                    .w(px(800.))
+                    .w(px(806.))
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(
-                        self.card()
-                            .p_4()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .child("Review queue"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(rgb(t.colors.muted))
-                                    .child(format!("{} local review · {}", s.repo_name, s.target)),
-                            ),
-                    )
+                    .child(header)
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .px_2()
-                            .pt_3()
+                            .px(px(12.))
+                            .pt(px(28.))
+                            .pb(px(10.))
                             .child(components::section_label(t, "Local changes"))
                             .child(
                                 div()
                                     .text_size(px(scale::text("sm").0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(t.colors.brand))
                                     .child("1"),
                             ),
                     )
-                    .child(
-                        components::list_row(t, "queue-local", true)
-                            .child(components::avatar(t, &s.repo_name, 28., t.colors.success))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().flex().gap_2().child(s.branch.clone()).when(
-                                        self.progress().approved > 0,
-                                        |d| {
-                                            d.child(
-                                                div()
-                                                    .px_2()
-                                                    .rounded_full()
-                                                    .bg(rgba(components::with_alpha(
-                                                        t.colors.brand,
-                                                        0x33,
-                                                    )))
-                                                    .text_xs()
-                                                    .text_color(rgb(t.colors.brand))
-                                                    .child("Opened"),
-                                            )
-                                        },
-                                    ))
-                                    .child(div().text_xs().text_color(rgb(t.colors.muted)).child(
-                                        if empty {
-                                            "no changes to review".to_string()
-                                        } else {
-                                            format!(
-                                                "{} hunks in {} files · {}",
-                                                s.hunks.len(),
-                                                self.files_changed(),
-                                                self.progress().counter()
-                                            )
-                                        },
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div().mt_4().flex().child(
-                            components::glass_bar(t)
-                                .child(self.hint("↵", "review"))
-                                .child(self.hint("?", "all keys"))
-                                .child(self.hint("Q", "quit")),
-                        ),
-                    ),
+                    .child(row),
+            )
+            .child(
+                div().absolute().left(px(10.)).bottom(px(10.)).child(
+                    components::glass_bar(t)
+                        .gap(px(16.))
+                        .child(self.hint("J K", "move"))
+                        .child(self.hint("↵", "review"))
+                        .child(self.hint("?", "all keys"))
+                        .child(self.hint("Q", "quit")),
+                ),
             )
     }
 
+    /// PR description (v1-02): one tall glass sheet in the middle, with the
+    /// floating "planned N steps / Start the review" bar at the bottom.
     fn render_description(&self) -> gpui::Div {
         let t = &self.theme;
         let s = &self.s;
         div()
+            .size_full()
+            .relative()
             .flex()
             .flex_col()
             .items_center()
-            .size_full()
-            .pt_8()
+            .pt(px(42.))
             .child(
                 self.card()
                     .w(px(840.))
-                    .p_6()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded_b(px(0.))
+                    .border_b_0()
+                    .px(px(28.))
+                    .py(px(24.))
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(14.))
+                    .text_size(px(17.))
+                    .line_height(px(24.))
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(30.))
+                            .line_height(px(36.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(s.branch.clone()),
                     )
@@ -593,36 +623,42 @@ impl AppView {
                         s.repo.display(),
                         s.target
                     )))
-                    .child(div().flex().flex_col().gap_1().children(
+                    .child(div().pt(px(8.)).flex().flex_col().gap(px(6.)).children(
                         s.steps.iter().enumerate().map(|(i, st)| {
                             div()
                                 .flex()
                                 .gap_3()
                                 .child(
                                     div()
+                                        .w(px(20.))
                                         .text_color(rgb(t.colors.brand))
                                         .child(format!("{}", i + 1)),
                                 )
                                 .child(st.title.clone())
                                 .child(
                                     div()
-                                        .text_color(rgb(t.colors.muted))
+                                        .text_color(rgb(t.colors.faint))
                                         .child(format!("{} hunks", st.hunks.len())),
                                 )
                         }),
-                    ))
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16.))
+                    .left_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
                     .child(
-                        div()
-                            .mt_4()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(
-                                div().text_color(rgb(t.colors.ink)).child(format!(
-                                    "Planned {} steps (one per file)",
-                                    s.steps.len()
-                                )),
-                            )
+                        components::glass_bar(t)
+                            .py(px(6.))
+                            .pl(px(10.))
+                            .pr(px(6.))
+                            .text_size(px(16.))
+                            .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
+                            .child(format!("Planned {} steps · one per file", s.steps.len()))
                             .child(components::button(
                                 t,
                                 "start-review",
@@ -635,167 +671,288 @@ impl AppView {
             )
     }
 
+    /// Workspace sidebar (v1-03): back row, PR meta, title, description card,
+    /// tabs, step count, the step list and the "From" footer.
     fn render_sidebar(&self, tab: Tab, step: usize) -> gpui::Div {
         let t = &self.theme;
         let prog = self.progress();
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
+            let active = x == tab;
             div()
                 .flex_1()
                 .flex()
                 .gap_1()
                 .justify_center()
-                .py_1()
-                .rounded(px(8.))
                 .items_center()
-                .text_size(px(scale::text("lg").0))
-                .text_color(rgb(if x == tab {
-                    t.colors.ink
-                } else {
-                    t.colors.muted
-                }))
-                .when(x == tab, |d| d.bg(rgb(t.colors.sunken2)))
+                .py(px(5.))
+                .rounded(px(8.))
+                .text_size(px(15.))
+                .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
+                .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
                 .child(components::mnemonic(t, x.label(), x.keycap().is_some()))
-                .when(x == Tab::Verdict, |d| {
+                .when(x == Tab::Verdict && prog.approved > 0, |d| {
                     d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
                 })
         });
+        let steps = self.s.steps.iter().enumerate().map(|(i, st)| {
+            let cur = i == step;
+            let (done, total) = self.step_done(i);
+            let complete = done == total && total > 0;
+            let file = st
+                .hunks
+                .first()
+                .map(|&k| {
+                    self.s.hunks[k]
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            div()
+                .flex()
+                .gap(px(12.))
+                .px(px(10.))
+                .pt(px(10.))
+                .pb(px(8.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgba(0))
+                .when(cur, |d| {
+                    d.bg(rgba(t.colors.glass_subtle))
+                        .border_color(rgba(t.colors.hairline_strong))
+                })
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .size(px(22.))
+                        .flex_none()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(rgb(t.colors.muted))
+                        .when(cur, |d| {
+                            d.bg(rgb(t.colors.accent)).text_color(rgb(0xffffff))
+                        })
+                        .when(complete && !cur, |d| d.text_color(rgb(t.colors.success)))
+                        .child(if complete {
+                            "✓".to_string()
+                        } else {
+                            (i + 1).to_string()
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(16.))
+                                .child(st.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.faint))
+                                .child(format!("{file} · {done}/{total}")),
+                        )
+                        .child(div().mt(px(6.)).child(components::progress_bar(
+                            t,
+                            if total == 0 {
+                                0.
+                            } else {
+                                done as f32 / total as f32
+                            },
+                        ))),
+                )
+        });
         div()
-            .w(px(360.))
+            .w(px(SIDEBAR_WIDTH))
+            .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
+            .bg(rgba(t.colors.panel))
+            .border_r_1()
+            .border_color(rgba(t.colors.hairline))
+            // Back row beside the traffic lights.
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(t.colors.muted))
-                    .child(self.nav.back_label()),
-            )
-            .child(
-                div()
+                    .h(px(chrome::TITLEBAR_HEIGHT + 6.))
+                    .pl(px(86.))
+                    .pr(px(12.))
                     .flex()
-                    .gap_2()
                     .items_center()
+                    .justify_between()
+                    .text_size(px(16.))
                     .child(
-                        div()
-                            .text_color(rgb(t.colors.muted))
-                            .child(self.s.repo_name.clone()),
+                        chrome::no_drag(
+                            div()
+                                .id("back-to-queue")
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .cursor_pointer()
+                                .on_click(chrome::back_to_queue),
+                        )
+                        .child(components::icon(Icon::ChevronLeft, 14., t.colors.faint))
+                        .child(components::mnemonic(t, "Queue", true))
+                        .child(
+                            div()
+                                .text_color(rgb(t.colors.muted))
+                                .child(format!("· {}", self.nav.queue_count)),
+                        ),
                     )
                     .child(
                         div()
-                            .px_2()
-                            .rounded_full()
-                            .bg(rgba(components::with_alpha(t.colors.success, 0x33)))
-                            .text_color(rgb(t.colors.success))
-                            .text_xs()
-                            .child("Local"),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(components::icon(Icon::PanelLeft, 15., t.colors.faint))
+                            .child(self.keycap("⌘B")),
                     ),
             )
             .child(
                 div()
-                    .text_xl()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(self.s.branch.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .p_1()
-                    .rounded(px(10.))
-                    .bg(rgb(t.colors.sunken))
-                    .children(tabs),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(rgb(t.colors.muted))
-                    .child(components::section_label(
-                        t,
-                        &format!("{} steps", self.s.steps.len()),
-                    ))
-                    .child(prog.counter()),
-            )
-            .child(components::progress_bar(t, prog.fraction() as f32))
-            .child(
-                div()
-                    .id("steps")
                     .flex_1()
-                    .overflow_y_scroll()
+                    .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .children(self.s.steps.iter().enumerate().map(|(i, st)| {
-                        let cur = i == step;
-                        let (done, total) = self.step_done(i);
-                        let file = st
-                            .hunks
-                            .first()
-                            .map(|&k| self.s.hunks[k].path.clone())
-                            .unwrap_or_default();
-                        div()
-                            .flex()
-                            .gap_3()
-                            .p_2()
-                            .rounded(px(10.))
-                            .when(cur, |d| {
-                                d.bg(rgb(t.colors.surface))
-                                    .border_1()
-                                    .border_color(rgba(t.colors.hairline_strong))
-                            })
-                            .child(
-                                div()
-                                    .size(px(22.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(cur, |d| d.bg(rgb(t.colors.brand)))
-                                    .when(done == total && total > 0, |d| {
-                                        d.text_color(rgb(t.colors.success))
-                                    })
-                                    .child(if done == total && total > 0 {
-                                        "✓".to_string()
-                                    } else {
-                                        (i + 1).to_string()
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().text_sm().child(st.title.clone()))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(t.colors.muted))
-                                            .child(format!("{file} · {done}/{total}")),
-                                    ),
-                            )
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .text_xs()
-                    .text_color(rgb(t.colors.muted))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.colors.success)))
+                    .gap(px(12.))
+                    .px(px(6.))
+                    .pt(px(4.))
+                    .pb(px(8.))
                     .child(
                         div()
+                            .px(px(6.))
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .text_size(px(15.))
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.faint))
+                                    .child(self.s.repo_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .px(px(7.))
+                                    .rounded(px(6.))
+                                    .bg(rgba(components::with_alpha(t.colors.success, 0x2e)))
+                                    .text_color(rgb(t.colors.success))
+                                    .text_size(px(14.))
+                                    .child("Local"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .text_size(px(20.))
+                            .line_height(px(25.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(self.s.branch.clone()),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(10.))
+                            .bg(rgba(t.colors.glass_subtle))
+                            .border_1()
+                            .border_color(rgba(t.colors.hairline))
+                            .px(px(12.))
+                            .py(px(9.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .text_size(px(15.))
+                            .child(div().text_color(rgb(t.colors.muted)).child(format!(
+                                "{} · {}",
+                                home_relative(&self.s.repo),
+                                self.s.target
+                            )))
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_color(rgb(t.colors.brand))
+                                            .child("Read the description"),
+                                    )
+                                    .child(self.keycap("D")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .p(px(3.))
+                            .rounded(px(10.))
+                            .bg(rgba(t.colors.glass_subtle))
+                            .children(tabs),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(components::section_label(
+                                t,
+                                &format!("{} steps", self.s.steps.len()),
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(14.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(prog.counter()),
+                            )
+                            .child(div().text_color(rgb(t.colors.faint)).child("?")),
+                    )
+                    .child(
+                        div()
+                            .id("steps")
                             .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("From {}", self.s.repo.display())),
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(steps),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .text_size(px(13.))
+                            .text_color(rgb(t.colors.faint))
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(rgb(t.colors.success)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(format!("From {}", home_relative(&self.s.repo))),
+                            ),
                     ),
             )
     }
@@ -859,19 +1016,47 @@ impl AppView {
                             .collect()
                     },
                     hidden_below: self.max_below(k) - self.revealed_below(k),
+                    gap_above: self
+                        .s
+                        .hunks
+                        .iter()
+                        .any(|o| o.path == h.path && o.id != h.id && o.new.end <= h.new.start),
+                    gap_below: self
+                        .s
+                        .hunks
+                        .iter()
+                        .any(|o| o.path == h.path && o.id != h.id && o.new.start >= h.new.end),
                     scope_row,
                 },
             )
         });
+        let dots = self.step_hunks().iter().enumerate().map(|(i, &k)| {
+            let approved = self.approved.contains(&self.s.hunks[k].id);
+            let cur = i == self.hunk_cur;
+            div()
+                .h(px(6.))
+                .w(px(if cur { 18. } else { 6. }))
+                .rounded_full()
+                .bg(if approved {
+                    rgb(t.colors.success)
+                } else if cur {
+                    rgb(t.colors.ink)
+                } else {
+                    rgba(0xffffff40)
+                })
+        });
+        let all_good = done == total && total > 0;
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(12.))
             .size_full()
             .min_w_0()
             .child(
                 self.card()
-                    .p_4()
+                    .bg(rgba(t.colors.glass_strong))
+                    .px(px(16.))
+                    .py(px(12.))
                     .flex()
                     .justify_between()
                     .gap_4()
@@ -879,16 +1064,13 @@ impl AppView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap_1()
+                            .gap(px(3.))
                             .flex_1()
                             .min_w_0()
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_xs()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(t.colors.brand))
                                     .child(format!(
                                         "STEP {} OF {}",
@@ -898,20 +1080,15 @@ impl AppView {
                             )
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_xl()
+                                    .text_size(px(19.))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .child(st.title.clone()),
                             )
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
+                                    .pt(px(3.))
+                                    .text_size(px(16.))
+                                    .line_height(px(23.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(st.instruction.clone()),
                             ),
@@ -921,29 +1098,39 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .items_end()
+                            .gap(px(8.))
                             .flex_none()
                             .child(
                                 div()
-                                    .text_color(if done == total {
-                                        rgb(t.colors.success)
-                                    } else {
-                                        rgb(t.colors.muted)
-                                    })
-                                    .child(if done == total {
-                                        format!("{done} of {total} · all good")
-                                    } else {
-                                        format!("{done} of {total}")
-                                    }),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .children(dots)
+                                    .child(
+                                        div()
+                                            .ml(px(6.))
+                                            .text_size(px(14.))
+                                            .text_color(rgb(if all_good {
+                                                t.colors.success
+                                            } else {
+                                                t.colors.muted
+                                            }))
+                                            .child(if all_good {
+                                                format!("{done} of {total} · all good")
+                                            } else {
+                                                format!("{done} of {total}")
+                                            }),
+                                    ),
                             )
-                            .when(done == total && step + 1 < self.nav.total_steps, |d| {
-                                d.child(
-                                    div()
-                                        .mt_1()
-                                        .px_3()
-                                        .rounded_full()
-                                        .bg(rgb(t.colors.brand))
-                                        .child("→ Next step ^J"),
-                                )
+                            .when(all_good && step + 1 < self.nav.total_steps, |d| {
+                                d.child(components::button(
+                                    t,
+                                    "next-step",
+                                    ButtonKind::Primary,
+                                    Some(Icon::ArrowRight),
+                                    "Next step",
+                                    Some("^J"),
+                                ))
                             }),
                     ),
             )
@@ -1060,7 +1247,15 @@ impl AppView {
             .flex()
             .size_full()
             .when(self.sidebar, |d| d.child(self.render_sidebar(tab, step)))
-            .child(div().flex_1().min_w_0().h_full().p_4().child(main))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(px(12.))
+                    .pt(px(12.))
+                    .child(main),
+            )
     }
 
     /// `?` cheat sheet: every binding from the keymap table, grouped.
@@ -1153,12 +1348,14 @@ fn next_change(
     }
 }
 
-/// Tab suffix for the PR tab: `#72`; empty for a local session (PR 0).
-fn pr_suffix(pr: u64) -> String {
-    if pr == 0 {
-        String::new()
-    } else {
-        format!("#{pr}")
+/// `~/dev/repo` instead of `/Users/me/dev/repo`.
+fn home_relative(path: &std::path::Path) -> String {
+    let shown = path.display().to_string();
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && shown.starts_with(&home) => {
+            format!("~{}", &shown[home.len()..])
+        }
+        _ => shown,
     }
 }
 
@@ -1176,12 +1373,6 @@ impl Render for AppView {
             Screen::Description { .. } => self.render_description(),
             Screen::Workspace { tab, .. } => self.render_workspace(tab),
         };
-        let tabs = self.chrome_tabs();
-        let rail = if matches!(self.nav.screen, Screen::Queue) {
-            RailItem::Queue
-        } else {
-            RailItem::Review
-        };
         div()
             .id("root")
             .track_focus(&self.focus)
@@ -1190,14 +1381,14 @@ impl Render for AppView {
             .size_full()
             .relative()
             .text_color(rgb(t.colors.ink))
-            .child(chrome::chrome(t, &tabs, rail, body.into_any_element(), cx))
+            .child(chrome::chrome(t, body.into_any_element()))
             .when(self.help, |d| d.child(self.render_help()))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{next_change, pr_suffix};
+    use super::next_change;
 
     #[test]
     fn change_jumps_cross_hunks_and_stop_at_the_ends() {
@@ -1209,12 +1400,5 @@ mod tests {
         assert_eq!(next_change(&blocks, (2, 1), false), Some((0, 6)));
         assert_eq!(next_change(&blocks, (0, 3), false), Some((0, 2)));
         assert_eq!(next_change(&blocks, (0, 2), false), None);
-    }
-
-    #[test]
-    fn pr_tab_suffix() {
-        assert_eq!(pr_suffix(0), "");
-        assert_eq!(pr_suffix(72), "#72");
-        assert_eq!(pr_suffix(1013), "#1013");
     }
 }
