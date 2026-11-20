@@ -42,6 +42,65 @@ pub struct AppView {
     smooth: motion::SmoothScroll,
     /// Bring the cursor line into the comfort band on the next frame.
     follow: bool,
+    /// In-flight transitions (MOTION.md M4–M7).
+    fx: Fx,
+}
+
+/// Start times of the transitions that are playing.
+#[derive(Default)]
+struct Fx {
+    /// M4: focus left step-local hunk `.0` at `.1`.
+    focus: Option<(usize, Instant)>,
+    /// M5: newly revealed lines above/below a hunk fading in.
+    reveal: HashMap<HunkId, (usize, usize, Instant)>,
+    /// M6: a hunk collapsing into (`true`) or out of (`false`) "Looks good".
+    collapse: HashMap<HunkId, (bool, Instant)>,
+    /// M7: the step's cards entering.
+    step_enter: Option<Instant>,
+    /// M7: the previous step's cards fading out.
+    step_exit: Option<(usize, Instant)>,
+}
+
+/// Eased progress of a transition that started at `start`.
+fn eased(start: Instant, dur: Duration, now: Instant) -> f32 {
+    if motion::reduced_motion() {
+        return 1.;
+    }
+    motion::ease_out_quint(now.saturating_duration_since(start).as_secs_f32() / dur.as_secs_f32())
+}
+
+/// M6 and M7 timings measured from the videos.
+const COLLAPSE: Duration = Duration::from_millis(300);
+const STEP_ENTER_DELAY: Duration = Duration::from_millis(90);
+const STEP_ENTER: Duration = motion::dur::LAYOUT;
+
+impl Fx {
+    /// Whether anything is still moving at `now` (prunes finished entries).
+    fn active(&mut self, now: Instant) -> bool {
+        let live = |start: Instant, d: Duration| now.saturating_duration_since(start) < d;
+        self.reveal.retain(|_, v| live(v.2, motion::dur::CONTENT));
+        self.collapse.retain(|_, v| live(v.1, COLLAPSE));
+        if self.focus.is_some_and(|f| !live(f.1, motion::dur::MICRO)) {
+            self.focus = None;
+        }
+        if self
+            .step_enter
+            .is_some_and(|s| !live(s, STEP_ENTER_DELAY + STEP_ENTER))
+        {
+            self.step_enter = None;
+        }
+        if self
+            .step_exit
+            .is_some_and(|(_, s)| !live(s, STEP_ENTER_DELAY))
+        {
+            self.step_exit = None;
+        }
+        self.focus.is_some()
+            || self.step_enter.is_some()
+            || self.step_exit.is_some()
+            || !self.reveal.is_empty()
+            || !self.collapse.is_empty()
+    }
 }
 
 impl AppView {
@@ -64,6 +123,7 @@ impl AppView {
             scroll: ScrollHandle::new(),
             smooth: motion::SmoothScroll::default(),
             follow: false,
+            fx: Fx::default(),
         };
         // REVIEW_START=workspace skips straight to the workspace (dev).
         if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
@@ -172,7 +232,13 @@ impl AppView {
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
-            Screen::Workspace { .. } => self.workspace_key(action),
+            Screen::Workspace { .. } => {
+                let (before, step) = (self.hunk_cur, self.nav.step);
+                self.workspace_key(action);
+                if self.hunk_cur != before && self.nav.step == step {
+                    self.fx.focus = Some((before, Instant::now()));
+                }
+            }
         }
         cx.notify();
     }
@@ -241,7 +307,9 @@ impl AppView {
             KeyAction::UndoApprove => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
                     self.s.set_approved(&id, false);
-                    self.approved.remove(&id);
+                    if self.approved.remove(&id) {
+                        self.fx.collapse.insert(id, (false, Instant::now()));
+                    }
                 }
             }
             KeyAction::Cancel | KeyAction::BackToQueue => self.nav.back(),
@@ -251,7 +319,13 @@ impl AppView {
     }
 
     fn go_step(&mut self, d: isize) {
+        let before = self.nav.step;
         self.nav.go_step(d);
+        if self.nav.step != before {
+            self.fx.step_enter = Some(Instant::now());
+            self.fx.step_exit = Some((before, Instant::now()));
+            self.fx.focus = None;
+        }
         self.s.save_step(self.nav.step);
         self.reset_cursor();
     }
@@ -327,8 +401,14 @@ impl AppView {
         let Some(&k) = self.step_hunks().get(self.hunk_cur) else {
             return;
         };
-        let target = (self.revealed_below(k) + n).min(self.max_below(k));
+        let cur = self.revealed_below(k);
+        let target = (cur + n).min(self.max_below(k));
         let id = self.s.hunks[k].id.clone();
+        if target > cur {
+            self.fx
+                .reveal
+                .insert(id.clone(), (0, (target - cur) as usize, Instant::now()));
+        }
         self.expand_below.insert(id, target);
     }
 
@@ -350,6 +430,12 @@ impl AppView {
             },
         };
         let target = target.max(cur);
+        if target > cur {
+            let below = self.fx.reveal.get(&id).map_or(0, |r| r.1);
+            self.fx
+                .reveal
+                .insert(id.clone(), ((target - cur) as usize, below, Instant::now()));
+        }
         self.expand.insert(id, target);
         // Lines appear above the cursor: keep the cursor line where it is.
         self.smooth
@@ -385,6 +471,7 @@ impl AppView {
             return;
         };
         self.s.set_approved(&id, true);
+        self.fx.collapse.insert(id.clone(), (true, Instant::now()));
         self.approved.insert(id);
         let next = self
             .step_hunks()
@@ -968,8 +1055,140 @@ impl AppView {
             )
     }
 
+    /// The hunk cards of `step`; `cur` is the focused card (None while the
+    /// step is leaving), `enter` the M7 entry progress.
+    fn step_cards(
+        &self,
+        step: usize,
+        cur: Option<usize>,
+        enter: f32,
+        now: Instant,
+    ) -> Vec<gpui::Div> {
+        let t = &self.theme;
+        let hunks = self
+            .s
+            .steps
+            .get(step)
+            .map_or(&[][..], |st| st.hunks.as_slice());
+        let cur_i = cur.unwrap_or(usize::MAX);
+        hunks
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| {
+                let h = &self.s.hunks[k];
+                let file = self.s.file(&h.path);
+                let revealed = self.revealed(k);
+                let reveal = match self.fx.reveal.get(&h.id) {
+                    Some(&(a, b, start)) => (a, b, eased(start, motion::dur::CONTENT, now)),
+                    None => (0, 0, 1.),
+                };
+                // Lines above the hunk are unchanged, so both sides share the offset.
+                let shift = i64::from(h.old.start) - i64::from(h.new.start);
+                let scope_row = match self.s.context(k) {
+                    Some(diff::HunkContext::Scope(row))
+                        if h.new.start - revealed > row.func_start =>
+                    {
+                        Some(row)
+                    }
+                    _ => None,
+                };
+                let above = (h.new.start - revealed..h.new.start)
+                    .map(|n| diff::Line {
+                        kind: LineKind::Context,
+                        old_no: u32::try_from(i64::from(n) + shift).ok(),
+                        new_no: Some(n),
+                        text: file.get(n as usize - 1).cloned().unwrap_or_default(),
+                        dim: true,
+                    })
+                    .collect();
+                let scope = self.s.scope(&h.path, h.new.start);
+                let category = self
+                    .s
+                    .category(k)
+                    .filter(|_| !self.unfolded.contains(&h.id));
+                let card =
+                    diffview::hunk_card(
+                        t,
+                        h,
+                        &Card {
+                            scope: &scope,
+                            focused: i == cur_i,
+                            cursor: self.line_cur,
+                            approved: self.approved.contains(&h.id),
+                            category,
+                            above,
+                            hidden_above: self.max_above(k) - revealed,
+                            below: {
+                                let shown = self.revealed_below(k);
+                                (h.new.end..h.new.end + shown)
+                                    .map(|n| diff::Line {
+                                        kind: LineKind::Context,
+                                        old_no: u32::try_from(i64::from(n) + shift).ok(),
+                                        new_no: Some(n),
+                                        text: file.get(n as usize - 1).cloned().unwrap_or_default(),
+                                        dim: true,
+                                    })
+                                    .collect()
+                            },
+                            hidden_below: self.max_below(k) - self.revealed_below(k),
+                            gap_above: self.s.hunks.iter().any(|o| {
+                                o.path == h.path && o.id != h.id && o.new.end <= h.new.start
+                            }),
+                            gap_below: self.s.hunks.iter().any(|o| {
+                                o.path == h.path && o.id != h.id && o.new.start >= h.new.end
+                            }),
+                            focus_mix: match self.fx.focus {
+                                Some((prev, start)) => {
+                                    let p = eased(start, motion::dur::MICRO, now);
+                                    if i == cur_i {
+                                        p
+                                    } else if i == prev {
+                                        1. - p
+                                    } else {
+                                        0.
+                                    }
+                                }
+                                None => f32::from(u8::from(i == cur_i)),
+                            },
+                            above_new: reveal.0,
+                            below_new: reveal.1,
+                            reveal_p: reveal.2,
+                            body: self.fx.collapse.get(&h.id).map(|&(approving, start)| {
+                                let p = eased(start, COLLAPSE, now);
+                                if approving { 1. - p } else { p }
+                            }),
+                            scope_row,
+                        },
+                    );
+                div()
+                    .relative()
+                    .top(px((1. - enter) * 48.))
+                    .opacity(enter)
+                    .child(card)
+            })
+            .collect()
+    }
+
     fn render_changes(&self, step: usize) -> gpui::Div {
         let t = &self.theme;
+        let now = Instant::now();
+        // M7: the step's content rises and fades in after a short beat.
+        let enter = self.fx.step_enter.map_or(1., |start| {
+            let since = now.saturating_duration_since(start);
+            if since < STEP_ENTER_DELAY {
+                0.
+            } else {
+                eased(start + STEP_ENTER_DELAY, STEP_ENTER, now)
+            }
+        });
+        let header_in = self
+            .fx
+            .step_enter
+            .map_or(1., |start| eased(start, motion::dur::MICRO, now));
+        let focus_p = self
+            .fx
+            .focus
+            .map(|(prev, start)| (prev, eased(start, motion::dur::MICRO, now)));
         let Some(st) = self.s.steps.get(step) else {
             return self
                 .card()
@@ -977,84 +1196,29 @@ impl AppView {
                 .child("Nothing to review — the diff is empty.");
         };
         let (done, total) = self.step_done(step);
-        let cards = self.step_hunks().iter().enumerate().map(|(i, &k)| {
-            let h = &self.s.hunks[k];
-            let file = self.s.file(&h.path);
-            let revealed = self.revealed(k);
-            // Lines above the hunk are unchanged, so both sides share the offset.
-            let shift = i64::from(h.old.start) - i64::from(h.new.start);
-            let scope_row = match self.s.context(k) {
-                Some(diff::HunkContext::Scope(row)) if h.new.start - revealed > row.func_start => {
-                    Some(row)
-                }
-                _ => None,
-            };
-            let above = (h.new.start - revealed..h.new.start)
-                .map(|n| diff::Line {
-                    kind: LineKind::Context,
-                    old_no: u32::try_from(i64::from(n) + shift).ok(),
-                    new_no: Some(n),
-                    text: file.get(n as usize - 1).cloned().unwrap_or_default(),
-                    dim: true,
-                })
-                .collect();
-            let scope = self.s.scope(&h.path, h.new.start);
-            let category = self
-                .s
-                .category(k)
-                .filter(|_| !self.unfolded.contains(&h.id));
-            diffview::hunk_card(
-                t,
-                h,
-                &Card {
-                    scope: &scope,
-                    focused: i == self.hunk_cur,
-                    cursor: self.line_cur,
-                    approved: self.approved.contains(&h.id),
-                    category,
-                    above,
-                    hidden_above: self.max_above(k) - revealed,
-                    below: {
-                        let shown = self.revealed_below(k);
-                        (h.new.end..h.new.end + shown)
-                            .map(|n| diff::Line {
-                                kind: LineKind::Context,
-                                old_no: u32::try_from(i64::from(n) + shift).ok(),
-                                new_no: Some(n),
-                                text: file.get(n as usize - 1).cloned().unwrap_or_default(),
-                                dim: true,
-                            })
-                            .collect()
-                    },
-                    hidden_below: self.max_below(k) - self.revealed_below(k),
-                    gap_above: self
-                        .s
-                        .hunks
-                        .iter()
-                        .any(|o| o.path == h.path && o.id != h.id && o.new.end <= h.new.start),
-                    gap_below: self
-                        .s
-                        .hunks
-                        .iter()
-                        .any(|o| o.path == h.path && o.id != h.id && o.new.start >= h.new.end),
-                    scope_row,
-                },
-            )
+        let cards = self.step_cards(step, Some(self.hunk_cur), enter, now);
+        // M7: the previous step's cards fade out over the new ones.
+        let leaving = self.fx.step_exit.and_then(|(prev, start)| {
+            let p = eased(start, STEP_ENTER_DELAY, now);
+            (p < 1.).then_some((prev, 1. - p))
         });
         let dots = self.step_hunks().iter().enumerate().map(|(i, &k)| {
             let approved = self.approved.contains(&self.s.hunks[k].id);
             let cur = i == self.hunk_cur;
-            div()
-                .h(px(6.))
-                .w(px(if cur { 18. } else { 6. }))
-                .rounded_full()
-                .bg(if approved {
-                    rgb(t.colors.success)
-                } else if cur {
-                    rgb(t.colors.ink)
-                } else {
-                    rgba(0xffffff40)
-                })
+            // M4: the elongated pill slides to the newly focused dot.
+            let wide = match focus_p {
+                Some((_, p)) if cur => motion::lerp(6., 18., p),
+                Some((prev, p)) if i == prev => motion::lerp(18., 6., p),
+                _ if cur => 18.,
+                _ => 6.,
+            };
+            div().h(px(6.)).w(px(wide)).rounded_full().bg(if approved {
+                rgb(t.colors.success)
+            } else if cur {
+                rgb(t.colors.ink)
+            } else {
+                rgba(0xffffff40)
+            })
         });
         let all_good = done == total && total > 0;
         div()
@@ -1093,6 +1257,7 @@ impl AppView {
                                 div()
                                     .text_size(px(19.))
                                     .font_weight(gpui::FontWeight::BOLD)
+                                    .opacity(header_in)
                                     .child(st.title.clone()),
                             )
                             .child(
@@ -1101,6 +1266,7 @@ impl AppView {
                                     .text_size(px(16.))
                                     .line_height(px(23.))
                                     .text_color(rgb(t.colors.muted))
+                                    .opacity(header_in)
                                     .child(st.instruction.clone()),
                             ),
                     )
@@ -1147,17 +1313,41 @@ impl AppView {
             )
             .child(
                 div()
-                    .id("diff")
-                    .track_scroll(&self.scroll)
+                    .relative()
                     .flex_1()
-                    // Without this a flex child grows to its content and never scrolls.
                     .min_h_0()
                     .min_w_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .children(cards),
+                    .child(
+                        div()
+                            .id("diff")
+                            .track_scroll(&self.scroll)
+                            .flex_1()
+                            // Without this a flex child grows to its content and never scrolls.
+                            .min_h_0()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .children(cards),
+                    )
+                    .when_some(leaving, |d, (prev, alpha)| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .opacity(alpha)
+                                .children(self.step_cards(prev, None, 1., now)),
+                        )
+                    }),
             )
     }
 
@@ -1312,7 +1502,8 @@ impl AppView {
                 self.smooth.to(&self.scroll, target, now);
             }
         }
-        if self.smooth.tick(&self.scroll, now) {
+        let scrolling = self.smooth.tick(&self.scroll, now);
+        if scrolling || self.fx.active(now) {
             window.request_animation_frame();
         }
     }
