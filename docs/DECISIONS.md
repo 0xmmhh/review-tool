@@ -109,3 +109,12 @@ Working name: **review** (binary `review`, app data dir `review`). The user can 
 - The model label under the agent name ("6 Astra") is configurable.
 - Conversation tab: GitHub timeline plus reply.
 - Default layout: one card per file, with gap separators between hunks.
+
+## D16. Look and motion follow the videos 1:1 (supersedes the 1git look)
+- The user's decision on 2026-11-26: the app must match the two recordings 1:1, and the feel (smooth transitions, animations) is the main selling point. The 1git styling is dropped.
+- Binding spec: `review-tool-handoff/MOTION.md` (look + motion catalog M1–M13 with measured durations).
+- Consequences:
+  - window chrome without title-bar tabs or icon rail (traffic lights + `‹ Queue · N` + `⌘B`);
+  - dark glass panels over a translucent, blurred window;
+  - a motion layer (eased animations, cross-fades, animated anchored scrolling, hero transition, panel morph).
+- GPUI has no element blur. Blur is approximated by fade + drift (optionally a multi-sample "ghost blur"); a custom shader is a later option.
