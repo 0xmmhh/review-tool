@@ -10,6 +10,7 @@
 //! All process execution goes through [`Runner`] so tests use [`FakeRunner`]
 //! and never touch the network or disk. This crate has no HTTP/client deps.
 
+pub mod cache;
 pub mod files;
 pub mod github;
 
@@ -20,6 +21,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+pub use cache::{Cached, JsonCache, QUEUE_KEY, Update, detail_key, load_then_refresh};
 pub use files::FileCache;
 pub use github::*;
 
