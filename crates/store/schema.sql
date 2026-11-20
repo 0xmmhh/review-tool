@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS prs (
 CREATE TABLE IF NOT EXISTS approvals (
     pr          TEXT NOT NULL,
     hunk_id     TEXT NOT NULL,
+    -- Position-free hunk identity (diff::content_key) for D7 re-matching.
+    content_key TEXT,
     approved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (pr, hunk_id)
 );
