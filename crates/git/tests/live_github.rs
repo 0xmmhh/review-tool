@@ -101,3 +101,36 @@ fn system_runner_captures_output() {
         .expect_err("non-zero exit");
     assert!(err.to_string().contains("boom"), "{err}");
 }
+
+#[test]
+#[ignore = "talks to GitHub through the gh CLI"]
+fn queue_is_cached_then_refreshed() {
+    use git::{JsonCache, QUEUE_KEY, QueueItem, Update, load_then_refresh};
+    let dir = tempfile::TempDir::new().unwrap();
+    let cache = JsonCache::new(dir.path());
+    let gh = GithubRest::new(SystemRunner);
+
+    let mut first = Vec::new();
+    let fresh = load_then_refresh(&cache, QUEUE_KEY, || gh.queue(), |u| first.push(u));
+    let fresh = fresh.expect("queue fetched");
+    assert!(matches!(first.as_slice(), [Update::Fresh(_)]), "{first:?}");
+
+    // Second start: the cached queue is available before any network call.
+    let started = std::time::Instant::now();
+    let cached = cache
+        .load::<Vec<QueueItem>>(QUEUE_KEY)
+        .expect("cache written");
+    println!(
+        "cached queue: {} items in {:?}",
+        cached.value.len(),
+        started.elapsed()
+    );
+    assert_eq!(cached.value, fresh);
+
+    let mut second = Vec::new();
+    load_then_refresh(&cache, QUEUE_KEY, || gh.queue(), |u| second.push(u));
+    assert!(
+        matches!(second.first(), Some(Update::Cached(_))),
+        "{second:?}"
+    );
+}
