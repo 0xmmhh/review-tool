@@ -61,6 +61,9 @@ pub struct Card<'a> {
     /// The enclosing function starts far above: show its signature as a
     /// scope row with "read 20" / "all N lines" (C.3a).
     pub scope_row: Option<diff::ScopeRow>,
+    /// Context lines revealed below the hunk (dimmed) and how many remain.
+    pub below: Vec<diff::Line>,
+    pub hidden_below: u32,
 }
 
 fn tok_color(t: &Theme, k: Tok) -> Rgba {
@@ -225,13 +228,21 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .iter()
         .map(|l| l.text.as_str())
         .chain(h.lines.iter().map(|l| l.text.as_str()))
+        .chain(c.below.iter().map(|l| l.text.as_str()))
         .collect();
     let syn = syntax::highlight_lines(&texts);
     let words = word_spans(h);
     let (del_bg, add_bg): (Rgba, Rgba) = (rgba(0xe5534b26), rgba(0x3ecf6e26));
     let n_above = c.above.len();
-    for (i, l) in c.above.iter().chain(h.lines.iter()).enumerate() {
-        let hi = i.checked_sub(n_above); // index into h.lines
+    for (i, l) in c
+        .above
+        .iter()
+        .chain(h.lines.iter())
+        .chain(c.below.iter())
+        .enumerate()
+    {
+        // Index into h.lines; None for revealed context above/below.
+        let hi = i.checked_sub(n_above).filter(|&k| k < h.lines.len());
         let (line_bg, word_bg, bar) = match l.kind {
             LineKind::Del => (Some(del_bg), rgba(0xe5534b66), Some(t.colors.deletion)),
             LineKind::Add => (Some(add_bg), rgba(0x3ecf6e66), Some(t.colors.success)),
@@ -285,6 +296,24 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                         .child(StyledText::new(l.text.clone()).with_highlights(hl)),
                 )
                 .when(l.dim, |d| d.opacity(0.55)),
+        );
+    }
+    if c.hidden_below > 0 {
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_1()
+                .bg(rgb(t.diff.hunk_bg))
+                .text_color(rgb(t.diff.faint))
+                .child(
+                    div()
+                        .text_size(px(scale::text("md").0))
+                        .child(format!("↓ {} lines collapsed", c.hidden_below)),
+                )
+                .child(components::hint(t, "]", "read 20")),
         );
     }
     card
