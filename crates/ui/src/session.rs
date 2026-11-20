@@ -1,7 +1,7 @@
 //! Local review session: diff from a git checkout, fallback plan, persistence.
 //! No network and no agent: everything here works offline (MVP).
 
-use diff::{Hunk, HunkId, LineKind};
+use diff::{Hunk, HunkContext, HunkId, Lang, LineKind, ParsedFile};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ pub struct Session {
     pub store: Option<store::Store>,
     pub key: String,
     files: RefCell<HashMap<String, Rc<Vec<String>>>>,
+    parsed: RefCell<HashMap<String, Option<Rc<ParsedFile>>>>,
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -156,6 +157,7 @@ impl Session {
             store,
             key,
             files: Default::default(),
+            parsed: Default::default(),
         }
     }
 
@@ -174,8 +176,41 @@ impl Session {
             .clone()
     }
 
-    /// Nearest enclosing item header above `line` (1-based), trimmed.
+    /// The file parsed with tree-sitter (cached); `None` for unsupported
+    /// languages or unreadable files.
+    pub fn parsed(&self, path: &str) -> Option<Rc<ParsedFile>> {
+        if let Some(cached) = self.parsed.borrow().get(path) {
+            return cached.clone();
+        }
+        let parsed = Lang::from_path(path).and_then(|lang| {
+            let lines = self.file(path);
+            if lines.is_empty() {
+                return None;
+            }
+            ParsedFile::parse(lang, &(lines.join("\n") + "\n")).map(Rc::new)
+        });
+        self.parsed
+            .borrow_mut()
+            .insert(path.to_string(), parsed.clone());
+        parsed
+    }
+
+    /// Function context of hunk `i` (C.3a): extend to a near signature, or
+    /// show a scope row for a far one.
+    pub fn context(&self, i: usize) -> Option<HunkContext> {
+        let h = &self.hunks[i];
+        let file = self.parsed(&h.path);
+        diff::hunk_context(h, file.as_deref(), None)
+    }
+
+    /// Signature of the innermost scope around `line` (1-based), trimmed.
+    /// Uses tree-sitter when the language is supported, else a text heuristic.
     pub fn scope(&self, path: &str, line: u32) -> String {
+        if let Some(file) = self.parsed(path) {
+            return diff::enclosing_scope(&file, line)
+                .map(|s| s.signature)
+                .unwrap_or_default();
+        }
         let file = self.file(path);
         let upto = (line as usize).saturating_sub(1).min(file.len());
         file[..upto]
