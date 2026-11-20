@@ -46,6 +46,12 @@ fn badge(s: FileStatus) -> &'static str {
     }
 }
 
+/// Fixed row heights, so the view can place the cursor line exactly
+/// (cursor-follow scrolling and scroll anchoring).
+pub const HEADER_H: f32 = 40.;
+pub const GAP_H: f32 = 26.;
+pub const LINE_H: f32 = 20.;
+
 /// Everything a card needs besides the hunk itself.
 pub struct Card<'a> {
     pub scope: &'a str,
@@ -73,11 +79,12 @@ pub struct Card<'a> {
 /// A gap row as in the videos: `↑ the file above [` or `⇕ 172 lines collapsed ]`.
 fn gap_row(t: &Theme, arrow: &str, text: String, key: &str) -> gpui::Div {
     div()
+        .h(px(GAP_H))
+        .flex_none()
         .flex()
         .items_center()
         .gap(px(8.))
         .px(px(12.))
-        .py(px(4.))
         .text_size(px(scale::text("md").0))
         .text_color(rgb(t.diff.faint))
         .child(arrow.to_string())
@@ -105,11 +112,12 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .map(|(d, f)| (format!("{d}/"), f.to_string()))
         .unwrap_or((String::new(), h.path.clone()));
     let header = div()
+        .h(px(HEADER_H))
+        .flex_none()
         .flex()
         .items_center()
         .gap_2()
         .px_3()
-        .py_2()
         .when(c.category.is_some(), |d| {
             d.child(div().text_color(rgb(t.colors.muted)).child("⌄"))
         })
@@ -196,7 +204,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                 .items_center()
                 .gap_2()
                 .pr_3()
-                .h(px(scale::CODE_LINE + 6.))
+                .h(px(GAP_H))
                 .bg(rgb(t.diff.hunk_bg))
                 .text_color(rgb(t.diff.faint))
                 .child(div().w(px(36.)).text_right().text_sm().child(".."))
@@ -287,6 +295,9 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         };
         card = card.child(
             div()
+                .h(px(LINE_H))
+                .flex_none()
+                .items_center()
                 .flex()
                 .font_family(MONO)
                 .text_sm()
