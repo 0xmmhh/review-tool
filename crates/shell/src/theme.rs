@@ -140,7 +140,7 @@ impl Theme {
                 tooltip_bg: 0x1b1a2ef0,
                 frame: 0x1a0f40,
                 card: 0x161929f0,
-                panel: 0x140b2c99,
+                panel: 0x0b0d1466,
                 aurora: [0x1b0f3c, 0x160f4c, 0x0d3b3a],
             },
             diff: DiffColors {
