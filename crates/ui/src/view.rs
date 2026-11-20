@@ -28,6 +28,8 @@ pub struct AppView {
     line_cur: usize,
     /// Context lines revealed above each hunk.
     expand: HashMap<HunkId, u32>,
+    /// Context lines revealed below each hunk (`]`).
+    expand_below: HashMap<HunkId, u32>,
     unfolded: HashSet<HunkId>,
     scroll: ScrollHandle,
 }
@@ -47,6 +49,7 @@ impl AppView {
             hunk_cur: 0,
             line_cur: 0,
             expand: HashMap::new(),
+            expand_below: HashMap::new(),
             unfolded: HashSet::new(),
             scroll: ScrollHandle::new(),
         };
@@ -213,6 +216,36 @@ impl AppView {
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
             KeyAction::ExpandGapAlt => self.expand_current(Some(100)),
             KeyAction::LoadFunction => self.expand_current(None),
+            KeyAction::ExpandBelow => self.expand_below_current(20),
+            KeyAction::CollapseContext => {
+                if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
+                    self.expand.remove(&id);
+                    self.expand_below.remove(&id);
+                }
+            }
+            KeyAction::NextChange | KeyAction::PrevChange => {
+                let blocks: Vec<Vec<usize>> = self
+                    .step_hunks()
+                    .iter()
+                    .map(|&k| diff::change_starts(&self.s.hunks[k].lines))
+                    .collect();
+                let forward = a == KeyAction::NextChange;
+                if let Some((h, l)) = next_change(&blocks, (self.hunk_cur, self.line_cur), forward)
+                {
+                    self.hunk_cur = h;
+                    self.line_cur = l;
+                }
+            }
+            KeyAction::GoTop => {
+                self.hunk_cur = 0;
+                self.line_cur = 0;
+            }
+            KeyAction::GoBottom => {
+                self.hunk_cur = self.step_hunks().len().saturating_sub(1);
+                self.line_cur = self
+                    .current_hunk()
+                    .map_or(0, |h| h.lines.len().saturating_sub(1));
+            }
             KeyAction::ToggleFold => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone())
                     && !self.unfolded.remove(&id)
@@ -279,6 +312,42 @@ impl AppView {
             .max()
             .unwrap_or(0);
         h.new.start.saturating_sub(1).saturating_sub(floor)
+    }
+
+    /// How many lines can be revealed below hunk `k`: up to the next hunk of
+    /// the same file, else to the end of the file.
+    fn max_below(&self, k: usize) -> u32 {
+        let h = &self.s.hunks[k];
+        let next = self
+            .s
+            .hunks
+            .iter()
+            .filter(|o| o.path == h.path && o.new.start >= h.new.end && o.id != h.id)
+            .map(|o| o.new.start)
+            .min();
+        match next {
+            Some(start) => start.saturating_sub(h.new.end),
+            None => (self.s.file(&h.path).len() as u32 + 1).saturating_sub(h.new.end),
+        }
+    }
+
+    fn revealed_below(&self, k: usize) -> u32 {
+        let h = &self.s.hunks[k];
+        self.expand_below
+            .get(&h.id)
+            .copied()
+            .unwrap_or(0)
+            .min(self.max_below(k))
+    }
+
+    /// `]` reveals `n` more lines below the focused hunk.
+    fn expand_below_current(&mut self, n: u32) {
+        let Some(&k) = self.step_hunks().get(self.hunk_cur) else {
+            return;
+        };
+        let target = (self.revealed_below(k) + n).min(self.max_below(k));
+        let id = self.s.hunks[k].id.clone();
+        self.expand_below.insert(id, target);
     }
 
     /// `[` / `\` reveal `n` more lines above the focused hunk; `{` (None)
@@ -777,6 +846,19 @@ impl AppView {
                     category,
                     above,
                     hidden_above: self.max_above(k) - revealed,
+                    below: {
+                        let shown = self.revealed_below(k);
+                        (h.new.end..h.new.end + shown)
+                            .map(|n| diff::Line {
+                                kind: LineKind::Context,
+                                old_no: u32::try_from(i64::from(n) + shift).ok(),
+                                new_no: Some(n),
+                                text: file.get(n as usize - 1).cloned().unwrap_or_default(),
+                                dim: true,
+                            })
+                            .collect()
+                    },
+                    hidden_below: self.max_below(k) - self.revealed_below(k),
                     scope_row,
                 },
             )
@@ -870,6 +952,8 @@ impl AppView {
                     .id("diff")
                     .track_scroll(&self.scroll)
                     .flex_1()
+                    // Without this a flex child grows to its content and never scrolls.
+                    .min_h_0()
                     .min_w_0()
                     .overflow_y_scroll()
                     .flex()
@@ -1051,6 +1135,24 @@ impl AppView {
     }
 }
 
+/// The next (or previous) changed block after `cur = (hunk, line)` in a step
+/// whose hunks have change blocks starting at `blocks[hunk]`.
+fn next_change(
+    blocks: &[Vec<usize>],
+    cur: (usize, usize),
+    forward: bool,
+) -> Option<(usize, usize)> {
+    let mut all = blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(h, starts)| starts.iter().map(move |&l| (h, l)));
+    if forward {
+        all.find(|&p| p > cur)
+    } else {
+        all.rfind(|&p| p < cur)
+    }
+}
+
 /// Tab suffix for the PR tab: `#72`; empty for a local session (PR 0).
 fn pr_suffix(pr: u64) -> String {
     if pr == 0 {
@@ -1095,7 +1197,19 @@ impl Render for AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::pr_suffix;
+    use super::{next_change, pr_suffix};
+
+    #[test]
+    fn change_jumps_cross_hunks_and_stop_at_the_ends() {
+        let blocks = vec![vec![2, 6], vec![], vec![1]];
+        assert_eq!(next_change(&blocks, (0, 0), true), Some((0, 2)));
+        assert_eq!(next_change(&blocks, (0, 2), true), Some((0, 6)));
+        assert_eq!(next_change(&blocks, (0, 6), true), Some((2, 1)));
+        assert_eq!(next_change(&blocks, (2, 1), true), None);
+        assert_eq!(next_change(&blocks, (2, 1), false), Some((0, 6)));
+        assert_eq!(next_change(&blocks, (0, 3), false), Some((0, 2)));
+        assert_eq!(next_change(&blocks, (0, 2), false), None);
+    }
 
     #[test]
     fn pr_tab_suffix() {
