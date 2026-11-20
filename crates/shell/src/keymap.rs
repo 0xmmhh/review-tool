@@ -57,6 +57,82 @@ impl Key {
     }
 }
 
+impl Key {
+    /// Build a key from what the platform reports, normalizing shifted symbols
+    /// to the binding notation: `?` → `shift-/`, `{` → `shift-[`, `G` → `shift-g`.
+    /// `key` is the platform's base key, `key_char` the character it typed (if any).
+    /// macOS reports `?` either as key "/" + shift or as key "?"; both map the same.
+    pub fn from_platform(
+        key: &str,
+        key_char: Option<&str>,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        cmd: bool,
+    ) -> Key {
+        let named = key.chars().count() > 1;
+        let base = if named { key } else { key_char.unwrap_or(key) };
+        let mut out = Key {
+            key: base.to_string(),
+            ctrl,
+            alt,
+            shift,
+            cmd,
+        };
+        if named {
+            out.key = key.to_ascii_lowercase();
+            return out;
+        }
+        let mut chars = base.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if let Some(unshifted) = unshift_symbol(c) {
+                out.key = unshifted.to_string();
+                out.shift = true;
+            } else if c.is_ascii_uppercase() {
+                out.key = c.to_ascii_lowercase().to_string();
+                out.shift = true;
+            } else if c.is_ascii_alphabetic() {
+                // With ctrl/cmd held, key_char may be a control char or the
+                // lowercase letter; trust the base key then.
+                out.key = c.to_string();
+            }
+        }
+        if ctrl || cmd || alt {
+            // Modified keys bind by their base key (`ctrl-d`, `cmd-b`).
+            out.key = key.to_ascii_lowercase();
+        }
+        out
+    }
+}
+
+/// US-layout shifted symbol → its unshifted key.
+fn unshift_symbol(c: char) -> Option<char> {
+    const PAIRS: &[(char, char)] = &[
+        ('?', '/'),
+        ('{', '['),
+        ('}', ']'),
+        ('|', '\\'),
+        ('~', '`'),
+        ('!', '1'),
+        ('@', '2'),
+        ('#', '3'),
+        ('$', '4'),
+        ('%', '5'),
+        ('^', '6'),
+        ('&', '7'),
+        ('*', '8'),
+        ('(', '9'),
+        (')', '0'),
+        ('_', '-'),
+        ('+', '='),
+        (':', ';'),
+        ('"', '\''),
+        ('<', ','),
+        ('>', '.'),
+    ];
+    PAIRS.iter().find(|(s, _)| *s == c).map(|&(_, u)| u)
+}
+
 /// Result of feeding one keystroke.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Feed {
@@ -377,6 +453,42 @@ mod tests {
 
     fn acts(actions: &[KeyAction]) -> Feed {
         Feed::Actions(actions.to_vec())
+    }
+
+    #[test]
+    fn platform_keys_normalize_to_binding_notation() {
+        let p = |k: &str, c: Option<&str>, shift: bool| {
+            Key::from_platform(k, c, false, false, shift, false)
+        };
+        // `?` arrives either as "/" + shift or as "?" itself.
+        assert_eq!(p("/", Some("?"), true), key("shift-/"));
+        assert_eq!(p("?", Some("?"), true), key("shift-/"));
+        assert_eq!(p("?", None, false), key("shift-/"));
+        assert_eq!(p("[", Some("{"), true), key("shift-["));
+        assert_eq!(p("{", Some("{"), false), key("shift-["));
+        assert_eq!(p("g", Some("G"), true), key("shift-g"));
+        assert_eq!(p("j", Some("j"), false), key("j"));
+        assert_eq!(p("]", Some("]"), false), key("]"));
+        assert_eq!(p("escape", None, false), key("escape"));
+        assert_eq!(p("enter", Some("\n"), false), key("enter"));
+        assert_eq!(p("space", Some(" "), false), key("space"));
+        assert_eq!(
+            Key::from_platform("d", Some("\u{4}"), true, false, false, false),
+            key("ctrl-d")
+        );
+        assert_eq!(
+            Key::from_platform("b", Some("b"), false, false, false, true),
+            key("cmd-b")
+        );
+        let mut km = Keymap::default_bindings();
+        assert_eq!(
+            km.feed(Mode::Normal, &p("?", Some("?"), true), 0),
+            acts(&[KeyAction::Help])
+        );
+        assert_eq!(
+            km.feed(Mode::Normal, &p("{", Some("{"), true), 0),
+            acts(&[KeyAction::LoadFunction])
+        );
     }
 
     #[test]
