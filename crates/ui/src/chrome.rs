@@ -6,6 +6,9 @@ use gpui::{
 };
 use shell::theme::{Theme, scale};
 
+use crate::assets::Icon;
+use crate::components::{badge, icon, tooltip};
+
 /// One browser-like tab in the title bar.
 pub struct ChromeTab {
     /// Bold part, e.g. `graftui`.
@@ -86,12 +89,11 @@ fn home_button(theme: &Theme) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(scale::ICON_MD))
-        .text_color(rgb(theme.colors.muted))
         .cursor_pointer()
         .hover(|s| s.bg(rgba(theme.colors.glass_hover)))
+        .tooltip(tooltip(theme, "Review queue", Some("Q")))
         .on_click(back_to_queue)
-        .child("⌂")
+        .child(icon(Icon::House, scale::ICON_MD, theme.colors.muted))
 }
 
 /// One title-bar tab. Only an inactive tab responds to clicks (the queue tab
@@ -153,21 +155,7 @@ fn tab_button(theme: &Theme, tab: &ChromeTab) -> Stateful<Div> {
                 }),
         )
         .child(div().flex_1())
-        .when_some(tab.badge.clone(), |d, badge| {
-            d.child(
-                div()
-                    .h(px(18.))
-                    .px(px(scale::spacing(1.5)))
-                    .rounded(px(scale::RADIUS_LG))
-                    .bg(rgb(theme.colors.note_bg))
-                    .text_size(px(scale::text("sm").0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(theme.colors.note_fg))
-                    .flex()
-                    .items_center()
-                    .child(badge),
-            )
-        })
+        .when_some(tab.badge.clone(), |d, b| d.child(badge(theme, b)))
 }
 
 /// Empty part of the title bar: drags the window, double-click zooms it.
@@ -197,25 +185,40 @@ fn rail(theme: &Theme, active: RailItem) -> Div {
         .pb(px(scale::spacing(2.5)))
         .gap(px(scale::spacing(1.5)))
         .child(
-            rail_item(theme, "rail-queue", "☰", active == RailItem::Queue).on_click(back_to_queue),
+            rail_item(
+                theme,
+                "rail-queue",
+                Icon::Inbox,
+                "Review queue",
+                active == RailItem::Queue,
+            )
+            .on_click(back_to_queue),
         )
         .child(rail_item(
             theme,
             "rail-review",
-            "⎇",
+            Icon::GitPullRequest,
+            "Current review",
             active == RailItem::Review,
         ))
         .child(div().flex_1())
         .child(rail_item(
             theme,
             "rail-settings",
-            "⚙",
+            Icon::Settings,
+            "Settings",
             active == RailItem::Settings,
         ))
 }
 
 /// A 32×32 rail button. Settings has no handler yet.
-fn rail_item(theme: &Theme, id: &'static str, glyph: &'static str, active: bool) -> Stateful<Div> {
+fn rail_item(
+    theme: &Theme,
+    id: &'static str,
+    glyph: Icon,
+    label: &str,
+    active: bool,
+) -> Stateful<Div> {
     let ink = if active {
         theme.colors.ink
     } else {
@@ -228,13 +231,12 @@ fn rail_item(theme: &Theme, id: &'static str, glyph: &'static str, active: bool)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(scale::ICON_LG))
-        .text_color(rgb(ink))
         .when(active, |d| d.bg(rgba(theme.colors.glass_hover)))
         .when(!active, |d| {
             d.hover(|s| s.bg(rgba(theme.colors.glass_subtle)))
         })
-        .child(glyph)
+        .tooltip(tooltip(theme, label, None))
+        .child(icon(glyph, scale::ICON_LG, ink))
 }
 
 /// The large rounded panel the current screen renders in.
