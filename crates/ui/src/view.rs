@@ -254,14 +254,51 @@ impl AppView {
             .map(|&i| &self.s.hunks[i])
     }
 
-    /// `[` / `\` reveal `n` lines above the focused hunk; `{` (None) reveals everything hidden.
+    /// Lines shown above hunk `k`: what the user expanded, else the automatic
+    /// function context (a near signature is pulled into view, C.3a).
+    fn revealed(&self, k: usize) -> u32 {
+        let h = &self.s.hunks[k];
+        let max = self.max_above(k);
+        let auto = match self.s.context(k) {
+            Some(diff::HunkContext::Inline { new_start }) => h.new.start - new_start,
+            _ => 0,
+        };
+        self.expand.get(&h.id).copied().unwrap_or(auto).min(max)
+    }
+
+    /// How many lines can be revealed above hunk `k`: up to the end of the
+    /// previous hunk of the same file, else to the top of the file.
+    fn max_above(&self, k: usize) -> u32 {
+        let h = &self.s.hunks[k];
+        let floor = self
+            .s
+            .hunks
+            .iter()
+            .filter(|o| o.path == h.path && o.new.end <= h.new.start && o.id != h.id)
+            .map(|o| o.new.end.saturating_sub(1))
+            .max()
+            .unwrap_or(0);
+        h.new.start.saturating_sub(1).saturating_sub(floor)
+    }
+
+    /// `[` / `\` reveal `n` more lines above the focused hunk; `{` (None)
+    /// reveals up to the enclosing function's signature (or everything).
     fn expand_current(&mut self, n: Option<u32>) {
-        let Some(h) = self.current_hunk() else { return };
+        let Some(&k) = self.step_hunks().get(self.hunk_cur) else {
+            return;
+        };
+        let h = &self.s.hunks[k];
         let (id, start) = (h.id.clone(), h.new.start);
-        let max = start.saturating_sub(1);
-        let cur = self.expand.get(&id).copied().unwrap_or(0);
-        self.expand
-            .insert(id, n.map_or(max, |n| (cur + n).min(max)));
+        let max = self.max_above(k);
+        let cur = self.revealed(k);
+        let target = match n {
+            Some(n) => (cur + n).min(max),
+            None => match self.s.context(k) {
+                Some(diff::HunkContext::Scope(row)) => (start - row.func_start).min(max),
+                _ => max,
+            },
+        };
+        self.expand.insert(id, target.max(cur));
     }
 
     fn reset_cursor(&mut self) {
@@ -706,16 +743,19 @@ impl AppView {
         let cards = self.step_hunks().iter().enumerate().map(|(i, &k)| {
             let h = &self.s.hunks[k];
             let file = self.s.file(&h.path);
-            let revealed = self
-                .expand
-                .get(&h.id)
-                .copied()
-                .unwrap_or(0)
-                .min(h.new.start.saturating_sub(1));
+            let revealed = self.revealed(k);
+            // Lines above the hunk are unchanged, so both sides share the offset.
+            let shift = i64::from(h.old.start) - i64::from(h.new.start);
+            let scope_row = match self.s.context(k) {
+                Some(diff::HunkContext::Scope(row)) if h.new.start - revealed > row.func_start => {
+                    Some(row)
+                }
+                _ => None,
+            };
             let above = (h.new.start - revealed..h.new.start)
                 .map(|n| diff::Line {
                     kind: LineKind::Context,
-                    old_no: Some(n),
+                    old_no: u32::try_from(i64::from(n) + shift).ok(),
                     new_no: Some(n),
                     text: file.get(n as usize - 1).cloned().unwrap_or_default(),
                     dim: true,
@@ -736,7 +776,8 @@ impl AppView {
                     approved: self.approved.contains(&h.id),
                     category,
                     above,
-                    hidden_above: h.new.start.saturating_sub(1) - revealed,
+                    hidden_above: self.max_above(k) - revealed,
+                    scope_row,
                 },
             )
         });

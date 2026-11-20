@@ -1,5 +1,7 @@
 //! Hunk card rendering: dual gutters, change bar, word-level spans, cursor.
 
+use crate::assets::Icon;
+use crate::components;
 use crate::syntax::{self, Seg, Tok};
 use diff::{FileStatus, Hunk, LineKind, diff_spans};
 use gpui::{FontWeight, HighlightStyle, Rgba, StyledText, div, prelude::*, px, rgb, rgba};
@@ -56,6 +58,9 @@ pub struct Card<'a> {
     pub above: Vec<diff::Line>,
     /// Lines still hidden above the hunk.
     pub hidden_above: u32,
+    /// The enclosing function starts far above: show its signature as a
+    /// scope row with "read 20" / "all N lines" (C.3a).
+    pub scope_row: Option<diff::ScopeRow>,
 }
 
 fn tok_color(t: &Theme, k: Tok) -> Rgba {
@@ -158,19 +163,60 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
     }
 
     // Gap separator: instant, dim, with the keys that reveal more.
-    if c.hidden_above > 0 {
+    if let Some(row) = &c.scope_row {
         card = card.child(
             div()
                 .flex()
+                .items_center()
+                .gap_2()
+                .pr_3()
+                .h(px(scale::CODE_LINE + 6.))
+                .bg(rgb(t.diff.hunk_bg))
+                .text_color(rgb(t.diff.faint))
+                .child(div().w(px(36.)).text_right().text_sm().child(".."))
+                .child(div().w(px(36.)).text_right().text_sm().child(".."))
+                .child(div().w(px(3.)))
+                .child(components::icon(
+                    Icon::ChevronsUpDown,
+                    scale::ICON_SM,
+                    t.diff.faint,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .font_family(MONO)
+                        .text_sm()
+                        .text_color(rgb(t.diff.text))
+                        .child(row.signature.clone()),
+                )
+                .child(components::hint(t, "[", &format!("read {}", row.read20())))
+                .child(components::hint(
+                    t,
+                    "{",
+                    &format!("all {} lines", row.all()),
+                )),
+        );
+    } else if c.hidden_above > 0 {
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
                 .gap_3()
                 .px_3()
                 .py_1()
-                .bg(rgba(0xffffff08))
-                .text_xs()
-                .text_color(rgb(t.colors.muted))
-                .child(format!("↑ {} lines hidden", c.hidden_above))
-                .child("[ read 20")
-                .child("{ whole function"),
+                .bg(rgb(t.diff.hunk_bg))
+                .text_color(rgb(t.diff.faint))
+                .child(
+                    div()
+                        .text_size(px(scale::text("md").0))
+                        .child(format!("↑ {} lines hidden", c.hidden_above)),
+                )
+                .child(components::hint(t, "[", "read 20"))
+                .child(components::hint(t, "\\", "read 100")),
         );
     }
 
