@@ -2,6 +2,7 @@ use crate::assets::Icon;
 use crate::chrome;
 use crate::components::{self, ButtonKind};
 use crate::diffview::{self, Card};
+use crate::motion;
 use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
 use gpui::{
@@ -37,6 +38,10 @@ pub struct AppView {
     expand_below: HashMap<HunkId, u32>,
     unfolded: HashSet<HunkId>,
     scroll: ScrollHandle,
+    /// Eased scrolling of the diff column (MOTION.md M4).
+    smooth: motion::SmoothScroll,
+    /// Bring the cursor line into the comfort band on the next frame.
+    follow: bool,
 }
 
 impl AppView {
@@ -57,6 +62,8 @@ impl AppView {
             expand_below: HashMap::new(),
             unfolded: HashSet::new(),
             scroll: ScrollHandle::new(),
+            smooth: motion::SmoothScroll::default(),
+            follow: false,
         };
         // REVIEW_START=workspace skips straight to the workspace (dev).
         if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
@@ -240,7 +247,7 @@ impl AppView {
             KeyAction::Cancel | KeyAction::BackToQueue => self.nav.back(),
             _ => {}
         }
-        self.scroll.scroll_to_item(self.hunk_cur);
+        self.follow = true;
     }
 
     fn go_step(&mut self, d: isize) {
@@ -342,7 +349,11 @@ impl AppView {
                 _ => max,
             },
         };
-        self.expand.insert(id, target.max(cur));
+        let target = target.max(cur);
+        self.expand.insert(id, target);
+        // Lines appear above the cursor: keep the cursor line where it is.
+        self.smooth
+            .anchor(&self.scroll, (target - cur) as f32 * diffview::LINE_H);
     }
 
     fn reset_cursor(&mut self) {
@@ -1258,6 +1269,54 @@ impl AppView {
             )
     }
 
+    /// Content-space top of the cursor line inside the focused card.
+    fn cursor_line_top(&self) -> Option<f32> {
+        let &k = self.step_hunks().get(self.hunk_cur)?;
+        let h = &self.s.hunks[k];
+        let card = self.scroll.bounds_for_item(self.hunk_cur)?;
+        let viewport = self.scroll.bounds();
+        let offset = f32::from(self.scroll.offset().y);
+        let card_top = f32::from(card.top() - viewport.top()) - offset;
+        let collapsed = self.approved.contains(&h.id)
+            || (self.s.category(k).is_some() && !self.unfolded.contains(&h.id));
+        if collapsed {
+            return Some(card_top);
+        }
+        let revealed = self.revealed(k);
+        let top_row = match self.s.context(k) {
+            Some(diff::HunkContext::Scope(row)) if h.new.start - revealed > row.func_start => true,
+            _ => self.max_above(k) > revealed,
+        };
+        Some(
+            card_top
+                + diffview::HEADER_H
+                + if top_row { diffview::GAP_H } else { 0. }
+                + (revealed as usize + self.line_cur) as f32 * diffview::LINE_H,
+        )
+    }
+
+    /// Per frame: start a cursor-follow scroll if asked, then advance it.
+    fn tick_motion(&mut self, window: &mut Window) {
+        let now = std::time::Instant::now();
+        if self.follow {
+            self.follow = false;
+            if let Some(line_top) = self.cursor_line_top() {
+                let target = motion::follow_offset(
+                    f32::from(self.scroll.offset().y),
+                    line_top,
+                    diffview::LINE_H,
+                    f32::from(self.scroll.bounds().size.height),
+                    f32::from(self.scroll.max_offset().y),
+                    0.25,
+                );
+                self.smooth.to(&self.scroll, target, now);
+            }
+        }
+        if self.smooth.tick(&self.scroll, now) {
+            window.request_animation_frame();
+        }
+    }
+
     /// `?` cheat sheet: every binding from the keymap table, grouped.
     fn render_help(&self) -> gpui::Div {
         let t = &self.theme;
@@ -1366,7 +1425,8 @@ impl Focusable for AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tick_motion(window);
         let t = &self.theme;
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(),

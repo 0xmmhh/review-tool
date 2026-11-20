@@ -4,6 +4,7 @@ mod components;
 mod demo;
 mod diffview;
 mod gallery;
+mod motion;
 mod sandbox;
 mod session;
 mod syntax;
