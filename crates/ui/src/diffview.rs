@@ -46,6 +46,12 @@ fn badge(s: FileStatus) -> &'static str {
     }
 }
 
+/// Fixed row heights, so the view can place the cursor line exactly
+/// (cursor-follow scrolling and scroll anchoring).
+pub const HEADER_H: f32 = 40.;
+pub const GAP_H: f32 = 26.;
+pub const LINE_H: f32 = 20.;
+
 /// Everything a card needs besides the hunk itself.
 pub struct Card<'a> {
     pub scope: &'a str,
@@ -68,16 +74,38 @@ pub struct Card<'a> {
     /// ("N lines collapsed") rather than at the file's edge ("the file above").
     pub gap_above: bool,
     pub gap_below: bool,
+    /// Motion (MOTION.md): how far the focus border has faded in (0..=1).
+    pub focus_mix: f32,
+    /// M5: the first `n` lines of `above` / last `n` of `below` are new and
+    /// fade in to their dimmed opacity with progress `p`.
+    pub above_new: usize,
+    pub below_new: usize,
+    pub reveal_p: f32,
+    /// M6: body height factor while collapsing into / expanding out of the
+    /// "Looks good" row (1 = full card, 0 = header only). `None` = at rest.
+    pub body: Option<f32>,
+}
+
+/// Blend two RGBA colors (`0xRRGGBBAA`) by `t`.
+fn mix_rgba(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |c: u32, s: u32| ((c >> s) & 0xff) as f32;
+    let m = |s: u32| {
+        (ch(a, s) + (ch(b, s) - ch(a, s)) * t)
+            .round()
+            .clamp(0., 255.) as u32
+    };
+    (m(24) << 24) | (m(16) << 16) | (m(8) << 8) | m(0)
 }
 
 /// A gap row as in the videos: `↑ the file above [` or `⇕ 172 lines collapsed ]`.
 fn gap_row(t: &Theme, arrow: &str, text: String, key: &str) -> gpui::Div {
     div()
+        .h(px(GAP_H))
+        .flex_none()
         .flex()
         .items_center()
         .gap(px(8.))
         .px(px(12.))
-        .py(px(4.))
         .text_size(px(scale::text("md").0))
         .text_color(rgb(t.diff.faint))
         .child(arrow.to_string())
@@ -105,11 +133,12 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .map(|(d, f)| (format!("{d}/"), f.to_string()))
         .unwrap_or((String::new(), h.path.clone()));
     let header = div()
+        .h(px(HEADER_H))
+        .flex_none()
         .flex()
         .items_center()
         .gap_2()
         .px_3()
-        .py_2()
         .when(c.category.is_some(), |d| {
             d.child(div().text_color(rgb(t.colors.muted)).child("⌄"))
         })
@@ -169,7 +198,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
             )
         });
 
-    let mut card = div()
+    let card = div()
         .flex()
         .flex_col()
         .min_w_0()
@@ -178,15 +207,17 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .overflow_hidden()
         .bg(rgba(t.colors.card))
         .border_1()
-        .border_color(rgba(if focused {
-            components::with_alpha(t.colors.accent_border, 0xff)
-        } else {
-            t.colors.hairline_strong
-        }))
+        .border_color(rgba(mix_rgba(
+            t.colors.hairline_strong,
+            components::with_alpha(t.colors.accent_border, 0xff),
+            c.focus_mix,
+        )))
         .child(header);
-    if approved || c.category.is_some() {
+    if c.category.is_some() || (approved && c.body.is_none()) {
         return card;
     }
+    let full_card = card;
+    let mut card = div().flex().flex_col();
 
     // Gap separator: instant, dim, with the keys that reveal more.
     if let Some(row) = &c.scope_row {
@@ -196,7 +227,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                 .items_center()
                 .gap_2()
                 .pr_3()
-                .h(px(scale::CODE_LINE + 6.))
+                .h(px(GAP_H))
                 .bg(rgb(t.diff.hunk_bg))
                 .text_color(rgb(t.diff.faint))
                 .child(div().w(px(36.)).text_right().text_sm().child(".."))
@@ -287,6 +318,9 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         };
         card = card.child(
             div()
+                .h(px(LINE_H))
+                .flex_none()
+                .items_center()
                 .flex()
                 .font_family(MONO)
                 .text_sm()
@@ -309,7 +343,12 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                         .text_color(rgb(t.diff.text))
                         .child(StyledText::new(l.text.clone()).with_highlights(hl)),
                 )
-                .when(l.dim, |d| d.opacity(0.55)),
+                .when(l.dim, |d| {
+                    let fresh = i < c.above_new
+                        || (hi.is_none()
+                            && i >= n_above + h.lines.len() + c.below.len() - c.below_new);
+                    d.opacity(if fresh { 0.55 * c.reveal_p } else { 0.55 })
+                }),
         );
     }
     if c.hidden_below > 0 {
@@ -319,5 +358,21 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
             gap_row(t, "↓", "the file below".to_string(), "]")
         });
     }
-    card
+    let body_h = (c.above.len() + h.lines.len() + c.below.len()) as f32 * LINE_H
+        + if c.scope_row.is_some() || c.hidden_above > 0 {
+            GAP_H
+        } else {
+            0.
+        }
+        + if c.hidden_below > 0 { GAP_H } else { 0. };
+    match c.body {
+        Some(f) => full_card.child(
+            div()
+                .h(px(body_h * f))
+                .overflow_hidden()
+                .opacity(f)
+                .child(card),
+        ),
+        None => full_card.child(card),
+    }
 }
