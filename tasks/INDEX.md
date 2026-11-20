@@ -58,7 +58,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-033 | Hunk states: collapsed category, approved row, focus border, dim after focus | M3 | T-031 | medium |
 | T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low |
 | T-041 | Seen-line tracking + coverage | M4 | T-031 | medium |
-| T-050 | Review queue screen (1git home-list style) | M5 | T-005, T-020, T-022 | low |
+| T-050 | Review queue screen with real GitHub PRs | M5 | T-005, T-020, T-022 | low | done (Opus) |
 | T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium |
 | T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low |
 | T-061 | Step header card + step navigation | M6 | T-060 | low |

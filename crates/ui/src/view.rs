@@ -3,8 +3,10 @@ use crate::chrome;
 use crate::components::{self, ButtonKind};
 use crate::diffview::{self, Card};
 use crate::motion;
+use crate::queue::{self, QueueModel, QueueStatus, Row as QueueRow, Target};
 use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
+use git::{GithubRest, JsonCache, QUEUE_KEY, QueueItem, SystemRunner};
 use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
     prelude::*, px, relative, rgb, rgba,
@@ -19,6 +21,14 @@ const SIDEBAR_WIDTH: f32 = 375.;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
+
+/// How the app was started.
+pub struct Options {
+    /// Fetch the queue from GitHub (`gh`).
+    pub github: bool,
+    /// Show the local working-tree review in the queue.
+    pub has_local: bool,
+}
 
 pub struct AppView {
     pub focus: FocusHandle,
@@ -44,6 +54,12 @@ pub struct AppView {
     follow: bool,
     /// In-flight transitions (MOTION.md M4–M7).
     fx: Fx,
+    /// The review queue (GitHub PRs + the local review).
+    queue: QueueModel,
+    /// Whether the queue is fetched from GitHub (off for `--demo`).
+    github: bool,
+    /// What the description/workspace screens show.
+    open: Option<Target>,
 }
 
 /// Start times of the transitions that are playing.
@@ -104,10 +120,15 @@ impl Fx {
 }
 
 impl AppView {
-    pub fn new(s: Session, cx: &mut Context<Self>) -> Self {
+    pub fn new(s: Session, opts: Options, cx: &mut Context<Self>) -> Self {
+        let status = if opts.github {
+            QueueStatus::Loading
+        } else {
+            QueueStatus::Offline
+        };
         let mut me = Self {
             focus: cx.focus_handle(),
-            nav: Navigator::new(1),
+            nav: Navigator::new(0),
             theme: Theme::dark(),
             approved: s.approvals(),
             s,
@@ -124,9 +145,24 @@ impl AppView {
             smooth: motion::SmoothScroll::default(),
             follow: false,
             fx: Fx::default(),
+            queue: QueueModel::new(opts.has_local, status),
+            github: opts.github,
+            open: None,
         };
+        if me.github {
+            // Cached queue first (instant), then the fresh one (DECISIONS: cache).
+            let cache = JsonCache::new(JsonCache::default_dir());
+            if let Some(c) = cache.load::<Vec<QueueItem>>(QUEUE_KEY) {
+                me.queue.set_items(c.value);
+                me.queue.status = QueueStatus::Cached(c.saved_at);
+            }
+            me.refresh_queue(cx);
+        }
+        me.sync_queue_count();
         // REVIEW_START=workspace skips straight to the workspace (dev).
         if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
+            me.open = Some(Target::Local);
+            me.nav.open_pr(0);
             me.start_review();
         }
         // REVIEW_KEYS="ljl?" replays typed characters through the keymap
@@ -223,12 +259,23 @@ impl AppView {
         }
         match self.nav.screen.clone() {
             Screen::Queue => match action {
-                KeyAction::Confirm | KeyAction::ReviewFirst => self.nav.open_pr(0),
+                KeyAction::MoveDown => self.queue.move_selection(1),
+                KeyAction::MoveUp => self.queue.move_selection(-1),
+                KeyAction::Confirm => {
+                    if let Some(target) = self.queue.target() {
+                        self.open_target(target);
+                    }
+                }
+                KeyAction::ReviewFirst => {
+                    if let Some(target) = self.queue.select_first_waiting() {
+                        self.open_target(target);
+                    }
+                }
                 KeyAction::BackToQueue => cx.quit(),
                 _ => {}
             },
             Screen::Description { .. } => match action {
-                KeyAction::Confirm => self.start_review(),
+                KeyAction::Confirm if self.open == Some(Target::Local) => self.start_review(),
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
@@ -245,6 +292,51 @@ impl AppView {
 
     /// Back to the queue from any screen: what the queue tab, the Home button
     /// and the rail's Queue icon do (`q`'s destination).
+    /// Open what the queue row points at: the local review or a GitHub PR.
+    fn open_target(&mut self, target: Target) {
+        let number = match &target {
+            Target::Local => 0,
+            Target::Pr(pr) => pr.number,
+        };
+        self.open = Some(target);
+        self.nav.open_pr(number);
+    }
+
+    /// `Queue · N` in the sidebar: open PRs plus the local review.
+    fn sync_queue_count(&mut self) {
+        self.nav.queue_count = self.queue.count() + usize::from(self.queue.has_local);
+    }
+
+    /// Fetch the queue from GitHub on the background executor, then save it
+    /// to the cache and show it. Failures keep whatever is on screen.
+    fn refresh_queue(&mut self, cx: &mut Context<Self>) {
+        if !self.github {
+            return;
+        }
+        if let QueueStatus::Failed(_) = self.queue.status {
+            self.queue.status = QueueStatus::Loading;
+        }
+        let fetch = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).queue() });
+        cx.spawn(async move |this, cx| {
+            let result = fetch.await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(items) => {
+                        let _ = JsonCache::new(JsonCache::default_dir()).save(QUEUE_KEY, &items);
+                        view.queue.set_items(items);
+                        view.queue.status = QueueStatus::Fresh;
+                    }
+                    Err(err) => view.queue.status = QueueStatus::Failed(err.to_string()),
+                }
+                view.sync_queue_count();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn go_to_queue(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.nav.screen, Screen::Queue) {
             self.nav.screen = Screen::Queue;
@@ -545,18 +637,23 @@ impl AppView {
 
     /// Review queue (v1-01): a centered column under a glass header card,
     /// sections with counts, PR rows, and the key-hint bar bottom-left.
-    fn render_queue(&self) -> gpui::Div {
+    fn render_queue(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
-        let s = &self.s;
-        let subtitle = if s.hunks.is_empty() {
-            "no changes to review".to_string()
-        } else {
-            format!(
-                "{} hunks in {} files · {}",
-                s.hunks.len(),
-                self.files_changed(),
-                self.progress().counter()
-            )
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let (status, status_color) = match &self.queue.status {
+            QueueStatus::Loading => ("Loading pull requests…".to_string(), t.colors.muted),
+            QueueStatus::Cached(_) => ("Refreshing…".to_string(), t.colors.faint),
+            QueueStatus::Fresh | QueueStatus::Offline => (String::new(), t.colors.faint),
+            QueueStatus::Failed(e) => (
+                format!("GitHub: {}", e.lines().next().unwrap_or("error")),
+                t.colors.deletion,
+            ),
+        };
+        let subtitle = match self.queue.status {
+            QueueStatus::Offline => "local review".to_string(),
+            _ => format!("{} open pull requests", self.queue.count()),
         };
         let header = self
             .card()
@@ -580,66 +677,103 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .text_color(rgb(t.colors.muted))
-                            .child("1 local review"),
-                    ),
-            )
-            .child(chrome::no_drag(components::button(
-                t,
-                "queue-refresh",
-                ButtonKind::Secondary,
-                Some(Icon::RefreshCw),
-                "Refresh",
-                None,
-            )));
-        let row = components::list_row(t, "queue-local", true)
-            .rounded(px(12.))
-            .px(px(12.))
-            .py(px(10.))
-            .gap(px(14.))
-            .bg(rgba(t.colors.glass_hover))
-            .border_1()
-            .border_color(rgba(t.colors.hairline_strong))
-            .child(components::avatar(t, &s.repo_name, 30., t.colors.brand))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
                             .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_size(px(16.))
-                            .child(s.branch.clone())
-                            .when(self.progress().approved > 0, |d| {
-                                d.child(
-                                    div()
-                                        .px(px(7.))
-                                        .rounded(px(6.))
-                                        .bg(rgba(components::with_alpha(t.colors.accent, 0x55)))
-                                        .text_size(px(12.))
-                                        .text_color(rgb(t.colors.brand))
-                                        .child("Opened"),
-                                )
+                            .gap(px(10.))
+                            .text_size(px(15.))
+                            .child(div().text_color(rgb(t.colors.muted)).child(subtitle))
+                            .when(!status.is_empty(), |d| {
+                                d.child(div().text_color(rgb(status_color)).child(status))
                             }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(rgb(t.colors.muted))
-                            .child(subtitle),
                     ),
             )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(t.colors.faint))
-                    .child(s.target.clone()),
-            );
+            .when(self.github, |d| {
+                d.child(chrome::no_drag(
+                    components::button(
+                        t,
+                        "queue-refresh",
+                        ButtonKind::Secondary,
+                        Some(Icon::RefreshCw),
+                        "Refresh",
+                        None,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                ))
+            });
+        let rows = self.queue.rows().into_iter().map(|row| match &row {
+            QueueRow::Section { section, count } => div()
+                .flex()
+                .gap_2()
+                .px(px(12.))
+                .pt(px(26.))
+                .pb(px(8.))
+                .child(components::section_label(t, queue::section_title(*section)))
+                .child(
+                    div()
+                        .text_size(px(scale::text("sm").0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(t.colors.brand))
+                        .child(count.to_string()),
+                ),
+            QueueRow::Local => self.queue_row(
+                "queue-local",
+                self.queue.is_selected(&row),
+                &self.s.repo_name,
+                t.colors.brand,
+                self.s.branch.clone(),
+                if self.s.hunks.is_empty() {
+                    "no changes to review".to_string()
+                } else {
+                    format!(
+                        "{} · {} hunks in {} files · {}",
+                        self.s.repo_name,
+                        self.s.hunks.len(),
+                        self.files_changed(),
+                        self.progress().counter()
+                    )
+                },
+                self.s.target.clone(),
+                false,
+            ),
+            QueueRow::Item(i) => {
+                let it = &self.queue.items[*i];
+                let comments = match it.comments {
+                    0 => String::new(),
+                    1 => " · 1 comment".to_string(),
+                    n => format!(" · {n} comments"),
+                };
+                self.queue_row(
+                    gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
+                    self.queue.is_selected(&row),
+                    &it.pr.repo,
+                    queue::repo_color(&it.pr.repo),
+                    it.title.clone(),
+                    format!(
+                        "{}/{} #{} · {}{}",
+                        it.pr.owner, it.pr.repo, it.pr.number, it.author, comments
+                    ),
+                    queue::relative_time(&it.updated_at, now),
+                    it.is_draft,
+                )
+            }
+            QueueRow::ShowOlder { section, hidden } => {
+                let section = *section;
+                div().child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("older-{section:?}").into()))
+                        .px(px(26.))
+                        .py(px(8.))
+                        .text_size(px(16.))
+                        .text_color(rgb(t.colors.muted))
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(rgb(t.colors.ink)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.queue.expand(section);
+                            cx.notify();
+                        }))
+                        .child(format!("Show {hidden} older")),
+                )
+            }
+        });
         div()
             .size_full()
             .relative()
@@ -649,27 +783,16 @@ impl AppView {
             .pt(px(4.))
             .child(
                 div()
+                    .id("queue-scroll")
                     .w(px(806.))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
+                    .pb(px(64.))
                     .child(header)
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .px(px(12.))
-                            .pt(px(28.))
-                            .pb(px(10.))
-                            .child(components::section_label(t, "Local changes"))
-                            .child(
-                                div()
-                                    .text_size(px(scale::text("sm").0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(t.colors.brand))
-                                    .child("1"),
-                            ),
-                    )
-                    .child(row),
+                    .children(rows),
             )
             .child(
                 div().absolute().left(px(10.)).bottom(px(10.)).child(
@@ -677,16 +800,129 @@ impl AppView {
                         .gap(px(16.))
                         .child(self.hint("J K", "move"))
                         .child(self.hint("↵", "review"))
+                        .when(self.github, |d| d.child(self.hint("P", "review first")))
                         .child(self.hint("?", "all keys"))
                         .child(self.hint("Q", "quit")),
                 ),
             )
     }
 
+    /// One queue row: avatar, title (+ badges), meta line, time on the right.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_row(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        selected: bool,
+        repo: &str,
+        color: u32,
+        title: String,
+        meta: String,
+        right: String,
+        draft: bool,
+    ) -> gpui::Div {
+        let t = &self.theme;
+        div().child(
+            components::list_row(t, id, false)
+                .rounded(px(12.))
+                .px(px(12.))
+                .py(px(10.))
+                .gap(px(14.))
+                .border_1()
+                .border_color(rgba(0))
+                .when(selected, |d| {
+                    d.bg(rgba(t.colors.glass_hover))
+                        .border_color(rgba(t.colors.hairline_strong))
+                })
+                .child(components::avatar(t, repo, 30., color))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(16.))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(title),
+                                )
+                                .when(draft, |d| {
+                                    d.child(
+                                        div()
+                                            .px(px(7.))
+                                            .rounded(px(6.))
+                                            .bg(rgba(t.colors.glass_hover))
+                                            .text_size(px(12.))
+                                            .text_color(rgb(t.colors.muted))
+                                            .child("Draft"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(14.))
+                                .text_color(rgb(t.colors.muted))
+                                .child(meta),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(13.))
+                        .text_color(rgb(t.colors.faint))
+                        .child(right),
+                ),
+        )
+    }
+
     /// PR description (v1-02): one tall glass sheet in the middle, with the
     /// floating "planned N steps / Start the review" bar at the bottom.
     fn render_description(&self) -> gpui::Div {
         let t = &self.theme;
+        if let Some(Target::Pr(pr)) = &self.open {
+            let title = self
+                .queue
+                .item(pr)
+                .map_or_else(|| pr.key(), |it| it.title.clone());
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(px(42.))
+                .child(
+                    self.card()
+                        .w(px(840.))
+                        .px(px(28.))
+                        .py(px(24.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .text_size(px(30.))
+                                .line_height(px(36.))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(t.colors.muted))
+                                .child(format!("{} · loading the description…", pr.key())),
+                        ),
+                );
+        }
         let s = &self.s;
         div()
             .size_full()
@@ -1620,7 +1856,7 @@ impl Render for AppView {
         self.tick_motion(window);
         let t = &self.theme;
         let body = match self.nav.screen.clone() {
-            Screen::Queue => self.render_queue(),
+            Screen::Queue => self.render_queue(cx),
             Screen::Description { .. } => self.render_description(),
             Screen::Workspace { tab, .. } => self.render_workspace(tab),
         };
