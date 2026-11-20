@@ -21,53 +21,88 @@ pub fn back_to_queue(_: &gpui::ClickEvent, window: &mut Window, cx: &mut App) {
 /// Height of the strip under the traffic lights that drags the window.
 pub const TITLEBAR_HEIGHT: f32 = 38.;
 
-/// Paint the aurora backdrop and lay `content` over the whole window.
+/// How the window background is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Liquid glass, as in the videos: the desktop shows through the blurred
+    /// window with only a light dark tint (the videos' aurora is the author's
+    /// wallpaper seen through it).
+    Glass,
+    /// The videos' wallpaper painted as a gradient (`REVIEW_BACKDROP=aurora`),
+    /// for screenshots on a plain desktop.
+    Aurora,
+}
+
+impl Backdrop {
+    pub fn from_env() -> Self {
+        match std::env::var("REVIEW_BACKDROP").as_deref() {
+            Ok("aurora") => Backdrop::Aurora,
+            _ => Backdrop::Glass,
+        }
+    }
+}
+
+/// Opacity of the dark tint over the blurred desktop in glass mode
+/// (`REVIEW_GLASS_TINT=00..ff` overrides it).
+pub const GLASS_TINT: u8 = 0x80;
+/// Neutral near-black tint, so the desktop's own colors come through
+/// (a violet tint made everything lavender).
+pub const GLASS_TINT_COLOR: u32 = 0x0b0d14;
+
+/// Paint the backdrop and lay `content` over the whole window.
 pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
     let [violet, blue, green] = theme.colors.aurora;
-    let alpha = (shell::theme::scale::FRAME_OPACITY * 255.) as u8;
-    div()
-        .size_full()
-        .relative()
-        // Violet top-left into blue.
-        .bg(linear_gradient(
-            160.,
-            linear_color_stop(rgba(with_alpha(violet, alpha)), 0.),
-            linear_color_stop(rgba(with_alpha(blue, alpha)), 1.),
-        ))
-        // The teal-green streak on the right edge of the video frames.
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(rgba(with_alpha(green, 0x00)), 0.62),
-                    linear_color_stop(rgba(with_alpha(green, 0xd0)), 1.),
-                )),
-        )
-        .child(
-            div()
-                .id("chrome-content")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                // Mouse-down in the top band, on nothing that handles it,
-                // drags the window; double-click zooms. Controls in the band
-                // call `stop_propagation` on mouse-down (see `no_drag`).
-                .on_mouse_down(MouseButton::Left, |ev, window, _| {
-                    if ev.position.y < px(TITLEBAR_HEIGHT) {
-                        if ev.click_count > 1 {
-                            window.titlebar_double_click();
-                        } else {
-                            window.start_window_move();
-                        }
+    let root = div().size_full().relative();
+    let root = match Backdrop::from_env() {
+        Backdrop::Glass => {
+            let tint = std::env::var("REVIEW_GLASS_TINT")
+                .ok()
+                .and_then(|v| u8::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+                .unwrap_or(GLASS_TINT);
+            root.bg(rgba(with_alpha(GLASS_TINT_COLOR, tint)))
+        }
+        Backdrop::Aurora => {
+            let alpha = (shell::theme::scale::FRAME_OPACITY * 255.) as u8;
+            root.bg(linear_gradient(
+                160.,
+                linear_color_stop(rgba(with_alpha(violet, alpha)), 0.),
+                linear_color_stop(rgba(with_alpha(blue, alpha)), 1.),
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(rgba(with_alpha(green, 0x00)), 0.62),
+                        linear_color_stop(rgba(with_alpha(green, 0xd0)), 1.),
+                    )),
+            )
+        }
+    };
+    root.child(
+        div()
+            .id("chrome-content")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            // Mouse-down in the top band, on nothing that handles it,
+            // drags the window; double-click zooms. Controls in the band
+            // call `stop_propagation` on mouse-down (see `no_drag`).
+            .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                if ev.position.y < px(TITLEBAR_HEIGHT) {
+                    if ev.click_count > 1 {
+                        window.titlebar_double_click();
+                    } else {
+                        window.start_window_move();
                     }
-                })
-                .child(content),
-        )
+                }
+            })
+            .child(content),
+    )
 }
 
 /// Keep a clickable control in the top band from dragging the window.

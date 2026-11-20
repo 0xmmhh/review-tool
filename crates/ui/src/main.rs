@@ -20,6 +20,9 @@ fn main() {
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
+        // Dark vibrant glass behind the window, as in the videos, whatever the
+        // system appearance is.
+        cx.set_window_appearance(Some(gpui::WindowAppearance::VibrantDark));
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.spawn(async move |cx| {
             cx.open_window(
