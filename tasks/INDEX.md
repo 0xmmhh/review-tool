@@ -31,6 +31,16 @@ Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Review
 
 Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `diff/intraline.rs`; both add one line to `diff/src/lib.rs`, which is a trivial conflict. T-021 is `git` only.
 
+## Video look and motion (D16, MOTION.md)
+
+| ID | Title | Status |
+|---|---|---|
+| T-100 | Look of the reference videos (theme, chrome, queue, description, workspace) | done (Opus) |
+| T-101 | Motion engine: eased values, cross-fades, animated anchored scroll | in progress |
+| T-102 | Cursor/scroll, expand, approve, step-change motions (M4–M7) | todo |
+| T-103 | Screen transitions incl. hero title (M2, M3) | todo |
+| T-104 | Agent panel morph (M8) with the agent panel | todo |
+
 ## Later waves: cards written after the previous wave is reviewed
 
 | ID | Title | Milestone | Depends on | Risk | Status |

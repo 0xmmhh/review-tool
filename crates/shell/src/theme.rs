@@ -1,4 +1,6 @@
-//! 1git theme tokens: dark/light palettes, per-repo tinting, and scales.
+//! Theme tokens. The dark palette is sampled from the reference videos
+//! (MOTION.md §1, DECISIONS D16): dark glass over a violet aurora, Tokyo
+//! Night syntax colors. Light palette and repo tinting are kept from 1git.
 //!
 //! Colors are `u32`: RGB as `0xRRGGBB`, RGBA as `0xRRGGBBAA`.
 
@@ -38,6 +40,12 @@ pub struct Colors {
     pub note_bg: u32,
     pub tooltip_bg: u32, // RGBA
     pub frame: u32,
+    /// Opaque-ish card glass (hunk cards, step header), RGBA.
+    pub card: u32,
+    /// Translucent column glass (sidebar), RGBA.
+    pub panel: u32,
+    /// Aurora backdrop stops: top-left, center, bottom-right (RGB).
+    pub aurora: [u32; 3],
 }
 
 /// Diff-view colors (unchanged by repo tinting).
@@ -105,45 +113,48 @@ impl Theme {
         Self {
             appearance: Appearance::Dark,
             colors: Colors {
-                brand: 0x80a7ff,
-                brand_fg: 0x80a7ff,
-                ink: 0xe8eaed,
-                muted: 0xb3b8c2,
-                faint: 0x89909c,
-                surface: 0x202227,
-                sunken: 0x1b1d22,
-                sunken2: 0x2d3038,
-                code_bg: 0x25282f,
-                hairline: 0xffffff0f,
+                brand: 0x2aa8f9,
+                brand_fg: 0xffffff,
+                ink: 0xf1f1fc,
+                muted: 0xc8c9d9,
+                faint: 0x7c758f,
+                surface: 0x161929,
+                sunken: 0x120f22,
+                sunken2: 0x2d2046,
+                code_bg: 0x161929,
+                hairline: 0xffffff14,
                 hairline_strong: 0xffffff1f,
-                glass_subtle: 0x181a1f47,
-                glass_surface: 0x181a1f8c,
-                glass_hover: 0x2d3038bf,
-                glass_strong: 0x181a1fc7,
+                glass_subtle: 0xffffff0d,
+                glass_surface: 0x150c2e8c,
+                glass_hover: 0xffffff1a,
+                glass_strong: 0x1b1a2ee0,
                 glass_border: 0xffffff1f,
-                accent: 0x2b3542,
-                accent_hover: 0x303e53,
-                accent_pressed: 0x253043,
-                accent_border: 0x4a6080,
-                success: 0x69ba86,
-                deletion: 0xe0878e,
-                note_fg: 0xd9b98a,
-                note_bg: 0x3e3828,
-                tooltip_bg: 0x202227eb,
-                frame: 0x3a4a63,
+                accent: 0x1f8ff0,
+                accent_hover: 0x3b9ff5,
+                accent_pressed: 0x1a7ad0,
+                accent_border: 0x3a74cf,
+                success: 0x2ecc71,
+                deletion: 0xe0466f,
+                note_fg: 0xe3b341,
+                note_bg: 0x3a2f1a,
+                tooltip_bg: 0x1b1a2ef0,
+                frame: 0x1a0f40,
+                card: 0x161929f0,
+                panel: 0x140b2c99,
+                aurora: [0x1b0f3c, 0x160f4c, 0x0d3b3a],
             },
             diff: DiffColors {
-                text: 0xe6edf3,
-                muted: 0xa4acb7,
-                faint: 0x8e96a3,
-                border: 0x343841,
-                add_bg: 0x25392d,
-                del_bg: 0x422a30,
-                add_word_bg: 0x365940,
-                del_word_bg: 0x703b46,
-                add_rail: 0x3d6149,
-                del_rail: 0x704148,
-                hunk_bg: 0x25282f,
+                text: 0xc0caf5,
+                muted: 0x9aa5ce,
+                faint: 0x525174,
+                border: 0x302b42,
+                add_bg: 0x222d2e,
+                del_bg: 0x2e1e33,
+                add_word_bg: 0x3c5734,
+                del_word_bg: 0x612845,
+                add_rail: 0x72bb51,
+                del_rail: 0xd94174,
+                hunk_bg: 0x181626,
             },
             repo_color: None,
         }
@@ -179,6 +190,9 @@ impl Theme {
                 note_bg: 0xf6ecd9,
                 tooltip_bg: 0xfffffff0,
                 frame: 0xdfe3ea,
+                card: 0xfffffff0,
+                panel: 0xffffffb3,
+                aurora: [0xe9e4f7, 0xe3e8f7, 0xe2f1ec],
             },
             diff: DiffColors {
                 text: 0x1f2328,
@@ -250,18 +264,21 @@ impl Theme {
 }
 
 fn dark_syntax(role: SyntaxRole) -> u32 {
+    // Tokyo Night, as sampled from the reference videos.
     use SyntaxRole::*;
     match role {
-        Comment => 0xb1bac4,
-        Keyword | Operator | Escape => 0xff7b72,
-        String => 0xa5d6ff,
-        Number | Boolean | TypeBuiltin | FunctionBuiltin | Constant | VariableSpecial
-        | Attribute => 0x79c0ff,
-        TypeName | Constructor | Label => 0xffa657,
-        Function | Macro => 0xd2a8ff,
-        Tag => 0x7ee787,
-        Invalid => 0xffa198,
-        Property | Variable | Parameter | Punctuation | Plain => 0xe6edf3,
+        Comment => 0x565f89,
+        Keyword => 0xbb9af7,
+        Operator | Punctuation => 0x89ddff,
+        Escape | String => 0x9ece6a,
+        Number | Boolean | Constant => 0xff9e64,
+        TypeName | TypeBuiltin | Constructor => 0x2ac3de,
+        Function | FunctionBuiltin | Macro => 0x7aa2f7,
+        Property => 0x73daca,
+        VariableSpecial | Tag => 0xf7768e,
+        Attribute | Label => 0xe0af68,
+        Invalid => 0xff5370,
+        Variable | Parameter | Plain => 0xc0caf5,
     }
 }
 
@@ -403,7 +420,7 @@ pub mod scale {
     pub const SURFACE_RADIUS: f32 = 14.;
     /// Opacity of the frame color over the blurred desktop (macOS vibrancy).
     /// 1git's frame lets the wallpaper bleed through; the surface stays opaque.
-    pub const FRAME_OPACITY: f32 = 0.86;
+    pub const FRAME_OPACITY: f32 = 0.92;
     pub const ICON_RAIL_WIDTH: f32 = 44.;
 }
 
@@ -442,15 +459,14 @@ mod tests {
     fn dark_palette_samples() {
         let t = Theme::dark();
         assert_eq!(t.appearance, Appearance::Dark);
-        assert_eq!(t.colors.surface, 0x202227);
-        assert_eq!(t.colors.brand, 0x80a7ff);
-        assert_eq!(t.colors.hairline, 0xffffff0f);
-        assert_eq!(t.colors.glass_surface, 0x181a1f8c);
-        assert_eq!(t.colors.tooltip_bg, 0x202227eb);
-        assert_eq!(t.colors.frame, 0x3a4a63);
+        // Values sampled from the reference video frames.
+        assert_eq!(t.colors.surface, 0x161929);
+        assert_eq!(t.colors.brand, 0x2aa8f9);
+        assert_eq!(t.colors.card, 0x161929f0);
+        assert_eq!(t.colors.frame, 0x1a0f40);
         assert_eq!(t.repo_color, None);
-        assert_eq!(t.diff.add_bg, 0x25392d);
-        assert_eq!(t.diff.hunk_bg, 0x25282f);
+        assert_eq!(t.diff.add_bg, 0x222d2e);
+        assert_eq!(t.diff.del_rail, 0xd94174);
     }
 
     #[test]
@@ -476,15 +492,14 @@ mod tests {
     #[test]
     fn syntax_samples() {
         let dark = Theme::dark();
-        assert_eq!(dark.syntax(SyntaxRole::Keyword), 0xff7b72);
-        assert_eq!(dark.syntax(SyntaxRole::Operator), 0xff7b72);
-        assert_eq!(dark.syntax(SyntaxRole::Comment), 0xb1bac4);
-        assert_eq!(dark.syntax(SyntaxRole::Attribute), 0x79c0ff);
-        assert_eq!(dark.syntax(SyntaxRole::Constructor), 0xffa657);
-        assert_eq!(dark.syntax(SyntaxRole::Macro), 0xd2a8ff);
-        assert_eq!(dark.syntax(SyntaxRole::Tag), 0x7ee787);
-        assert_eq!(dark.syntax(SyntaxRole::Invalid), 0xffa198);
-        assert_eq!(dark.syntax(SyntaxRole::Plain), 0xe6edf3);
+        // Tokyo Night, sampled from the reference videos.
+        assert_eq!(dark.syntax(SyntaxRole::Keyword), 0xbb9af7);
+        assert_eq!(dark.syntax(SyntaxRole::Comment), 0x565f89);
+        assert_eq!(dark.syntax(SyntaxRole::TypeName), 0x2ac3de);
+        assert_eq!(dark.syntax(SyntaxRole::Function), 0x7aa2f7);
+        assert_eq!(dark.syntax(SyntaxRole::Number), 0xff9e64);
+        assert_eq!(dark.syntax(SyntaxRole::String), 0x9ece6a);
+        assert_eq!(dark.syntax(SyntaxRole::Plain), 0xc0caf5);
 
         let light = Theme::light();
         assert_eq!(light.syntax(SyntaxRole::Keyword), 0xcf222e);
@@ -521,7 +536,6 @@ mod tests {
             tinted.colors.surface,
             mix(base.colors.surface, 0x528bff, 0.035)
         );
-        assert_eq!(tinted.colors.surface, 0x22262f);
         assert_eq!(
             tinted.colors.sunken,
             mix(base.colors.sunken, 0x528bff, 0.045)
