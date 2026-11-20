@@ -208,12 +208,30 @@ impl Session {
     }
 
     pub fn approvals(&self) -> std::collections::HashSet<HunkId> {
-        let ids: Vec<String> = self.hunks.iter().map(|h| h.id.0.clone()).collect();
         let Some(s) = &self.store else {
             return Default::default();
         };
-        // Approvals survive re-fetch; ones whose hunk changed are dropped.
-        s.retain_approvals(&self.key, &ids).ok();
+        // Approvals survive re-fetch: unchanged hunks keep theirs, shifted
+        // but unchanged hunks get theirs moved (D7), changed ones are reset.
+        let current: Vec<(HunkId, String)> = self
+            .hunks
+            .iter()
+            .map(|h| (h.id.clone(), diff::content_key(h)))
+            .collect();
+        if let Ok(previous) = s.approval_keys(&self.key) {
+            let previous: Vec<(HunkId, Option<String>)> = previous
+                .into_iter()
+                .map(|(id, key)| (HunkId(id), key))
+                .collect();
+            let plan = diff::rematch(&previous, &current);
+            let moved: Vec<(String, String)> = plan
+                .moved
+                .into_iter()
+                .map(|(old, new)| (old.0, new.0))
+                .collect();
+            let dropped: Vec<String> = plan.dropped.into_iter().map(|id| id.0).collect();
+            let _ = s.apply_rematch(&self.key, &moved, &dropped);
+        }
         s.approvals(&self.key)
             .unwrap_or_default()
             .into_iter()
@@ -223,8 +241,16 @@ impl Session {
 
     pub fn set_approved(&self, id: &HunkId, on: bool) {
         if let Some(s) = &self.store {
+            let key = self
+                .hunks
+                .iter()
+                .find(|h| &h.id == id)
+                .map(diff::content_key);
             let _ = if on {
-                s.approve(&self.key, &id.0)
+                match key {
+                    Some(key) => s.approve_keyed(&self.key, &id.0, &key),
+                    None => s.approve(&self.key, &id.0),
+                }
             } else {
                 s.unapprove(&self.key, &id.0)
             };
@@ -347,6 +373,48 @@ mod tests {
         let s2 = Session::load(d.path(), None).unwrap();
         assert!(s2.approvals().contains(&id));
         s2.set_approved(&id, false);
+        assert!(
+            Session::load(d.path(), None)
+                .unwrap()
+                .approvals()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn approval_survives_an_edit_above_the_hunk() {
+        let d = repo();
+        // A file long enough that an edit at the top and one at the bottom
+        // land in separate hunks.
+        let body: String = (1..=30).map(|i| format!("fn f{i}() {{}}\n")).collect();
+        std::fs::write(d.path().join("c.rs"), &body).unwrap();
+        sh(d.path(), &["add", "."]);
+        sh(d.path(), &["commit", "-qm", "c"]);
+
+        let changed = body.replace("fn f28() {}", "fn f28() { todo!() }");
+        std::fs::write(d.path().join("c.rs"), &changed).unwrap();
+        let s = Session::load(d.path(), None).unwrap();
+        assert_eq!(s.hunks.len(), 1);
+        let id = s.hunks[0].id.clone();
+        s.set_approved(&id, true);
+
+        // An edit at the top shifts the hunk: its id changes, its content does not.
+        std::fs::write(d.path().join("c.rs"), format!("// a\n// b\n{changed}")).unwrap();
+        let s2 = Session::load(d.path(), None).unwrap();
+        assert_eq!(s2.hunks.len(), 2);
+        let moved = s2
+            .hunks
+            .iter()
+            .find(|h| h.lines.iter().any(|l| l.text.contains("todo!()")))
+            .unwrap();
+        assert_ne!(moved.id, id);
+        let approvals = s2.approvals();
+        assert!(approvals.contains(&moved.id), "approval did not move");
+        assert_eq!(approvals.len(), 1);
+
+        // Changing the approved hunk itself resets the approval.
+        let edited = changed.replace("todo!()", "unimplemented!()");
+        std::fs::write(d.path().join("c.rs"), format!("// a\n// b\n{edited}")).unwrap();
         assert!(
             Session::load(d.path(), None)
                 .unwrap()
