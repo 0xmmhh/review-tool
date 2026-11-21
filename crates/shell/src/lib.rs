@@ -110,6 +110,26 @@ impl Navigator {
         self.step = next as usize;
     }
 
+    /// `d` in the workspace: show the description, keeping the step.
+    pub fn read_description(&mut self) {
+        if let Screen::Workspace { pr, .. } = self.screen {
+            self.screen = Screen::Description { pr };
+        }
+    }
+
+    /// `Enter` on the description of the PR under review: back to the
+    /// workspace at the same step (Changes tab).
+    pub fn resume_review(&mut self) {
+        if let Screen::Description { pr } = self.screen
+            && self.total_steps > 0
+        {
+            self.screen = Screen::Workspace {
+                pr,
+                tab: Tab::Changes,
+            };
+        }
+    }
+
     pub fn set_tab(&mut self, tab: Tab) {
         if let Screen::Workspace { pr, .. } = self.screen {
             self.screen = Screen::Workspace { pr, tab };
@@ -237,6 +257,28 @@ pub fn fmt_relative(secs_ago: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn description_round_trip_keeps_the_step() {
+        let mut n = Navigator::new(3);
+        n.open_pr(72);
+        n.resume_review(); // not started yet: stays on the description
+        assert_eq!(n.screen, Screen::Description { pr: 72 });
+        n.start_review(9);
+        n.go_step(4);
+        n.set_tab(Tab::Verdict);
+        n.read_description();
+        assert_eq!(n.screen, Screen::Description { pr: 72 });
+        n.resume_review();
+        assert_eq!(
+            n.screen,
+            Screen::Workspace {
+                pr: 72,
+                tab: Tab::Changes
+            }
+        );
+        assert_eq!(n.step, 4);
+    }
 
     #[test]
     fn relative_hours() {
