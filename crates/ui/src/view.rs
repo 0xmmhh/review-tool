@@ -68,6 +68,8 @@ pub struct AppView {
     prepare: Prepare,
     /// The local review while a PR's session is active in `s`.
     local_stash: Option<Session>,
+    /// What the workspace is reviewing; `d` → `Enter` returns to it.
+    reviewing: Option<Target>,
 }
 
 /// Getting a PR ready to review.
@@ -182,6 +184,7 @@ impl AppView {
             detail_error: None,
             prepare: Prepare::Idle,
             local_stash: None,
+            reviewing: None,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -211,20 +214,33 @@ impl AppView {
         // REVIEW_KEYS="ljl?" replays typed characters through the keymap
         // (dev; useful where real keystrokes can't be synthesised).
         if let Ok(keys) = std::env::var("REVIEW_KEYS") {
-            for (i, c) in keys.chars().enumerate() {
-                let c = c.to_string();
-                let key = Key::from_platform(&c, Some(&c), false, false, false, false);
-                if let Feed::Actions(actions) = me.keymap.feed(me.mode(), &key, i as u64) {
-                    for action in actions {
-                        me.dispatch(action, cx);
-                    }
-                }
-            }
-            if let Some(action) = me.keymap.tick(u64::MAX) {
-                me.dispatch(action, cx);
-            }
+            me.replay_keys(&keys, cx);
         }
         me
+    }
+
+    /// Feed typed characters through the keymap (dev hooks).
+    fn replay_keys(&mut self, keys: &str, cx: &mut Context<Self>) {
+        let mut ctrl = false;
+        for (i, c) in keys.chars().enumerate() {
+            // `^j` is ctrl-j.
+            if c == '^' && !ctrl {
+                ctrl = true;
+                continue;
+            }
+            let ch = if ctrl { c.to_ascii_lowercase() } else { c }.to_string();
+            let name = if c == '\n' { "enter" } else { ch.as_str() };
+            let key = Key::from_platform(name, Some(&ch), ctrl, false, false, false);
+            ctrl = false;
+            if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
+                for action in actions {
+                    self.dispatch(action, cx);
+                }
+            }
+        }
+        if let Some(action) = self.keymap.tick(u64::MAX) {
+            self.dispatch(action, cx);
+        }
     }
 
     fn start_review(&mut self) {
@@ -232,6 +248,7 @@ impl AppView {
             self.nav.open_pr(0);
         }
         self.nav.start_review(self.s.steps.len());
+        self.reviewing = self.open.clone();
         self.nav.step = self
             .s
             .saved_step()
@@ -318,8 +335,7 @@ impl AppView {
                 _ => {}
             },
             Screen::Description { .. } => match action {
-                KeyAction::Confirm if self.open == Some(Target::Local) => self.start_review(),
-                KeyAction::Confirm => self.start_pr_review(),
+                KeyAction::Confirm => self.confirm_description(),
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
@@ -388,11 +404,36 @@ impl AppView {
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
                     view.start_pr_review();
+                    // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
+                    // (dev; `\n` is Enter).
+                    if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
+                        view.replay_keys(&keys.replace("\\n", "\n"), cx);
+                        eprintln!(
+                            "review: after keys screen={:?} step={}",
+                            view.nav.screen, view.nav.step
+                        );
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// `Enter` on the description: a freshly prepared PR starts its review,
+    /// the one already under review resumes at its step (T-060).
+    fn confirm_description(&mut self) {
+        match (&self.prepare, &self.open) {
+            (Prepare::Ready(p, _), Some(Target::Pr(open))) if p == open => self.start_pr_review(),
+            _ if self.can_resume() => self.nav.resume_review(),
+            (_, Some(Target::Local)) => self.start_review(),
+            _ => {}
+        }
+    }
+
+    /// Whether the open description belongs to the review in the workspace.
+    fn can_resume(&self) -> bool {
+        self.open.is_some() && self.reviewing == self.open && self.nav.total_steps > 0
     }
 
     /// Make the prepared PR session the active one and enter the workspace.
@@ -424,6 +465,7 @@ impl AppView {
     fn activate_local(&mut self) {
         if let Some(local) = self.local_stash.take() {
             self.s = local;
+            self.reviewing = None;
             self.reset_review_state();
         }
     }
@@ -474,6 +516,10 @@ impl AppView {
                             .as_ref()
                             .is_none_or(|d| d.head_sha != detail.head_sha);
                         view.detail = Some(detail.clone());
+                        // Fresh title, body and comment count for the sidebar.
+                        if view.s.pr.as_ref().is_some_and(|d| d.pr == pr) {
+                            view.s.pr = Some(detail.clone());
+                        }
                         if stale {
                             view.prepare = Prepare::Idle;
                             view.start_prepare(detail, cx);
@@ -536,7 +582,7 @@ impl AppView {
             KeyAction::PrevStep => self.go_step(-1),
             KeyAction::ConversationTab => self.nav.set_tab(Tab::Conversation),
             KeyAction::VerdictTab => self.nav.set_tab(Tab::Verdict),
-            KeyAction::ReadDescription => self.nav.screen = Screen::Description { pr: 0 },
+            KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.sidebar = !self.sidebar,
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
             KeyAction::ExpandGapAlt => self.expand_current(Some(100)),
@@ -1172,12 +1218,7 @@ impl AppView {
             .map(|d| d.author.clone())
             .or_else(|| item.map(|it| it.author.clone()))
             .unwrap_or_default();
-        let (state, state_color) = match detail.map(|d| (d.state.as_str(), d.is_draft)) {
-            Some((_, true)) => ("Draft", t.colors.muted),
-            Some(("MERGED", _)) => ("Merged", 0xa371f7),
-            Some(("CLOSED", _)) => ("Closed", t.colors.deletion),
-            _ => ("Open", t.colors.success),
-        };
+        let (state, state_color) = pr_state(t, detail);
         let body: gpui::Div = match (detail, &self.detail_error) {
             (Some(d), _) if d.body.trim().is_empty() => div()
                 .text_color(rgb(t.colors.faint))
@@ -1225,15 +1266,7 @@ impl AppView {
                                     .text_color(rgb(t.colors.faint))
                                     .child(format!("#{}", pr.number)),
                             )
-                            .child(
-                                div()
-                                    .px(px(7.))
-                                    .rounded(px(6.))
-                                    .bg(rgba(components::with_alpha(state_color, 0x2e)))
-                                    .text_color(rgb(state_color))
-                                    .text_size(px(14.))
-                                    .child(state),
-                            )
+                            .child(pill(state, state_color))
                             .child(components::avatar(
                                 t,
                                 &author,
@@ -1284,6 +1317,20 @@ impl AppView {
                                         ButtonKind::Primary,
                                         Some(Icon::ArrowRight),
                                         "Start the review",
+                                        Some("↵"),
+                                    )),
+                                _ if self.can_resume() => bar
+                                    .child(format!(
+                                        "Reviewing · step {} of {}",
+                                        self.nav.step + 1,
+                                        self.nav.total_steps
+                                    ))
+                                    .child(components::button(
+                                        t,
+                                        "resume-review",
+                                        ButtonKind::Primary,
+                                        Some(Icon::ArrowRight),
+                                        "Back to the review",
                                         Some("↵"),
                                     )),
                                 Prepare::Failed(p, err) if p == pr => bar.child(
@@ -1399,6 +1446,7 @@ impl AppView {
     fn render_sidebar(&self, tab: Tab, step: usize) -> gpui::Div {
         let t = &self.theme;
         let prog = self.progress();
+        let comments = self.s.pr.as_ref().map_or(0, |d| d.comments);
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
             let active = x == tab;
             div()
@@ -1415,6 +1463,13 @@ impl AppView {
                 .child(components::mnemonic(t, x.label(), x.keycap().is_some()))
                 .when(x == Tab::Verdict && prog.approved > 0, |d| {
                     d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
+                })
+                .when(x == Tab::Conversation && comments > 0, |d| {
+                    d.child(
+                        div()
+                            .text_color(rgb(t.colors.muted))
+                            .child(comments.to_string()),
+                    )
                 })
         });
         let steps = self.s.steps.iter().enumerate().map(|(i, st)| {
@@ -1554,66 +1609,7 @@ impl AppView {
                     .px(px(6.))
                     .pt(px(4.))
                     .pb(px(8.))
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .flex()
-                            .gap_2()
-                            .items_center()
-                            .text_size(px(15.))
-                            .child(
-                                div()
-                                    .text_color(rgb(t.colors.faint))
-                                    .child(self.s.repo_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .px(px(7.))
-                                    .rounded(px(6.))
-                                    .bg(rgba(components::with_alpha(t.colors.success, 0x2e)))
-                                    .text_color(rgb(t.colors.success))
-                                    .text_size(px(14.))
-                                    .child("Local"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .text_size(px(20.))
-                            .line_height(px(25.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(self.s.branch.clone()),
-                    )
-                    .child(
-                        div()
-                            .rounded(px(10.))
-                            .bg(rgba(t.colors.glass_subtle))
-                            .border_1()
-                            .border_color(rgba(t.colors.hairline))
-                            .px(px(12.))
-                            .py(px(9.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .text_size(px(15.))
-                            .child(div().text_color(rgb(t.colors.muted)).child(format!(
-                                "{} · {}",
-                                home_relative(&self.s.repo),
-                                self.s.target
-                            )))
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .text_color(rgb(t.colors.brand))
-                                            .child("Read the description"),
-                                    )
-                                    .child(self.keycap("D")),
-                            ),
-                    )
+                    .children(self.sidebar_intro())
                     .child(
                         div()
                             .flex()
@@ -1678,6 +1674,108 @@ impl AppView {
                             ),
                     ),
             )
+    }
+
+    /// Top of the sidebar (v1-03): PR meta, title and description excerpt;
+    /// for a local review the repo, branch and diff target.
+    fn sidebar_intro(&self) -> [gpui::Div; 3] {
+        let t = &self.theme;
+        let title = |text: String| {
+            div()
+                .px(px(6.))
+                .text_size(px(20.))
+                .line_height(px(25.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .child(text)
+        };
+        let card = |summary: gpui::Div| {
+            div()
+                .rounded(px(10.))
+                .bg(rgba(t.colors.glass_subtle))
+                .border_1()
+                .border_color(rgba(t.colors.hairline))
+                .px(px(12.))
+                .py(px(9.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_size(px(15.))
+                .child(summary.text_color(rgb(t.colors.muted)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_color(rgb(t.colors.brand))
+                                .child("Read the description"),
+                        )
+                        .child(self.keycap("D")),
+                )
+        };
+        let meta = div()
+            .px(px(6.))
+            .flex()
+            .gap_2()
+            .items_center()
+            .text_size(px(15.));
+        match &self.s.pr {
+            Some(d) => {
+                let (state, color) = pr_state(t, Some(d));
+                let excerpt = markdown::excerpt(&d.body);
+                [
+                    meta.child(
+                        div()
+                            .font_family(diffview::MONO)
+                            .text_color(rgb(t.colors.faint))
+                            .child(format!("#{}", d.pr.number)),
+                    )
+                    .child(pill(state, color))
+                    .child(components::avatar(
+                        t,
+                        &d.author,
+                        18.,
+                        queue::repo_color(&d.author),
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(rgb(t.colors.muted))
+                            .child(d.author.clone()),
+                    ),
+                    title(d.title.clone()),
+                    card(if excerpt.is_empty() {
+                        div()
+                            .text_color(rgb(t.colors.faint))
+                            .child("No description provided.")
+                    } else {
+                        div()
+                            .line_height(px(21.))
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .child(excerpt)
+                    }),
+                ]
+            }
+            None => [
+                meta.child(
+                    div()
+                        .text_color(rgb(t.colors.faint))
+                        .child(self.s.repo_name.clone()),
+                )
+                .child(pill("Local", t.colors.success)),
+                title(self.s.branch.clone()),
+                card(div().child(format!(
+                    "{} · {}",
+                    home_relative(&self.s.repo),
+                    self.s.target
+                ))),
+            ],
+        }
     }
 
     /// The hunk cards of `step`; `cur` is the focused card (None while the
@@ -2224,6 +2322,27 @@ fn next_change(
 }
 
 /// `~/dev/repo` instead of `/Users/me/dev/repo`.
+/// The PR's state pill: label and color (unknown detail reads as open).
+fn pr_state(t: &Theme, detail: Option<&PrDetail>) -> (&'static str, u32) {
+    match detail.map(|d| (d.state.as_str(), d.is_draft)) {
+        Some((_, true)) => ("Draft", t.colors.muted),
+        Some(("MERGED", _)) => ("Merged", 0xa371f7),
+        Some(("CLOSED", _)) => ("Closed", t.colors.deletion),
+        _ => ("Open", t.colors.success),
+    }
+}
+
+/// A small tinted pill such as "Open" or "Local".
+fn pill(label: &'static str, color: u32) -> gpui::Div {
+    div()
+        .px(px(7.))
+        .rounded(px(6.))
+        .bg(rgba(components::with_alpha(color, 0x2e)))
+        .text_color(rgb(color))
+        .text_size(px(14.))
+        .child(label)
+}
+
 fn home_relative(path: &std::path::Path) -> String {
     let shown = path.display().to_string();
     match std::env::var("HOME") {

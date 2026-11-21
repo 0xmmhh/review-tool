@@ -39,9 +39,27 @@ pub enum Block {
 }
 
 /// Plain text of runs.
-#[cfg(test)]
 pub fn plain(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+/// The body's prose as one line of plain text, for the sidebar's
+/// description excerpt (v1-03). Code blocks and rules are skipped.
+pub fn excerpt(src: &str) -> String {
+    let text: Vec<String> = parse(src)
+        .iter()
+        .filter_map(|b| match b {
+            Block::Heading { runs, .. }
+            | Block::Paragraph(runs)
+            | Block::Item { runs, .. }
+            | Block::Quote(runs) => Some(plain(runs)),
+            Block::Code(_) | Block::Rule => None,
+        })
+        .collect();
+    text.join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Parse GitHub-flavored markdown into blocks. HTML is dropped (GitHub PR
@@ -239,6 +257,13 @@ mod tests {
                 (0, Some(2), "second".into()),
             ]
         );
+    }
+
+    #[test]
+    fn excerpt_is_the_prose_on_one_line() {
+        let src = "<!-- bot -->\n## Summary\n\nUpdate the **pinned**\ncompiler.\n\n```sh\nmake\n```\n\n- keep `x`\n";
+        assert_eq!(excerpt(src), "Summary Update the pinned compiler. keep x");
+        assert_eq!(excerpt("   "), "");
     }
 
     #[test]
