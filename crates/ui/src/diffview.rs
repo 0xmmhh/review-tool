@@ -9,7 +9,7 @@ use shell::theme::scale;
 use shell::{SyntaxRole, Theme};
 use std::ops::Range;
 
-const MONO: &str = "Menlo";
+pub const MONO: &str = "Menlo";
 
 /// Per-line word-level spans: Del/Add runs are paired positionally.
 fn word_spans(h: &Hunk) -> Vec<Vec<Range<usize>>> {
