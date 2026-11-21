@@ -134,3 +134,15 @@ fn queue_is_cached_then_refreshed() {
         "{second:?}"
     );
 }
+
+#[test]
+#[ignore = "needs network and a gh login"]
+fn conversation_of_a_real_pr() {
+    let gh = GithubRest::new(SystemRunner);
+    let pr = git::PrRef::new("0xmmhh", "graftui", 72);
+    let entries = gh.conversation(&pr).expect("conversation");
+    println!("{} entries", entries.len());
+    for e in &entries {
+        println!("{} {:?} {}", e.created_at, e.kind, e.author);
+    }
+}

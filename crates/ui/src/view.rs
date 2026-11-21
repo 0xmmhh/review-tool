@@ -14,6 +14,7 @@ use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
     prelude::*, px, relative, rgb, rgba,
 };
+use gpui_component::input::{Textarea, TextareaState};
 use shell::keymap::{Feed, Key, Keymap, Mode, SEQUENCE_TIMEOUT_MS};
 use shell::theme::scale;
 
@@ -74,6 +75,22 @@ pub struct AppView {
     reviewing: Option<Target>,
     /// The sidebar's step list, kept on the current step (T-061).
     steps_scroll: ScrollHandle,
+    /// The PR's conversation (T-023/T-062): cached, then fresh.
+    conversation: Option<(PrRef, Vec<git::Entry>)>,
+    conversation_error: Option<String>,
+    conv_scroll: ScrollHandle,
+    /// The reply composer, created on first render of the tab (needs a window).
+    reply: Option<gpui::Entity<TextareaState>>,
+    /// The composer has the keyboard (keymap `Insert` mode).
+    composing: bool,
+    /// Move focus on the next frame: `Some(true)` into the composer,
+    /// `Some(false)` back to the app; plus clear the composer.
+    focus_reply: Option<bool>,
+    clear_reply: bool,
+    /// A reply is being posted.
+    posting: bool,
+    /// Fetch the conversation again (set by keys, done where `cx` is at hand).
+    conv_refresh: bool,
     /// Visual line mode: where `V` was pressed (T-032).
     visual: Option<yank::Pos>,
     /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
@@ -202,6 +219,15 @@ impl AppView {
             visual: None,
             toast: None,
             steps_scroll: ScrollHandle::new(),
+            conversation: None,
+            conversation_error: None,
+            conv_scroll: ScrollHandle::new(),
+            reply: None,
+            composing: false,
+            focus_reply: None,
+            clear_reply: false,
+            posting: false,
+            conv_refresh: false,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -282,6 +308,8 @@ impl AppView {
     fn mode(&self) -> Mode {
         if self.help {
             Mode::Overlay
+        } else if self.composing {
+            Mode::Insert
         } else if self.visual.is_some() && matches!(self.nav.screen, Screen::Workspace { .. }) {
             Mode::VisualLine
         } else {
@@ -304,6 +332,11 @@ impl AppView {
             m.shift,
             m.platform,
         );
+        // ⌘↵ in the composer posts the reply.
+        if self.composing && m.platform && k.key == "enter" {
+            self.post_reply(cx);
+            return cx.notify();
+        }
         let fed = self.keymap.feed(self.mode(), &key, self.now_ms());
         match fed {
             Feed::Actions(actions) => {
@@ -363,6 +396,16 @@ impl AppView {
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
+            Screen::Workspace { .. } if self.composing => {
+                if action == KeyAction::Cancel {
+                    self.composing = false;
+                    self.focus_reply = Some(false);
+                }
+            }
+            Screen::Workspace {
+                tab: Tab::Conversation,
+                ..
+            } if self.conversation_key(action, cx) => {}
             Screen::Workspace { .. } if self.visual_key(action, cx) => {}
             Screen::Workspace { .. } => {
                 let (before, step) = (self.hunk_cur, self.nav.step);
@@ -372,7 +415,124 @@ impl AppView {
                 }
             }
         }
+        if std::mem::take(&mut self.conv_refresh) {
+            self.load_conversation(cx);
+        }
         cx.notify();
+    }
+
+    /// Keys of the Conversation tab: `j/k` scroll, `↵` writes a reply.
+    fn conversation_key(&mut self, action: KeyAction, _cx: &mut Context<Self>) -> bool {
+        let step = match action {
+            KeyAction::MoveDown => 80.,
+            KeyAction::MoveUp => -80.,
+            KeyAction::HalfPageDown => 400.,
+            KeyAction::HalfPageUp => -400.,
+            KeyAction::Confirm if self.s.pr.is_some() => {
+                self.composing = true;
+                self.focus_reply = Some(true);
+                return true;
+            }
+            _ => return false,
+        };
+        let max = f32::from(self.conv_scroll.max_offset().y);
+        let y = (-f32::from(self.conv_scroll.offset().y) + step).clamp(0., max);
+        self.conv_scroll.set_offset(gpui::point(px(0.), px(-y)));
+        true
+    }
+
+    /// The conversation of the PR under review: from the cache at once,
+    /// then from GitHub in the background.
+    fn load_conversation(&mut self, cx: &mut Context<Self>) {
+        let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
+            return;
+        };
+        if self.conversation.as_ref().is_none_or(|(p, _)| *p != pr) {
+            self.conversation = JsonCache::new(JsonCache::default_dir())
+                .load::<Vec<git::Entry>>(&git::conversation_key(&pr))
+                .map(|c| (pr.clone(), c.value));
+        }
+        self.conversation_error = None;
+        let fetch_pr = pr.clone();
+        let fetch = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).conversation(&fetch_pr) });
+        cx.spawn(async move |this, cx| {
+            let result = fetch.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.s.pr.as_ref().is_none_or(|d| d.pr != pr) {
+                    return;
+                }
+                match result {
+                    Ok(entries) => {
+                        let _ = JsonCache::new(JsonCache::default_dir())
+                            .save(&git::conversation_key(&pr), &entries);
+                        view.conversation = Some((pr, entries));
+                    }
+                    Err(err) => view.conversation_error = Some(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Post the composer's text as a PR comment (the user pressed ⌘↵), then
+    /// reload the conversation.
+    fn post_reply(&mut self, cx: &mut Context<Self>) {
+        let (Some(reply), Some(pr)) = (&self.reply, self.s.pr.as_ref().map(|d| d.pr.clone()))
+        else {
+            return;
+        };
+        let body = reply.read(cx).value().to_string();
+        if body.trim().is_empty() || self.posting {
+            return;
+        }
+        self.posting = true;
+        let job_pr = pr.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).add_comment(&job_pr, &body) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.posting = false;
+                match result {
+                    Ok(()) => {
+                        view.clear_reply = true;
+                        view.composing = false;
+                        view.focus_reply = Some(false);
+                        view.toast = Some((format!("Commented on {}", pr.key()), Instant::now()));
+                        view.load_conversation(cx);
+                    }
+                    Err(err) => view.conversation_error = Some(format!("Could not post: {err}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Composer focus and clearing need the window: done at the start of a frame.
+    fn sync_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.s.pr.is_some() && self.reply.is_none() {
+            self.reply = Some(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 8)
+                    .placeholder("Reply to the conversation…")
+            }));
+        }
+        let Some(reply) = self.reply.clone() else {
+            return;
+        };
+        if std::mem::take(&mut self.clear_reply) {
+            reply.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        match self.focus_reply.take() {
+            Some(true) => reply.update(cx, |r, cx| r.focus(window, cx)),
+            Some(false) => window.focus(&self.focus, cx),
+            None => {}
+        }
     }
 
     /// `V`, `y` and `esc` of visual line mode; `true` when `action` was one.
@@ -461,6 +621,9 @@ impl AppView {
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
                     view.start_pr_review();
+                    if std::mem::take(&mut view.conv_refresh) {
+                        view.load_conversation(cx);
+                    }
                     // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
                     // (dev; `\n` is Enter).
                     if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
@@ -512,6 +675,7 @@ impl AppView {
         }
         self.reset_review_state();
         self.start_review();
+        self.conv_refresh = true;
         eprintln!(
             "review: reviewing {} — {} steps, {} hunks, {} approved",
             self.s.key,
@@ -640,7 +804,10 @@ impl AppView {
         match a {
             KeyAction::NextStep => self.go_step(1),
             KeyAction::PrevStep => self.go_step(-1),
-            KeyAction::ConversationTab => self.nav.set_tab(Tab::Conversation),
+            KeyAction::ConversationTab => {
+                self.nav.set_tab(Tab::Conversation);
+                self.conv_refresh = true;
+            }
             KeyAction::VerdictTab => self.nav.set_tab(Tab::Verdict),
             KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.sidebar = !self.sidebar,
@@ -1533,7 +1700,11 @@ impl AppView {
     fn render_sidebar(&self, tab: Tab, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let prog = self.progress();
-        let comments = self.s.pr.as_ref().map_or(0, |d| d.comments);
+        let comments = match (&self.conversation, &self.s.pr) {
+            (Some((p, entries)), Some(d)) if *p == d.pr => entries.len() as u32,
+            (_, Some(d)) => d.comments,
+            _ => 0,
+        };
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
             let active = x == tab;
             div()
@@ -2237,6 +2408,177 @@ impl AppView {
         })
     }
 
+    /// The Conversation tab (T-062): the PR's comments and reviews, oldest
+    /// first, and a reply composer at the bottom.
+    fn render_conversation(&self) -> gpui::Div {
+        let t = &self.theme;
+        let Some(detail) = &self.s.pr else {
+            return self
+                .card()
+                .p_4()
+                .text_color(rgb(t.colors.muted))
+                .child("A local review has no conversation. Open a GitHub PR to see one.");
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let entries = self
+            .conversation
+            .as_ref()
+            .filter(|(p, _)| *p == detail.pr)
+            .map(|(_, e)| e.as_slice());
+        let list: Vec<gpui::Div> = match entries {
+            None if self.conversation_error.is_none() => vec![
+                div()
+                    .text_color(rgb(t.colors.faint))
+                    .child("Loading the conversation…"),
+            ],
+            None => Vec::new(),
+            Some([]) => vec![
+                div()
+                    .text_color(rgb(t.colors.faint))
+                    .child("No comments yet."),
+            ],
+            Some(entries) => entries
+                .iter()
+                .map(|e| {
+                    let (what, color) = match &e.kind {
+                        git::EntryKind::Comment => ("commented".to_string(), t.colors.faint),
+                        git::EntryKind::Review { state } => match state.as_str() {
+                            "APPROVED" => ("approved".to_string(), t.colors.success),
+                            "CHANGES_REQUESTED" => {
+                                ("requested changes".to_string(), t.colors.deletion)
+                            }
+                            "DISMISSED" => ("review dismissed".to_string(), t.colors.faint),
+                            _ => ("reviewed".to_string(), t.colors.faint),
+                        },
+                        git::EntryKind::Inline { path, line } => (
+                            match line {
+                                Some(l) => format!("on {path}:{l}"),
+                                None => format!("on {path} (outdated)"),
+                            },
+                            t.colors.faint,
+                        ),
+                    };
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .child(components::avatar(
+                            t,
+                            &e.author,
+                            26.,
+                            queue::repo_color(&e.author),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(8.))
+                                        .text_size(px(15.))
+                                        .child(
+                                            div()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child(e.author.clone()),
+                                        )
+                                        .child(div().text_color(rgb(color)).child(what))
+                                        .child(
+                                            div()
+                                                .text_color(rgb(t.colors.faint))
+                                                .child(queue::relative_time(&e.created_at, now)),
+                                        ),
+                                )
+                                .when(!e.body.trim().is_empty(), |d| {
+                                    d.child(self.render_markdown(&markdown::parse(&e.body)))
+                                }),
+                        )
+                })
+                .collect(),
+        };
+        self.card()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(20.))
+                    .py(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(rgba(t.colors.hairline))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Conversation"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(rgb(t.colors.muted))
+                            .child(format!("{} · {}", detail.pr.key(), detail.title)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("conversation")
+                    .track_scroll(&self.conv_scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(20.))
+                    .py(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.))
+                    .text_size(px(16.))
+                    .line_height(px(23.))
+                    .when_some(self.conversation_error.clone(), |d, err| {
+                        d.child(div().text_color(rgb(t.colors.deletion)).child(err))
+                    })
+                    .children(list),
+            )
+            .child(
+                div()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgba(t.colors.hairline))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .when_some(self.reply.as_ref(), |d, reply| {
+                        d.child(Textarea::new(reply))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(14.))
+                            .text_size(px(14.))
+                            .text_color(rgb(t.colors.muted))
+                            .map(|d| {
+                                if self.posting {
+                                    d.child("Posting…")
+                                } else if self.composing {
+                                    d.child(self.hint("⌘↵", "comment on GitHub"))
+                                        .child(self.hint("esc", "stop writing"))
+                                } else {
+                                    d.child(self.hint("↵", "reply"))
+                                        .child(self.hint("J K", "scroll"))
+                                }
+                            }),
+                    ),
+            )
+    }
+
     fn render_verdict(&self) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
@@ -2319,15 +2661,10 @@ impl AppView {
     }
 
     fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
-        let t = &self.theme;
         let step = self.nav.step;
         let main = match tab {
             Tab::Changes => self.render_changes(step, cx),
-            Tab::Conversation => self
-                .card()
-                .p_4()
-                .text_color(rgb(t.colors.muted))
-                .child("Conversation needs a GitHub PR — not part of the local MVP."),
+            Tab::Conversation => self.render_conversation(),
             Tab::Verdict => self.render_verdict(),
         };
         div()
@@ -2540,6 +2877,7 @@ impl Focusable for AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tick_motion(window);
+        self.sync_reply(window, cx);
         let t = &self.theme;
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(cx),
