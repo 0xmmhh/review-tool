@@ -11,6 +11,7 @@ mod rows;
 mod sandbox;
 mod session;
 mod view;
+mod yank;
 
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,

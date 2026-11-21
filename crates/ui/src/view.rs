@@ -7,6 +7,7 @@ use crate::motion;
 use crate::queue::{self, QueueModel, QueueStatus, Row as QueueRow, Target};
 use crate::rows;
 use crate::session::Session;
+use crate::yank;
 use diff::{Hunk, HunkId, LineKind};
 use git::{GithubRest, JsonCache, PrDetail, PrRef, QUEUE_KEY, QueueItem, SystemRunner, detail_key};
 use gpui::{
@@ -71,7 +72,14 @@ pub struct AppView {
     local_stash: Option<Session>,
     /// What the workspace is reviewing; `d` → `Enter` returns to it.
     reviewing: Option<Target>,
+    /// Visual line mode: where `V` was pressed (T-032).
+    visual: Option<yank::Pos>,
+    /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
+    toast: Option<(String, Instant)>,
 }
+
+/// How long a toast stays up.
+const TOAST: Duration = Duration::from_millis(1600);
 
 /// Getting a PR ready to review.
 enum Prepare {
@@ -186,6 +194,8 @@ impl AppView {
             prepare: Prepare::Idle,
             local_stash: None,
             reviewing: None,
+            visual: None,
+            toast: None,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -261,6 +271,8 @@ impl AppView {
     fn mode(&self) -> Mode {
         if self.help {
             Mode::Overlay
+        } else if self.visual.is_some() && matches!(self.nav.screen, Screen::Workspace { .. }) {
+            Mode::VisualLine
         } else {
             Mode::Normal
         }
@@ -340,6 +352,7 @@ impl AppView {
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
+            Screen::Workspace { .. } if self.visual_key(action, cx) => {}
             Screen::Workspace { .. } => {
                 let (before, step) = (self.hunk_cur, self.nav.step);
                 self.workspace_key(action);
@@ -349,6 +362,38 @@ impl AppView {
             }
         }
         cx.notify();
+    }
+
+    /// `V`, `y` and `esc` of visual line mode; `true` when `action` was one.
+    fn visual_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
+        match action {
+            KeyAction::VisualLine => {
+                self.visual = match self.visual {
+                    Some(_) => None,
+                    None => Some((self.hunk_cur, self.line_cur)),
+                };
+            }
+            KeyAction::Cancel if self.visual.is_some() => self.visual = None,
+            KeyAction::Yank => {
+                let hunks: Vec<&Hunk> = self
+                    .step_hunks()
+                    .iter()
+                    .map(|&k| &self.s.hunks[k])
+                    .collect();
+                let cursor = (self.hunk_cur, self.line_cur);
+                let text = yank::yank(&hunks, self.visual.unwrap_or(cursor), cursor);
+                self.toast = Some((format!("Copied {}", yank::label(&text)), Instant::now()));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                self.visual = None;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TOAST).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Back to the queue from any screen: what the queue tab, the Home button
@@ -410,8 +455,11 @@ impl AppView {
                     if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
                         view.replay_keys(&keys.replace("\\n", "\n"), cx);
                         eprintln!(
-                            "review: after keys screen={:?} step={}",
-                            view.nav.screen, view.nav.step
+                            "review: after keys screen={:?} step={} cursor={:?} visual={:?}",
+                            view.nav.screen,
+                            view.nav.step,
+                            (view.hunk_cur, view.line_cur),
+                            view.visual
                         );
                     }
                 }
@@ -627,6 +675,14 @@ impl AppView {
             }
             KeyAction::MoveDown => self.move_cursor(1),
             KeyAction::MoveUp => self.move_cursor(-1),
+            KeyAction::HalfPageDown | KeyAction::HalfPageUp => {
+                let half = (f32::from(self.scroll.bounds().size.height) / 2. / rows::LINE_H).max(1.)
+                    as isize;
+                let d = if a == KeyAction::HalfPageDown { 1 } else { -1 };
+                for _ in 0..half {
+                    self.move_cursor(d);
+                }
+            }
             KeyAction::Approve => self.approve_current(),
             KeyAction::UndoApprove => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
@@ -767,6 +823,7 @@ impl AppView {
     }
 
     fn reset_cursor(&mut self) {
+        self.visual = None;
         self.hunk_cur = 0;
         self.line_cur = 0;
         self.scroll.scroll_to_item(0);
@@ -1895,6 +1952,10 @@ impl AppView {
             s: &self.s,
             hunks: &states,
             cursor: cur.map(|h| (h, self.line_cur)),
+            selection: self
+                .visual
+                .filter(|_| cur.is_some())
+                .map(|a| (a, (self.hunk_cur, self.line_cur))),
         };
         self.card_models(step)
             .iter()
@@ -2086,8 +2147,45 @@ impl AppView {
                                 .opacity(alpha)
                                 .children(self.step_cards(prev, None, 1., now)),
                         )
+                    })
+                    .when_some(self.bottom_pill(now), |d, pill| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(16.))
+                                .left_0()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .child(pill),
+                        )
                     }),
             )
+    }
+
+    /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
+    fn bottom_pill(&self, now: Instant) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let bar = || components::glass_bar(t).py(px(6.)).text_size(px(15.));
+        if self.visual.is_some() {
+            return Some(
+                bar()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.colors.brand))
+                            .child("VISUAL LINE"),
+                    )
+                    .child(self.hint("y", "copies"))
+                    .child(self.hint("esc", "")),
+            );
+        }
+        let (text, at) = self.toast.as_ref()?;
+        (now.saturating_duration_since(*at) < TOAST).then(|| {
+            bar()
+                .child(components::icon(Icon::Check, 15., t.colors.success))
+                .child(text.clone())
+        })
     }
 
     fn render_verdict(&self) -> gpui::Div {
