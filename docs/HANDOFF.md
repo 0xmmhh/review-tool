@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-033). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-061). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -28,7 +28,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ## 3. Repo and conventions
 - Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`).
-- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (186 tests now).
+- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (187 tests now).
 - One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Per task, write `tasks/T-xxx.md` (what was done + how it was verified), plus `T-xxx.review.md` when there are findings. Update `tasks/INDEX.md` status to `done (Opus)`. Save a screenshot `tasks/T-xxx-*.png` for UI work.
 - **Toolchain:** no Xcode, only Command Line Tools. GPUI must use `features = ["runtime_shaders"]` (already set).
@@ -75,7 +75,7 @@ Source documents (in `../review-tool-handoff/`):
 **UI:**
 - T-003/004/005/006: GPUI, components, keymap, `?`.
 - T-100: video look. T-101/102: motion engine + focus/expand/approve/step-change motions.
-- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus.
+- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus. T-061: clickable steps + Next step, overall bar, `file +N`, step list follows.
 
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
@@ -112,10 +112,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 2. ~~T-031~~ done (virtualization deferred to T-092).
 3. ~~T-032~~ done.
 4. ~~T-033~~ done.
-5. **T-061: step header + navigation polish.**
-   - Hunk dots (current = elongated pill, approved = green).
-   - "N of M · all good" + "→ Next step ^J" button (clickable).
-   - Sidebar step list: green ✓ + full bar when done, `◇ N` note counts.
+5. ~~T-061~~ done (`◇ N` badges wait for T-072).
 6. **T-023 + T-062: Conversation tab.**
    - GitHub timeline (issue comments, review comments, reviews) via `gh api graphql`.
    - Reply composer. **Posting is outward-facing: ask the user before sending anything to GitHub, every time.**
