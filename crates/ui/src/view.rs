@@ -91,6 +91,8 @@ pub struct AppView {
     posting: bool,
     /// Fetch the conversation again (set by keys, done where `cx` is at hand).
     conv_refresh: bool,
+    /// When the previous frame started (`REVIEW_PROFILE`).
+    last_frame: Option<Instant>,
     /// Visual line mode: where `V` was pressed (T-032).
     visual: Option<yank::Pos>,
     /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
@@ -228,6 +230,7 @@ impl AppView {
             clear_reply: false,
             posting: false,
             conv_refresh: false,
+            last_frame: None,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -332,11 +335,6 @@ impl AppView {
             m.shift,
             m.platform,
         );
-        // ⌘↵ in the composer posts the reply.
-        if self.composing && m.platform && k.key == "enter" {
-            self.post_reply(cx);
-            return cx.notify();
-        }
         let fed = self.keymap.feed(self.mode(), &key, self.now_ms());
         match fed {
             Feed::Actions(actions) => {
@@ -419,6 +417,21 @@ impl AppView {
             self.load_conversation(cx);
         }
         cx.notify();
+    }
+
+    /// ⌘↵ posts the reply, esc leaves the composer; `true` when handled.
+    fn composer_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let k = &ev.keystroke;
+        match k.key.as_str() {
+            "enter" if k.modifiers.platform => self.post_reply(cx),
+            "escape" => {
+                self.composing = false;
+                self.focus_reply = Some(false);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 
     /// Keys of the Conversation tab: `j/k` scroll, `↵` writes a reply.
@@ -2701,7 +2714,7 @@ impl AppView {
             self.follow = false;
             if let Some(line_top) = self.cursor_line_top() {
                 let target = motion::follow_offset(
-                    f32::from(self.scroll.offset().y),
+                    self.smooth.heading(&self.scroll),
                     line_top,
                     rows::LINE_H,
                     f32::from(self.scroll.bounds().size.height),
@@ -2876,6 +2889,7 @@ impl Focusable for AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_start = Instant::now();
         self.tick_motion(window);
         self.sync_reply(window, cx);
         let t = &self.theme;
@@ -2884,9 +2898,31 @@ impl Render for AppView {
             Screen::Description { .. } => self.render_description(),
             Screen::Workspace { tab, .. } => self.render_workspace(tab, cx),
         };
+        // REVIEW_PROFILE=1 logs slow frames (building the element tree).
+        if std::env::var_os("REVIEW_PROFILE").is_some() {
+            let ms = frame_start.elapsed().as_secs_f32() * 1000.;
+            let gap = self
+                .last_frame
+                .replace(frame_start)
+                .map_or(0., |l| (frame_start - l).as_secs_f32() * 1000.);
+            eprintln!("review: frame built in {ms:.1} ms, {gap:.1} ms since the last");
+        }
         div()
             .id("root")
             .track_focus(&self.focus)
+            // The composer's text field handles keys itself, so ⌘↵ and esc
+            // are taken in the capture phase, before it sees them.
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                // Typing goes to the field whenever it has focus, also after
+                // a mouse click into it (keymap `Insert` mode then).
+                this.composing = this
+                    .reply
+                    .as_ref()
+                    .is_some_and(|r| r.focus_handle(cx).is_focused(window));
+                if this.composing && this.composer_key(ev, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, ev, _w, cx| this.on_key(ev, cx)))
             .on_action(cx.listener(|this, _: &chrome::BackToQueue, _w, cx| this.go_to_queue(cx)))
             .size_full()
