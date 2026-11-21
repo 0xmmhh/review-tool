@@ -6542,6 +6542,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "pulldown-cmark",
+ "serde_json",
  "shell",
  "store",
  "tempfile",

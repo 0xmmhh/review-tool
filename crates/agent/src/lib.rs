@@ -4,6 +4,7 @@
 //! [`AcpTransport`] is the ACP-backed implementation (spawns `agent_cmd`).
 
 pub mod acp;
+pub mod planning;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,6 +109,9 @@ pub struct Draft {
 pub struct HunkRef {
     pub id: String,
     pub path: String,
+    /// The hunk's lines with `+`/`-`/` ` markers, for the planning prompt.
+    #[serde(default)]
+    pub diff: String,
 }
 
 /// What is sent to the agent to produce a [`Plan`].
@@ -375,14 +379,17 @@ mod tests {
             HunkRef {
                 id: "h1".into(),
                 path: "src/cache.rs".into(),
+                diff: String::new(),
             },
             HunkRef {
                 id: "h2".into(),
                 path: "src/cache.rs".into(),
+                diff: String::new(),
             },
             HunkRef {
                 id: "h3".into(),
                 path: "src/output.rs".into(),
+                diff: String::new(),
             },
         ]
     }
