@@ -94,6 +94,19 @@ impl Session {
         ))
     }
 
+    /// No local review (started outside a repo, or with nothing changed).
+    pub fn empty() -> Self {
+        Self::from_hunks(
+            PathBuf::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            None,
+            "none".into(),
+        )
+    }
+
     /// Built-in sample so the app is explorable without a repo (`--demo`).
     pub fn demo() -> Self {
         let hunks = diff::parse_unified_diff(crate::demo::DIFF);

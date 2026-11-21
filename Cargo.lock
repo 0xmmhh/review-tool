@@ -6526,6 +6526,7 @@ dependencies = [
  "agent",
  "anyhow",
  "diff",
+ "git",
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
