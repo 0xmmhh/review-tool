@@ -106,6 +106,8 @@ pub struct AppView {
     conv_refresh: bool,
     /// Fetch the CI checks again (on entering the Verdict tab).
     checks_refresh: bool,
+    /// Clicks on note cards ("Comment with this", "Dismiss"), set at start.
+    note_handler: Option<diffview::NoteHandler>,
     /// The session being planned by the agent (its key) and since when;
     /// the last planning error (T-071).
     planning: Option<(String, Instant)>,
@@ -320,6 +322,7 @@ impl AppView {
             last_frame: None,
             planning: None,
             plan_error: None,
+            note_handler: None,
             seen_sig: None,
             checks_refresh: false,
         };
@@ -332,6 +335,12 @@ impl AppView {
             }
             me.refresh_queue(cx);
         }
+        let view = cx.entity().downgrade();
+        me.note_handler = Some(std::rc::Rc::new(
+            move |idx, comment, app: &mut gpui::App| {
+                let _ = view.update(app, |v, cx| v.note_action(idx, comment, cx));
+            },
+        ));
         me.sync_queue_count();
         // REVIEW_OPEN=owner/repo#N opens that PR at start (dev); with
         // REVIEW_AUTOSTART=1 the review starts as soon as it is prepared.
@@ -653,6 +662,37 @@ impl AppView {
         }
         cx.notify();
         true
+    }
+
+    /// How many of the agent's notes sit in step `i`.
+    fn step_notes(&self, i: usize) -> usize {
+        let Some(st) = self.s.steps.get(i) else {
+            return 0;
+        };
+        self.s
+            .notes
+            .iter()
+            .filter_map(|n| self.s.note_pos(n))
+            .filter(|(k, _)| st.hunks.contains(k))
+            .count()
+    }
+
+    /// A note card's button: "Comment with this" holds the note's text as a
+    /// review comment on its line; both it and "Dismiss" drop the note.
+    fn note_action(&mut self, idx: usize, comment: bool, cx: &mut Context<Self>) {
+        let Some(n) = self.s.notes.get(idx).cloned() else {
+            return;
+        };
+        if comment && let Some((k, line)) = self.s.note_pos(&n) {
+            let l = self.s.hunks[k].lines[line].clone();
+            let msg = match self.s.add_draft(k, &l, &n.text) {
+                Ok(()) => "The note is now a comment in your review".to_string(),
+                Err(e) => format!("Could not hold the comment: {e}"),
+            };
+            self.show_toast(msg, cx);
+        }
+        self.s.dismiss_note(idx);
+        cx.notify();
     }
 
     /// `m`: a comment composer under the cursor line (T-080, v1-05).
@@ -2371,6 +2411,7 @@ impl AppView {
             let (done, total) = self.step_done(i);
             let complete = done == total && total > 0;
             let file = step_files(&self.s, i);
+            let notes = self.step_notes(i);
             div()
                 .id(("step", i))
                 .cursor_pointer()
@@ -2420,11 +2461,29 @@ impl AppView {
                         .gap(px(2.))
                         .child(
                             div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(16.))
-                                .child(st.title.clone()),
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(16.))
+                                        .child(st.title.clone()),
+                                )
+                                // ◇ N: the agent's notes in this step (C.1 item 7).
+                                .when(notes > 0, |d| {
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(14.))
+                                            .text_color(rgb(t.colors.note_fg))
+                                            .child(format!("◇ {notes}")),
+                                    )
+                                }),
                         )
                         .child(
                             div()
@@ -2743,6 +2802,24 @@ impl AppView {
                 );
             }
         }
+        for (idx, n) in self.s.notes.iter().enumerate() {
+            if let Some((k, line)) = self.s.note_pos(n)
+                && let Some(&i) = local.get(&k)
+            {
+                rows::insert_under(
+                    &mut cards,
+                    i,
+                    line,
+                    rows::Row::Note {
+                        hunk: i,
+                        body: line,
+                        idx,
+                        tag: n.tag.clone(),
+                        text: n.text.clone(),
+                    },
+                );
+            }
+        }
         if let Some((s, i, line)) = self.composer_at
             && s == step
         {
@@ -2782,6 +2859,7 @@ impl AppView {
             .get(step)
             .map_or(&[][..], |st| st.hunks.as_slice());
         let cur_i = cur.unwrap_or(usize::MAX);
+        let agent = agent_name();
         let states: Vec<diffview::HunkState> = ks
             .iter()
             .enumerate()
@@ -2830,6 +2908,8 @@ impl AppView {
                 .map(|a| (a, (self.hunk_cur, self.line_cur))),
             composer: self.comment_field.as_ref(),
             can_post: self.s.pr.is_some(),
+            agent: &agent,
+            on_note: self.note_handler.clone(),
         };
         let cards = self.card_models(step);
         // Cards after the focused one recede (C.3 "blurred and dimmed"; GPUI
@@ -3385,6 +3465,13 @@ impl AppView {
                         d.child(chip(
                             format!("{held} comment{} in your review", plural(held)),
                             t.colors.brand,
+                        ))
+                    })
+                    .when(!self.s.notes.is_empty(), |d| {
+                        let n = self.s.notes.len();
+                        d.child(chip(
+                            format!("{n} agent note{}", plural(n)),
+                            t.colors.note_fg,
                         ))
                     }),
             );
