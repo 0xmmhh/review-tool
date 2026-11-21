@@ -81,7 +81,9 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 
 ## 5. How to verify UI work (lessons learned)
 - **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. **For the user to test, launch `target/release/review`** (`cargo build --release -p ui`). Debug is noticeably slower.
-- `REVIEW_PROFILE=1` logs frame build times and intervals.
+- `REVIEW_PROFILE=1` logs frame build times and intervals, plus per frame the cursor's screen y, scroll offset/target and card layout vs. model heights.
+- `REVIEW_HOLD="j:90"` presses a key N times at key-repeat pace (33 ms) after autostart: tests held keys without touching the user's keyboard (FIX-002).
+- GPUI pitfall: `ScrollHandle::bounds_for_item` is **unscrolled** (content) position + container origin. Don't subtract the offset.
 - Git network calls use `gh`'s token (`git::GIT_AUTH_ARGS`) and never prompt. A credential-manager prompt once hung checkouts (FIX-001).
 - **Dev hooks:**
   - `REVIEW_START=workspace`: skip to the local review.
