@@ -199,7 +199,17 @@ impl SmoothScroll {
             // The user moved it (or first use): start from where it really is.
             self.y.jump(cur);
         }
-        self.y.set(offset, dur::CONTENT, now);
+        if (offset - self.y.target()).abs() < 0.5 {
+            return;
+        }
+        // Retargeting mid-scroll (a held `j`): a short glide, so the view
+        // keeps up with key repeat instead of trailing behind it.
+        let d = if self.y.animating(now) {
+            dur::MICRO
+        } else {
+            dur::CONTENT
+        };
+        self.y.set(offset, d, now);
     }
 
     /// Keep the content under the cursor still while `delta` px were
@@ -213,6 +223,18 @@ impl SmoothScroll {
         let now = self.y.get(Instant::now());
         handle.set_offset(point(handle.offset().x, px(now)));
         self.written = Some(now);
+    }
+
+    /// Where the scroll is heading: the animation's target, or the handle's
+    /// offset when idle or when the user scrolled since our last write.
+    /// Cursor-follow measures from here, so a key pressed mid-animation
+    /// doesn't stop the scroll halfway.
+    pub fn heading(&self, handle: &ScrollHandle) -> f32 {
+        let cur = f32::from(handle.offset().y);
+        match self.written {
+            Some(w) if (w - cur).abs() <= 0.5 => self.y.target(),
+            _ => cur,
+        }
     }
 
     /// Write this frame's offset. Returns `true` while still animating

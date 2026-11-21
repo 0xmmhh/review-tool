@@ -21,7 +21,7 @@ Source documents (in `../review-tool-handoff/`):
 - **Current priority (2026-11-27): functionality first, look and motion later** (user: "Na razie najważniejsza jest funkcjonalność, potem skupimy się na wyglądzie"). Go task by task, in the order of §6.
 - **Liked the translucent "liquid glass" window. Disliked the painted purple gradient.**
   - Default = blurred window + neutral tint. `REVIEW_GLASS_TINT=00..ff` tunes it; `REVIEW_BACKDROP=aurora` paints the video gradient.
-  - Resolved 2026-11-27 (T-023): the desktop never showed through. gpui-component's `Root` painted an opaque theme background. It is now transparent (`main.rs`), so the blur shows. **Ask the user** whether they like the real glass and which `REVIEW_GLASS_TINT` they want.
+  - Resolved 2026-11-27 (T-023): the desktop never showed through. gpui-component's `Root` painted an opaque theme background. It is now transparent (`main.rs`), so the blur shows. **The user likes the real glass** (2026-11-27). Keep it.
 - Uses **AeroSpace** (tiling WM): windows are resized/moved, often off-screen on another workspace. GitHub account: `0xmmhh` (PRs graftui#72, lazypihole#18).
 - **Never send synthetic keystrokes (osascript) while the user is using the Mac.** Keys go to the frontmost app (it happened once with YouTube in front). Prefer dev hooks + stderr logs (§5).
 - Workflow history: first Opus planned and DeepSeek implemented via cards and prompts (`../prompts/`). **Since T-005 Opus implements directly.** Don't write DeepSeek prompts unless asked.
@@ -80,7 +80,9 @@ Source documents (in `../review-tool-handoff/`):
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
 ## 5. How to verify UI work (lessons learned)
-- **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`.
+- **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. **For the user to test, launch `target/release/review`** (`cargo build --release -p ui`). Debug is noticeably slower.
+- `REVIEW_PROFILE=1` logs frame build times and intervals.
+- Git network calls use `gh`'s token (`git::GIT_AUTH_ARGS`) and never prompt. A credential-manager prompt once hung checkouts (FIX-001).
 - **Dev hooks:**
   - `REVIEW_START=workspace`: skip to the local review.
   - `REVIEW_KEYS="jjl?"`: replay keys at start.

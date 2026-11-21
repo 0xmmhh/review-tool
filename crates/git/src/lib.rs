@@ -112,6 +112,21 @@ pub trait Runner {
 /// Runs real subprocesses, capturing stdout; non-zero exit becomes [`GitError::Command`].
 pub struct SystemRunner;
 
+/// `git -c …` options that make `gh` the credential helper for github.com
+/// (the empty helper first drops any configured one, e.g. a credential
+/// manager that would open a login window).
+pub const GIT_AUTH_ARGS: &[&str] = &[
+    "-c",
+    "credential.https://github.com.helper=",
+    "-c",
+    "credential.https://github.com.helper=!gh auth git-credential",
+];
+
+/// Whether `prog` runs git (`git` or a path ending in `/git`).
+fn is_git(prog: &str) -> bool {
+    Path::new(prog).file_name().is_some_and(|n| n == "git")
+}
+
 impl Runner for SystemRunner {
     fn run(
         &self,
@@ -123,6 +138,14 @@ impl Runner for SystemRunner {
         use std::io::Write;
         use std::process::Stdio;
         let mut cmd = Command::new(prog);
+        if is_git(prog) {
+            // Authenticate GitHub over HTTPS with `gh`'s token and never
+            // prompt: a GUI app has no terminal, and a credential manager's
+            // login window left `git fetch` hanging for good (lazypihole#18).
+            cmd.args(GIT_AUTH_ARGS)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GCM_INTERACTIVE", "never");
+        }
         cmd.args(args);
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
