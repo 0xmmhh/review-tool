@@ -94,6 +94,26 @@ impl Session {
         ))
     }
 
+    /// A GitHub PR checked out at `worktree` (its head), with `hunks` from
+    /// `git diff base...head`. Progress lives in the app database under the
+    /// PR's key, so it survives re-cloning.
+    pub fn from_pr(worktree: PathBuf, detail: &git::PrDetail, hunks: Vec<Hunk>) -> Self {
+        let store = app_support_dir().and_then(|d| {
+            std::fs::create_dir_all(&d).ok()?;
+            store::Store::open(d.join("review.db")).ok()
+        });
+        let key = store::pr_key(&detail.pr.owner, &detail.pr.repo, detail.pr.number);
+        Self::from_hunks(
+            worktree,
+            detail.pr.repo.clone(),
+            detail.title.clone(),
+            format!("{} ← {}", detail.base_ref, detail.head_ref),
+            hunks,
+            store,
+            key,
+        )
+    }
+
     /// No local review (started outside a repo, or with nothing changed).
     pub fn empty() -> Self {
         Self::from_hunks(
@@ -319,6 +339,15 @@ impl Session {
     }
 }
 
+/// `~/Library/Application Support/review` (`$REVIEW_HOME` overrides it).
+pub fn app_support_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("REVIEW_HOME") {
+        return Some(PathBuf::from(dir));
+    }
+    let home = std::env::var("HOME").ok()?;
+    Some(PathBuf::from(home).join("Library/Application Support/review"))
+}
+
 fn is_scope_header(l: &str) -> bool {
     let t = l.trim_start();
     let indent = l.len() - t.len();
@@ -469,6 +498,43 @@ mod tests {
                 .approvals()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn pr_session_keys_progress_by_pr_and_reads_the_worktree() {
+        let home = tempfile::tempdir().unwrap();
+        // SAFETY: only this test reads REVIEW_HOME.
+        unsafe { std::env::set_var("REVIEW_HOME", home.path()) };
+        let wt = repo();
+        std::fs::write(wt.path().join("b.rs"), "fn b() { 9 }\n").unwrap();
+        let hunks = Session::load(wt.path(), None).unwrap().hunks;
+        let detail = git::PrDetail {
+            pr: git::PrRef::new("octo", "hunk", 7),
+            title: "Make b return 9".into(),
+            body: String::new(),
+            author: "octo".into(),
+            state: "OPEN".into(),
+            is_draft: false,
+            base_sha: "a".into(),
+            head_sha: "b".into(),
+            base_ref: "main".into(),
+            head_ref: "nine".into(),
+            viewer_is_author: false,
+            comments: 0,
+            url: String::new(),
+        };
+        let s = Session::from_pr(wt.path().to_path_buf(), &detail, hunks.clone());
+        assert_eq!(s.key, "octo/hunk#7");
+        assert_eq!(s.branch, "Make b return 9");
+        assert_eq!(s.target, "main ← nine");
+        assert_eq!(s.steps.len(), 1);
+        assert_eq!(s.file("b.rs").as_slice(), ["fn b() { 9 }"]);
+        s.set_approved(&s.hunks[0].id, true);
+        assert!(home.path().join("review.db").exists());
+
+        // Re-opening the PR (e.g. after a restart) restores the approval.
+        let again = Session::from_pr(wt.path().to_path_buf(), &detail, hunks);
+        assert!(again.approvals().contains(&again.hunks[0].id));
     }
 
     #[test]
