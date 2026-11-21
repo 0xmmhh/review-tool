@@ -59,7 +59,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low |
 | T-041 | Seen-line tracking + coverage | M4 | T-031 | medium |
 | T-050 | Review queue screen with real GitHub PRs | M5 | T-005, T-020, T-022 | low | done (Opus) |
-| T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium |
+| T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium | done (Opus; bar wired in T-030) |
 | T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low |
 | T-061 | Step header card + step navigation | M6 | T-060 | low |
 | T-062 | Conversation tab UI | M6 | T-023, T-060 | medium |
