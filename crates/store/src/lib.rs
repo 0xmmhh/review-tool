@@ -244,11 +244,28 @@ impl Store {
         Ok(())
     }
 
+    /// Record many lines in one transaction (the view marks a screenful at once).
     pub fn mark_seen_batch(&self, pr: &str, lines: &[(&str, u32)]) -> Result<()> {
+        self.conn.execute_batch("BEGIN")?;
         for (path, line) in lines {
-            self.mark_seen(pr, path, *line)?;
+            if let Err(e) = self.mark_seen(pr, path, *line) {
+                self.conn.execute_batch("ROLLBACK")?;
+                return Err(e);
+            }
         }
+        self.conn.execute_batch("COMMIT")?;
         Ok(())
+    }
+
+    /// Every seen line of `pr`.
+    pub fn seen_lines(&self, pr: &str) -> Result<Vec<(String, u32)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, line FROM seen_lines WHERE pr = ?1")?;
+        let rows = stmt.query_map(params![pr], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u32))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn seen_count(&self, pr: &str) -> Result<u64> {
@@ -584,6 +601,12 @@ mod tests {
         assert_eq!(store.seen_count(&pr).unwrap(), 3);
         assert!(store.is_seen(&pr, "b.rs", 3).unwrap());
         assert!(!store.is_seen(&pr, "b.rs", 4).unwrap());
+        let mut all = store.seen_lines(&pr).unwrap();
+        all.sort();
+        assert_eq!(
+            all,
+            vec![("a.rs".into(), 10), ("a.rs".into(), 11), ("b.rs".into(), 3)]
+        );
 
         let id = store.save_draft(&pr, &draft("h1", "nit")).unwrap();
         assert_eq!(store.drafts(&pr).unwrap().len(), 1);

@@ -4,7 +4,7 @@
 use diff::{Hunk, HunkContext, HunkId, Lang, Line, LineKind, ParsedFile};
 use shell::SyntaxRole;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,6 +40,8 @@ pub struct Session {
     old_parsed: RefCell<HashMap<String, Option<Rc<ParsedFile>>>>,
     /// Changed-token spans per hunk line (T-012), computed once per hunk.
     words: RefCell<HashMap<usize, Rc<WordSpans>>>,
+    /// Changed lines that were on screen (T-041), loaded on first use.
+    seen: RefCell<Option<HashSet<(String, u32)>>>,
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -229,6 +231,7 @@ impl Session {
             parsed: Default::default(),
             old_parsed: Default::default(),
             words: Default::default(),
+            seen: Default::default(),
         }
     }
 
@@ -304,6 +307,49 @@ impl Session {
             .get(i)
             .map(|spans| spans.iter().map(|s| (s.start..s.end, s.role)).collect())
             .unwrap_or_default()
+    }
+
+    /// The seen-lines key of a changed diff line: new-side lines by path and
+    /// number, deleted lines under `path#old`. Context lines have none.
+    pub fn seen_key(path: &str, line: &Line) -> Option<(String, u32)> {
+        match line.kind {
+            LineKind::Add => Some((path.to_string(), line.new_no?)),
+            LineKind::Del => Some((format!("{path}#old"), line.old_no?)),
+            LineKind::Context => None,
+        }
+    }
+
+    fn with_seen<T>(&self, f: impl FnOnce(&mut HashSet<(String, u32)>) -> T) -> T {
+        let mut seen = self.seen.borrow_mut();
+        let set = seen.get_or_insert_with(|| {
+            self.store
+                .as_ref()
+                .and_then(|st| st.seen_lines(&self.key).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        });
+        f(set)
+    }
+
+    /// Whether this changed line has been on screen.
+    pub fn is_seen(&self, path: &str, line: &Line) -> bool {
+        Self::seen_key(path, line).is_some_and(|k| self.with_seen(|s| s.contains(&k)))
+    }
+
+    /// Remember these changed lines as seen; only new ones reach the store.
+    pub fn mark_seen<'a>(&self, lines: impl IntoIterator<Item = (&'a str, &'a Line)>) {
+        let fresh: Vec<(String, u32)> = self.with_seen(|set| {
+            lines
+                .into_iter()
+                .filter_map(|(path, l)| Self::seen_key(path, l))
+                .filter(|k| set.insert(k.clone()))
+                .collect()
+        });
+        if let (Some(store), false) = (&self.store, fresh.is_empty()) {
+            let refs: Vec<(&str, u32)> = fresh.iter().map(|(p, n)| (p.as_str(), *n)).collect();
+            let _ = store.mark_seen_batch(&self.key, &refs);
+        }
     }
 
     /// Changed-token spans for each line of hunk `i` (cached).
