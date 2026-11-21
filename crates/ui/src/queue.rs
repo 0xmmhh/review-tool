@@ -1,0 +1,381 @@
+//! Review queue model (v1-01, PROMPT §3.A): GitHub PRs grouped into
+//! sections, plus the local working-tree review, with a keyboard selection.
+//! Pure logic; `view.rs` renders it and `git` fetches it.
+
+use std::collections::HashSet;
+
+use git::{PrRef, QueueItem, QueueSection};
+
+/// Rows shown per section before "Show N older".
+pub const SECTION_LIMIT: usize = 5;
+
+/// Where the queue's data currently comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueStatus {
+    /// Nothing on screen yet; the first fetch is running.
+    Loading,
+    /// Shown from the disk cache (saved at unix `.0`); a refresh is running.
+    Cached(u64),
+    /// Fresh from GitHub.
+    Fresh,
+    /// The last fetch failed; whatever is on screen stays.
+    Failed(String),
+    /// GitHub is not used (`--demo`).
+    Offline,
+}
+
+/// What a selectable row opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Local,
+    Pr(PrRef),
+}
+
+/// One rendered row, in display order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    Section {
+        section: Option<QueueSection>,
+        count: usize,
+    },
+    Local,
+    /// Index into `QueueModel::items`.
+    Item(usize),
+    ShowOlder {
+        section: QueueSection,
+        hidden: usize,
+    },
+}
+
+impl Row {
+    fn selectable(&self) -> bool {
+        matches!(self, Row::Local | Row::Item(_))
+    }
+}
+
+/// Section titles exactly as in the videos.
+pub fn section_title(section: Option<QueueSection>) -> &'static str {
+    match section {
+        None => "Local changes",
+        Some(QueueSection::Yours) => "Your pull requests",
+        Some(QueueSection::WaitingForYou) => "Waiting for you",
+        Some(QueueSection::Involved) => "Involved",
+    }
+}
+
+/// Display order: yours first, as in v1-01.
+const ORDER: [QueueSection; 3] = [
+    QueueSection::Yours,
+    QueueSection::WaitingForYou,
+    QueueSection::Involved,
+];
+
+#[derive(Debug, Clone)]
+pub struct QueueModel {
+    pub items: Vec<QueueItem>,
+    pub status: QueueStatus,
+    pub has_local: bool,
+    /// Sections whose older rows are shown.
+    pub expanded: HashSet<QueueSection>,
+    /// Index among the selectable rows.
+    pub selected: usize,
+}
+
+impl QueueModel {
+    pub fn new(has_local: bool, status: QueueStatus) -> Self {
+        Self {
+            items: Vec::new(),
+            status,
+            has_local,
+            expanded: HashSet::new(),
+            selected: 0,
+        }
+    }
+
+    /// Replace the items, keeping the selection on the same PR if it is still there.
+    pub fn set_items(&mut self, items: Vec<QueueItem>) {
+        let keep = self.target();
+        self.items = items;
+        self.selected = keep
+            .and_then(|t| {
+                self.selectable()
+                    .iter()
+                    .position(|r| self.row_target(r) == Some(t.clone()))
+            })
+            .unwrap_or(0);
+    }
+
+    /// Open PR count (the "58 open pull requests" subtitle and `Queue · N`).
+    pub fn count(&self) -> usize {
+        self.items.len()
+    }
+
+    /// All rows in display order.
+    pub fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        if self.has_local {
+            rows.push(Row::Section {
+                section: None,
+                count: 1,
+            });
+            rows.push(Row::Local);
+        }
+        for section in ORDER {
+            let idx: Vec<usize> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| it.section == section)
+                .map(|(i, _)| i)
+                .collect();
+            if idx.is_empty() {
+                continue;
+            }
+            rows.push(Row::Section {
+                section: Some(section),
+                count: idx.len(),
+            });
+            let shown = if self.expanded.contains(&section) {
+                idx.len()
+            } else {
+                idx.len().min(SECTION_LIMIT)
+            };
+            rows.extend(idx[..shown].iter().map(|&i| Row::Item(i)));
+            if shown < idx.len() {
+                rows.push(Row::ShowOlder {
+                    section,
+                    hidden: idx.len() - shown,
+                });
+            }
+        }
+        rows
+    }
+
+    fn selectable(&self) -> Vec<Row> {
+        self.rows().into_iter().filter(Row::selectable).collect()
+    }
+
+    fn row_target(&self, row: &Row) -> Option<Target> {
+        match row {
+            Row::Local => Some(Target::Local),
+            Row::Item(i) => self.items.get(*i).map(|it| Target::Pr(it.pr.clone())),
+            _ => None,
+        }
+    }
+
+    /// Whether `row` is the selected one.
+    pub fn is_selected(&self, row: &Row) -> bool {
+        self.selectable().get(self.selected) == Some(row)
+    }
+
+    /// `j` / `k`.
+    pub fn move_selection(&mut self, delta: isize) {
+        let n = self.selectable().len();
+        if n == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, n as isize - 1) as usize;
+    }
+
+    /// What `Enter` opens.
+    pub fn target(&self) -> Option<Target> {
+        self.selectable()
+            .get(self.selected)
+            .and_then(|r| self.row_target(r))
+    }
+
+    /// `p`: the first PR waiting for your review.
+    pub fn select_first_waiting(&mut self) -> Option<Target> {
+        let pos = self.selectable().iter().position(
+            |r| matches!(r, Row::Item(i) if self.items[*i].section == QueueSection::WaitingForYou),
+        )?;
+        self.selected = pos;
+        self.target()
+    }
+
+    /// "Show N older" for `section`.
+    pub fn expand(&mut self, section: QueueSection) {
+        self.expanded.insert(section);
+    }
+
+    pub fn item(&self, pr: &PrRef) -> Option<&QueueItem> {
+        self.items.iter().find(|it| &it.pr == pr)
+    }
+}
+
+/// Unix seconds of an RFC 3339 UTC timestamp like `2026-11-24T10:12:00Z`
+/// (fractional seconds and offsets other than `Z` are tolerated/ignored).
+pub fn parse_rfc3339(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    // Days from civil (Howard Hinnant).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (mo + if mo > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + sec)
+}
+
+/// "2h ago", "11h ago", "2d ago", "2w ago" as in the queue rows.
+pub fn relative_time(rfc3339: &str, now_unix: i64) -> String {
+    let Some(t) = parse_rfc3339(rfc3339) else {
+        return String::new();
+    };
+    let s = (now_unix - t).max(0);
+    match s {
+        0..60 => "now".to_string(),
+        60..3600 => format!("{}m ago", s / 60),
+        3600..86_400 => format!("{}h ago", s / 3600),
+        86_400..604_800 => format!("{}d ago", s / 86_400),
+        604_800..2_592_000 => format!("{}w ago", s / 604_800),
+        _ => format!("{}mo ago", s / 2_592_000),
+    }
+}
+
+/// Avatar color for a repo: a stable pick from the video's palette
+/// (green, teal, blue, red, violet, amber).
+pub fn repo_color(repo: &str) -> u32 {
+    const PALETTE: [u32; 6] = [0x4caf50, 0x1abc9c, 0x2196f3, 0xe53935, 0x9c6ade, 0xf2a03d];
+    let h = repo.bytes().fold(2_166_136_261u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(16_777_619)
+    });
+    PALETTE[h as usize % PALETTE.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(n: u64, section: QueueSection) -> QueueItem {
+        QueueItem {
+            pr: PrRef::new("octo", "repo", n),
+            title: format!("PR {n}"),
+            author: "octo".into(),
+            comments: 0,
+            updated_at: "2026-11-24T10:00:00Z".into(),
+            section,
+            is_draft: false,
+        }
+    }
+
+    #[test]
+    fn rows_group_sections_in_video_order_and_limit_to_five() {
+        let mut q = QueueModel::new(true, QueueStatus::Fresh);
+        let mut items = vec![item(1, QueueSection::WaitingForYou)];
+        items.extend((10..17).map(|n| item(n, QueueSection::Yours)));
+        q.set_items(items);
+        let rows = q.rows();
+        assert_eq!(
+            rows[0],
+            Row::Section {
+                section: None,
+                count: 1
+            }
+        );
+        assert_eq!(rows[1], Row::Local);
+        assert_eq!(
+            rows[2],
+            Row::Section {
+                section: Some(QueueSection::Yours),
+                count: 7
+            }
+        );
+        assert_eq!(
+            rows[8],
+            Row::ShowOlder {
+                section: QueueSection::Yours,
+                hidden: 2
+            }
+        );
+        assert_eq!(
+            rows[9],
+            Row::Section {
+                section: Some(QueueSection::WaitingForYou),
+                count: 1
+            }
+        );
+        q.expand(QueueSection::Yours);
+        assert!(!q.rows().iter().any(|r| matches!(r, Row::ShowOlder { .. })));
+    }
+
+    #[test]
+    fn selection_moves_over_selectable_rows_and_survives_refresh() {
+        let mut q = QueueModel::new(true, QueueStatus::Fresh);
+        q.set_items(vec![
+            item(1, QueueSection::Yours),
+            item(2, QueueSection::Yours),
+        ]);
+        assert_eq!(q.target(), Some(Target::Local));
+        q.move_selection(1);
+        assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 1))));
+        q.move_selection(5);
+        assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 2))));
+        q.move_selection(-9);
+        assert_eq!(q.target(), Some(Target::Local));
+
+        q.move_selection(2);
+        // A refresh that puts a new PR first keeps the selection on #2.
+        q.set_items(vec![
+            item(3, QueueSection::Yours),
+            item(1, QueueSection::Yours),
+            item(2, QueueSection::Yours),
+        ]);
+        assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 2))));
+    }
+
+    #[test]
+    fn p_selects_the_first_pr_waiting_for_you() {
+        let mut q = QueueModel::new(false, QueueStatus::Fresh);
+        q.set_items(vec![
+            item(1, QueueSection::Yours),
+            item(9, QueueSection::WaitingForYou),
+        ]);
+        assert_eq!(
+            q.select_first_waiting(),
+            Some(Target::Pr(PrRef::new("octo", "repo", 9)))
+        );
+        let mut empty = QueueModel::new(false, QueueStatus::Fresh);
+        assert_eq!(empty.select_first_waiting(), None);
+    }
+
+    #[test]
+    fn rfc3339_and_relative_times() {
+        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339("2000-03-01T00:00:00Z"), Some(951_868_800));
+        assert_eq!(
+            parse_rfc3339("2026-11-24T10:12:00.123Z").map(|t| t % 60),
+            Some(0)
+        );
+        assert_eq!(parse_rfc3339("garbage"), None);
+        let t = parse_rfc3339("2026-11-24T10:00:00Z").unwrap();
+        assert_eq!(
+            relative_time("2026-11-24T10:00:00Z", t + 2 * 3600),
+            "2h ago"
+        );
+        assert_eq!(
+            relative_time("2026-11-24T10:00:00Z", t + 11 * 3600),
+            "11h ago"
+        );
+        assert_eq!(
+            relative_time("2026-11-24T10:00:00Z", t + 2 * 86_400),
+            "2d ago"
+        );
+        assert_eq!(
+            relative_time("2026-11-24T10:00:00Z", t + 14 * 86_400),
+            "2w ago"
+        );
+        assert_eq!(relative_time("2026-11-24T10:00:00Z", t + 30), "now");
+    }
+
+    #[test]
+    fn repo_colors_are_stable() {
+        assert_eq!(repo_color("fff"), repo_color("fff"));
+    }
+}

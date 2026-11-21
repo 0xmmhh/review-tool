@@ -5,6 +5,7 @@ mod demo;
 mod diffview;
 mod gallery;
 mod motion;
+mod queue;
 mod sandbox;
 mod session;
 mod syntax;
@@ -43,8 +44,8 @@ fn main() {
                         let view = cx.new(|_| gallery::Gallery::new());
                         return cx.new(|cx| gpui_component::Root::new(view, window, cx));
                     }
-                    let session = load_session();
-                    let view = cx.new(|cx| view::AppView::new(session, cx));
+                    let (session, opts) = load_session();
+                    let view = cx.new(|cx| view::AppView::new(session, opts, cx));
                     let focus = view.read(cx).focus.clone();
                     window.focus(&focus, cx);
                     cx.new(|cx| gpui_component::Root::new(view, window, cx))
@@ -57,14 +58,30 @@ fn main() {
     });
 }
 
-/// `ui [--demo | --gallery | --sandbox [--reset] | REPO [BASE]]` — defaults to the current directory.
-fn load_session() -> session::Session {
+/// `review [--demo | --sandbox [--reset] | REPO [BASE]] [--offline]`.
+///
+/// The queue shows your GitHub PRs (unless `--demo`/`--offline`) and, when
+/// there is one, the local review of REPO (default: the current directory).
+fn load_session() -> (session::Session, view::Options) {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("--demo") {
-        return session::Session::demo();
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let github = !flag("--offline") && !flag("--demo");
+    let positional: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let local = |s: session::Session| {
+        let has_local = !s.hunks.is_empty();
+        (s, view::Options { github, has_local })
+    };
+    if flag("--demo") {
+        return (
+            session::Session::demo(),
+            view::Options {
+                github: false,
+                has_local: true,
+            },
+        );
     }
-    if args.iter().any(|a| a == "--sandbox") {
-        let reset = args.iter().any(|a| a == "--reset");
+    if flag("--sandbox") {
+        let reset = flag("--reset");
         let dir = sandbox::default_dir();
         let repo = sandbox::ensure(&dir, reset).unwrap_or_else(|e| {
             eprintln!("review: {e}");
@@ -75,17 +92,24 @@ fn load_session() -> session::Session {
             repo.display(),
             if reset { " (reset)" } else { "" }
         );
-        return session::Session::load(&repo, None).unwrap_or_else(|e| {
+        return local(session::Session::load(&repo, None).unwrap_or_else(|e| {
             eprintln!("review: {e}");
             std::process::exit(2);
-        });
+        }));
     }
-    let repo = args.first().map(String::as_str).unwrap_or(".");
-    match session::Session::load(std::path::Path::new(repo), args.get(1).map(String::as_str)) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("review: {e}\nusage: ui [--demo | --sandbox [--reset] | REPO [BASE]]");
-            std::process::exit(2);
-        }
+    match positional.first() {
+        // An explicit repo must load.
+        Some(repo) => local(
+            session::Session::load(std::path::Path::new(repo.as_str()), positional.get(1).map(|s| s.as_str()))
+                .unwrap_or_else(|e| {
+                    eprintln!("review: {e}\nusage: review [--demo | --sandbox [--reset] | REPO [BASE]] [--offline]");
+                    std::process::exit(2);
+                }),
+        ),
+        // The current directory is optional: no repo just means no local row.
+        None => local(
+            session::Session::load(std::path::Path::new("."), None)
+                .unwrap_or_else(|_| session::Session::empty()),
+        ),
     }
 }
