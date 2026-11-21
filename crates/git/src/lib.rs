@@ -687,10 +687,11 @@ impl<R: Runner> GithubRest<R> {
     }
 
     fn api(&self, endpoint: &str, fields: &[(&str, &str)]) -> Result<String, GitError> {
+        // Each pair is a flag and its value: `("-f", "body=…")`, `("--jq", ".x")`.
         let mut args = vec!["api", endpoint];
-        let owned: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        let refs: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
-        args.extend(refs);
+        for (flag, value) in fields {
+            args.extend([*flag, *value]);
+        }
         self.runner.run("gh", &args, None, None)
     }
 
@@ -698,7 +699,7 @@ impl<R: Runner> GithubRest<R> {
     pub fn head_sha(&self, pr: &PrRef) -> Result<String, GitError> {
         let out = self.api(
             &format!("repos/{}/{}/pulls/{}", pr.owner, pr.repo, pr.number),
-            &[("jq", ".head.sha")],
+            &[("--jq", ".head.sha")],
         )?;
         let sha = out.trim_matches('"').trim().to_string();
         if sha.is_empty() {
@@ -845,6 +846,22 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
     use crate::testing::FailingRunner;
+
+    #[test]
+    fn checks_ask_gh_for_the_head_sha_then_its_check_runs() {
+        let gh = GithubRest::new(
+            FakeRunner::new()
+                .with("gh", &["api", "repos/octo/hunk/pulls/1013", "--jq", ".head.sha"], "abc\n")
+                .with(
+                    "gh",
+                    &["api", "repos/octo/hunk/commits/abc/check-runs"],
+                    r#"{"check_runs":[{"name":"build","status":"completed","conclusion":"success"}]}"#,
+                ),
+        );
+        let runs = gh.checks(&pr()).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, CheckStatus::Passed);
+    }
 
     fn pr() -> PrRef {
         PrRef::new("octo", "hunk", 1013)

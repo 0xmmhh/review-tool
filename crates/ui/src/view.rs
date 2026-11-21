@@ -81,22 +81,41 @@ pub struct AppView {
     conv_scroll: ScrollHandle,
     /// The reply composer, created on first render of the tab (needs a window).
     reply: Option<gpui::Entity<TextareaState>>,
-    /// The composer has the keyboard (keymap `Insert` mode).
-    composing: bool,
-    /// Move focus on the next frame: `Some(true)` into the composer,
-    /// `Some(false)` back to the app; plus clear the composer.
-    focus_reply: Option<bool>,
+    /// The Verdict tab's text to the author (T-081).
+    verdict_text: Option<gpui::Entity<TextareaState>>,
+    /// The text field that has the keyboard (keymap `Insert` mode).
+    composing: Option<Field>,
+    /// Move focus on the next frame: `Some(Some(f))` into a field,
+    /// `Some(None)` back to the app; plus clear the reply composer.
+    focus_field: Option<Option<Field>>,
     clear_reply: bool,
+    /// CI check runs of the PR under review (T-081), or the fetch error.
+    checks: Option<(PrRef, Result<Vec<git::CheckRun>, String>)>,
+    verdict_scroll: ScrollHandle,
     /// A reply is being posted.
     posting: bool,
     /// Fetch the conversation again (set by keys, done where `cx` is at hand).
     conv_refresh: bool,
+    /// Fetch the CI checks again (on entering the Verdict tab).
+    checks_refresh: bool,
     /// When the previous frame started (`REVIEW_PROFILE`).
     last_frame: Option<Instant>,
+    /// Step, scroll offset, viewport height and focused hunk at the last
+    /// seen-lines pass (T-041).
+    seen_sig: Option<(usize, i32, i32, usize)>,
     /// Visual line mode: where `V` was pressed (T-032).
     visual: Option<yank::Pos>,
     /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
     toast: Option<(String, Instant)>,
+}
+
+/// The app's text fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    /// The Conversation tab's reply.
+    Reply,
+    /// The Verdict tab's text to the author.
+    Verdict,
 }
 
 /// Opacity of the cards after the focused one.
@@ -225,12 +244,17 @@ impl AppView {
             conversation_error: None,
             conv_scroll: ScrollHandle::new(),
             reply: None,
-            composing: false,
-            focus_reply: None,
+            verdict_text: None,
+            composing: None,
+            focus_field: None,
             clear_reply: false,
+            checks: None,
+            verdict_scroll: ScrollHandle::new(),
             posting: false,
             conv_refresh: false,
             last_frame: None,
+            seen_sig: None,
+            checks_refresh: false,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -311,7 +335,7 @@ impl AppView {
     fn mode(&self) -> Mode {
         if self.help {
             Mode::Overlay
-        } else if self.composing {
+        } else if self.composing.is_some() {
             Mode::Insert
         } else if self.visual.is_some() && matches!(self.nav.screen, Screen::Workspace { .. }) {
             Mode::VisualLine
@@ -394,12 +418,15 @@ impl AppView {
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
-            Screen::Workspace { .. } if self.composing => {
+            Screen::Workspace { .. } if self.composing.is_some() => {
                 if action == KeyAction::Cancel {
-                    self.composing = false;
-                    self.focus_reply = Some(false);
+                    self.composing = None;
+                    self.focus_field = Some(None);
                 }
             }
+            Screen::Workspace {
+                tab: Tab::Verdict, ..
+            } if self.verdict_key(action, cx) => {}
             Screen::Workspace {
                 tab: Tab::Conversation,
                 ..
@@ -416,17 +443,99 @@ impl AppView {
         if std::mem::take(&mut self.conv_refresh) {
             self.load_conversation(cx);
         }
+        if std::mem::take(&mut self.checks_refresh) {
+            self.load_checks(cx);
+        }
         cx.notify();
+    }
+
+    /// Keys of the Verdict tab: `j/k` scroll, `↵` writes the verdict,
+    /// `Y` copies the review for an agent.
+    fn verdict_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
+        let step = match action {
+            KeyAction::MoveDown => 80.,
+            KeyAction::MoveUp => -80.,
+            KeyAction::HalfPageDown => 400.,
+            KeyAction::HalfPageUp => -400.,
+            KeyAction::Confirm => {
+                self.composing = Some(Field::Verdict);
+                self.focus_field = Some(Some(Field::Verdict));
+                return true;
+            }
+            KeyAction::CopyForAgent => {
+                let text = self.agent_handoff(cx);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                self.toast = Some(("Copied the review for an agent".into(), Instant::now()));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TOAST).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                return true;
+            }
+            _ => return false,
+        };
+        let max = f32::from(self.verdict_scroll.max_offset().y);
+        let y = (-f32::from(self.verdict_scroll.offset().y) + step).clamp(0., max);
+        self.verdict_scroll.set_offset(gpui::point(px(0.), px(-y)));
+        true
+    }
+
+    /// "Copy for an agent": what to fix, as plain text for a coding agent.
+    /// Line comments (`path:line — text`) join this with T-080.
+    fn agent_handoff(&self, cx: &Context<Self>) -> String {
+        let what = match &self.s.pr {
+            Some(d) => format!("{} — {}", d.pr.key(), d.title),
+            None => format!("{} ({})", self.s.branch, self.s.target),
+        };
+        let verdict = self
+            .verdict_text
+            .as_ref()
+            .map(|v| v.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let p = self.progress();
+        let mut out = format!(
+            "Review of {what}\n{} of {} hunks looked good.\n",
+            p.approved, p.total
+        );
+        if !verdict.is_empty() {
+            out.push_str(&format!("\n{verdict}\n"));
+        }
+        out
+    }
+
+    /// CI check runs of the PR under review, in the background.
+    fn load_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
+            return;
+        };
+        let job_pr = pr.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).checks(&job_pr) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await.map_err(|e| e.to_string());
+            let _ = this.update(cx, |view, cx| {
+                if view.s.pr.as_ref().is_some_and(|d| d.pr == pr) {
+                    view.checks = Some((pr, result));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// ⌘↵ posts the reply, esc leaves the composer; `true` when handled.
     fn composer_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &ev.keystroke;
         match k.key.as_str() {
-            "enter" if k.modifiers.platform => self.post_reply(cx),
+            // Submitting the verdict as a GitHub review comes with T-082.
+            "enter" if k.modifiers.platform && self.composing == Some(Field::Reply) => {
+                self.post_reply(cx)
+            }
             "escape" => {
-                self.composing = false;
-                self.focus_reply = Some(false);
+                self.composing = None;
+                self.focus_field = Some(None);
             }
             _ => return false,
         }
@@ -442,8 +551,8 @@ impl AppView {
             KeyAction::HalfPageDown => 400.,
             KeyAction::HalfPageUp => -400.,
             KeyAction::Confirm if self.s.pr.is_some() => {
-                self.composing = true;
-                self.focus_reply = Some(true);
+                self.composing = Some(Field::Reply);
+                self.focus_field = Some(Some(Field::Reply));
                 return true;
             }
             _ => return false,
@@ -513,8 +622,8 @@ impl AppView {
                 match result {
                     Ok(()) => {
                         view.clear_reply = true;
-                        view.composing = false;
-                        view.focus_reply = Some(false);
+                        view.composing = None;
+                        view.focus_field = Some(None);
                         view.toast = Some((format!("Commented on {}", pr.key()), Instant::now()));
                         view.load_conversation(cx);
                     }
@@ -535,16 +644,33 @@ impl AppView {
                     .placeholder("Reply to the conversation…")
             }));
         }
-        let Some(reply) = self.reply.clone() else {
-            return;
-        };
-        if std::mem::take(&mut self.clear_reply) {
+        if self.verdict_text.is_none() {
+            self.verdict_text = Some(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(3, 10)
+                    .placeholder("Say something to the author (optional for an approval)")
+            }));
+        }
+        if let Some(reply) = self.reply.clone()
+            && std::mem::take(&mut self.clear_reply)
+        {
             reply.update(cx, |r, cx| r.set_value("", window, cx));
         }
-        match self.focus_reply.take() {
-            Some(true) => reply.update(cx, |r, cx| r.focus(window, cx)),
-            Some(false) => window.focus(&self.focus, cx),
+        match self.focus_field.take() {
+            Some(Some(f)) => {
+                if let Some(field) = self.field(f).cloned() {
+                    field.update(cx, |r, cx| r.focus(window, cx));
+                }
+            }
+            Some(None) => window.focus(&self.focus, cx),
             None => {}
+        }
+    }
+
+    fn field(&self, f: Field) -> Option<&gpui::Entity<TextareaState>> {
+        match f {
+            Field::Reply => self.reply.as_ref(),
+            Field::Verdict => self.verdict_text.as_ref(),
         }
     }
 
@@ -726,6 +852,8 @@ impl AppView {
 
     /// Per-session view state that must not leak between reviews.
     fn reset_review_state(&mut self) {
+        self.seen_sig = None;
+        self.checks = None;
         self.approved = self.s.approvals();
         self.expand.clear();
         self.expand_below.clear();
@@ -838,7 +966,10 @@ impl AppView {
                 self.nav.set_tab(Tab::Conversation);
                 self.conv_refresh = true;
             }
-            KeyAction::VerdictTab => self.nav.set_tab(Tab::Verdict),
+            KeyAction::VerdictTab => {
+                self.nav.set_tab(Tab::Verdict);
+                self.checks_refresh = true;
+            }
             KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.sidebar = !self.sidebar,
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
@@ -1108,25 +1239,82 @@ impl AppView {
     }
 
     /// Changed lines in approved hunks count as "good"; the rest as unseen.
+    /// Changed lines approved, seen on screen (T-041), or not seen yet.
     fn coverage(&self) -> Coverage {
-        let (mut good, mut unseen) = (0u64, 0u64);
+        let mut c = Coverage {
+            good_lines: 0,
+            read_lines: 0,
+            unseen_lines: 0,
+        };
         for h in &self.s.hunks {
-            let n = h
-                .lines
-                .iter()
-                .filter(|l| l.kind != LineKind::Context)
-                .count() as u64;
-            if self.approved.contains(&h.id) {
-                good += n
-            } else {
-                unseen += n
+            let good = self.approved.contains(&h.id);
+            for l in h.lines.iter().filter(|l| l.kind != LineKind::Context) {
+                if good {
+                    c.good_lines += 1;
+                } else if self.s.is_seen(&h.path, l) {
+                    c.read_lines += 1;
+                } else {
+                    c.unseen_lines += 1;
+                }
             }
         }
-        Coverage {
-            good_lines: good,
-            read_lines: 0,
-            unseen_lines: unseen,
+        c
+    }
+
+    /// Mark the changed lines now inside the diff viewport as seen (T-041).
+    /// Runs when the step, the scroll or the cursor moved since last time.
+    /// Returns `true` when it has to wait for layout (ask for another frame).
+    fn track_seen(&mut self) -> bool {
+        if !matches!(
+            self.nav.screen,
+            Screen::Workspace {
+                tab: Tab::Changes,
+                ..
+            }
+        ) {
+            return false;
         }
+        let offset = f32::from(self.scroll.offset().y);
+        let view_h = f32::from(self.scroll.bounds().size.height);
+        let sig = (
+            self.nav.step,
+            offset.round() as i32,
+            view_h.round() as i32,
+            self.hunk_cur,
+        );
+        // Wait for a laid-out, settled step: cards still sliding in (M7) or
+        // not laid out yet would be counted in the wrong place, and the
+        // signature would keep a still screen from ever being counted.
+        if self.seen_sig == Some(sig) {
+            return false;
+        }
+        if view_h <= 0. || self.fx.step_enter.is_some() {
+            return true;
+        }
+        let cards = self.card_models(self.nav.step);
+        let tops: Vec<Option<f32>> = (0..cards.len()).map(|c| self.card_top(c)).collect();
+        if tops.iter().any(Option::is_none) {
+            return true;
+        }
+        self.seen_sig = Some(sig);
+        let ks = self.step_hunks().to_vec();
+        let open: Vec<bool> = cards
+            .iter()
+            .map(|c| !(c.hunks.len() == 1 && self.collapsed(ks[c.hunks[0]])))
+            .collect();
+        let visible = rows::visible_lines(&cards, &tops, &open, -offset, -offset + view_h);
+        if std::env::var_os("REVIEW_PROFILE").is_some() {
+            eprintln!(
+                "review: seen pass step={} tops={tops:?} open={open:?} visible={}",
+                self.nav.step,
+                visible.len()
+            );
+        }
+        self.s.mark_seen(visible.iter().map(|&(i, line)| {
+            let h = &self.s.hunks[ks[i]];
+            (h.path.as_str(), &h.lines[line])
+        }));
+        false
     }
 
     fn keycap(&self, s: &str) -> impl IntoElement {
@@ -2597,7 +2785,7 @@ impl AppView {
                             .map(|d| {
                                 if self.posting {
                                     d.child("Posting…")
-                                } else if self.composing {
+                                } else if self.composing == Some(Field::Reply) {
                                     d.child(self.hint("⌘↵", "comment on GitHub"))
                                         .child(self.hint("esc", "stop writing"))
                                 } else {
@@ -2609,85 +2797,354 @@ impl AppView {
             )
     }
 
+    /// The Verdict tab (T-081, v1-15/v1-16): hunks to go, what you went
+    /// through (donut + Looks good / Read / Not seen), CI checks, and the
+    /// verdict text with "Copy for an agent".
     fn render_verdict(&self) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
         let c = self.coverage();
-        let bar = |label: &str, n: u64, color: u32| {
+        let total = c.total().max(1) as f32;
+        let label = |text: &str| {
+            div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(t.colors.faint))
+                .child(text.to_uppercase())
+        };
+        let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
+        let row = |name: &str, by: &str, n: u64, color: u32| {
             div()
                 .flex()
-                .items_center()
-                .gap_3()
+                .flex_col()
+                .gap(px(6.))
                 .child(
                     div()
-                        .w(px(90.))
-                        .text_color(rgb(t.colors.muted))
-                        .child(label.to_string()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(8.))
-                        .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(9.)).rounded(px(2.)).bg(rgb(color)))
+                        .child(div().text_size(px(16.)).child(name.to_string()))
                         .child(
                             div()
-                                .h_full()
-                                .w(relative(if c.total() == 0 {
-                                    0.0
-                                } else {
-                                    n as f32 / c.total() as f32
-                                }))
-                                .rounded_full()
-                                .bg(rgb(color)),
+                                .flex_1()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.faint))
+                                .child(by.to_string()),
+                        )
+                        .child(div().text_size(px(16.)).child(n.to_string()))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.faint))
+                                .child("lines"),
                         ),
                 )
-                .child(div().w(px(70.)).text_right().child(format!("{n} lines")))
+                .child(
+                    div().h(px(3.)).rounded_full().bg(rgba(0xffffff14)).child(
+                        div()
+                            .h_full()
+                            .w(relative(n as f32 / total))
+                            .rounded_full()
+                            .bg(rgb(color)),
+                    ),
+                )
         };
-        self.card()
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(if p.is_complete() {
-                        "All hunks reviewed".to_string()
-                    } else {
-                        p.headline_remaining()
-                    }),
-            )
-            .child(
-                div()
-                    .text_color(rgb(t.colors.muted))
-                    .child(format!("{}% of changed lines covered", c.seen_percent())),
-            )
-            .child(bar("Looks good", c.good_lines, t.colors.success))
-            .child(bar("Not seen", c.unseen_lines, t.colors.note_fg))
+        let chip = |text: String, color: u32| {
+            div()
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(6.))
+                .bg(rgba(components::with_alpha(color, 0x24)))
+                .text_size(px(14.))
+                .text_color(rgb(color))
+                .child(text)
+        };
+        let subtitle = match &self.s.pr {
+            Some(d) => format!("#{} · {}", d.pr.number, d.title),
+            None => format!("{} · {}", self.s.branch, self.s.target),
+        };
+        let went_through = section()
+            .child(label("What you went through"))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(self.s.steps.iter().enumerate().map(|(i, st)| {
-                        let (d, n) = self.step_done(i);
+                    .items_center()
+                    .gap(px(28.))
+                    .child(
                         div()
-                            .flex()
-                            .justify_between()
-                            .child(st.title.clone())
+                            .relative()
+                            .size(px(150.))
+                            .flex_none()
+                            .child(components::donut(
+                                150.,
+                                16.,
+                                c.seen_fraction() as f32,
+                                0xffffff14,
+                                t.colors.success,
+                            ))
                             .child(
                                 div()
-                                    .text_color(if d == n {
-                                        rgb(t.colors.success)
-                                    } else {
-                                        rgb(t.colors.muted)
-                                    })
-                                    .child(format!("{d}/{n}")),
-                            )
-                    })),
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .text_size(px(34.))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .child(format!("{}%", c.seen_percent())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(t.colors.muted))
+                                            .child("seen"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(14.))
+                            .child(row("Looks good", "by you", c.good_lines, t.colors.success))
+                            .child(row("Read", "on screen", c.read_lines, t.colors.brand))
+                            .child(row("Not seen", "to go", c.unseen_lines, t.colors.faint)),
+                    ),
             )
+            .child(div().flex().gap(px(8.)).child(chip(
+                format!("{} of {} hunks good", p.approved, p.total),
+                t.colors.muted,
+            )));
+        let checks = self.s.pr.as_ref().map(|d| {
+            let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
+                None => div()
+                    .text_color(rgb(t.colors.faint))
+                    .child("Loading CI checks…"),
+                Some((_, Err(err))) => div()
+                    .text_color(rgb(t.colors.deletion))
+                    .child(format!("Could not load the checks: {err}")),
+                Some((_, Ok(runs))) if runs.is_empty() => div()
+                    .text_color(rgb(t.colors.faint))
+                    .child("No CI checks on this commit."),
+                Some((_, Ok(runs))) => self.render_checks(runs),
+            };
+            section().child(body)
+        });
+        let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
+        let verdict = section()
+            .child(label("Your verdict"))
+            .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
+            .when(own, |d| {
+                d.child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(rgb(t.colors.muted))
+                        .child(
+                            "This is your own pull request, so GitHub takes a comment from you but no approval.",
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(14.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(
+                                "Or hand it to an agent: what you wrote, on the clipboard, to paste into a coding agent.",
+                            ),
+                    )
+                    .child(components::button(
+                        t,
+                        "copy-for-agent",
+                        ButtonKind::Secondary,
+                        None,
+                        "Copy for an agent",
+                        Some("Y"),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(14.))
+                    .text_size(px(14.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(if self.composing == Some(Field::Verdict) {
+                        self.hint("esc", "stop writing").into_any_element()
+                    } else {
+                        self.hint("↵", "write").into_any_element()
+                    }),
+            );
+        div().size_full().child(
+            div()
+                .id("verdict")
+                .track_scroll(&self.verdict_scroll)
+                .size_full()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .pb(px(24.))
+                .child(
+                    div()
+                        .pt(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(34.))
+                                .line_height(px(40.))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(if p.is_complete() {
+                                    "All hunks reviewed".to_string()
+                                } else {
+                                    p.headline_remaining()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .text_color(rgb(t.colors.muted))
+                                .child(subtitle),
+                        ),
+                )
+                .child(went_through)
+                .children(checks)
+                .child(verdict),
+        )
+    }
+
+    /// The CI card's content (v1-16): summary, bar, then each run with
+    /// failures first.
+    fn render_checks(&self, runs: &[git::CheckRun]) -> gpui::Div {
+        let t = &self.theme;
+        let sum = git::ChecksSummary::of(runs);
+        let (icon, color, headline) = if sum.failed > 0 {
+            (
+                Icon::X,
+                t.colors.deletion,
+                format!("{} failing", sum.failed),
+            )
+        } else if sum.pending > 0 {
+            (
+                Icon::RefreshCw,
+                t.colors.note_fg,
+                format!("{} running", sum.pending),
+            )
+        } else {
+            (
+                Icon::Check,
+                t.colors.success,
+                "All checks passed".to_string(),
+            )
+        };
+        let count = |n: u64, what: &str, c: u32| {
+            (n > 0).then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(div().size(px(7.)).rounded_full().bg(rgb(c)))
+                    .child(format!("{n} {what}"))
+            })
+        };
+        let n = runs.len().max(1) as f32;
+        let segment =
+            |k: u64, c: u32| (k > 0).then(|| div().h_full().w(relative(k as f32 / n)).bg(rgb(c)));
+        let mut ordered: Vec<&git::CheckRun> = runs.iter().collect();
+        ordered.sort_by_key(|r| match r.status {
+            git::CheckStatus::Failed => 0,
+            git::CheckStatus::Pending => 1,
+            git::CheckStatus::Passed => 2,
+            git::CheckStatus::Skipped => 3,
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .size(px(34.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(components::with_alpha(color, 0x2e)))
+                            .child(components::icon(icon, 18., color)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(17.)).child(headline))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(12.))
+                                    .text_size(px(14.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .children(count(sum.failed, "failed", t.colors.deletion))
+                                    .children(count(sum.pending, "running", t.colors.note_fg))
+                                    .children(count(sum.passed, "passed", t.colors.success))
+                                    .children(count(sum.skipped, "skipped", t.colors.faint)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .flex()
+                    .gap(px(3.))
+                    .children(segment(sum.failed, t.colors.deletion))
+                    .children(segment(sum.pending, t.colors.note_fg))
+                    .children(segment(sum.passed, t.colors.success))
+                    .children(segment(sum.skipped, t.colors.faint)),
+            )
+            .children(ordered.into_iter().map(|r| {
+                let (icon, c) = match r.status {
+                    git::CheckStatus::Failed => (Icon::X, t.colors.deletion),
+                    git::CheckStatus::Pending => (Icon::RefreshCw, t.colors.note_fg),
+                    git::CheckStatus::Passed => (Icon::Check, t.colors.success),
+                    git::CheckStatus::Skipped => (Icon::ChevronRight, t.colors.faint),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(15.))
+                    .child(components::icon(icon, 15., c))
+                    .child(div().child(r.name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(rgb(t.colors.faint))
+                            .child(r.source.clone()),
+                    )
+                    .children(
+                        r.duration_secs
+                            .map(|d| div().text_color(rgb(t.colors.muted)).child(fmt_duration(d))),
+                    )
+            }))
     }
 
     fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
@@ -2752,6 +3209,8 @@ impl AppView {
             }
         }
         let scrolling = self.smooth.tick(&self.scroll, now);
+        let moving = scrolling || self.fx.active(now);
+        let seen_pending = self.track_seen();
         if std::env::var_os("REVIEW_PROFILE").is_some()
             && let Some(line_top) = self.cursor_line_top()
         {
@@ -2780,7 +3239,7 @@ impl AppView {
                 f32::from(self.scroll.bounds().size.height)
             );
         }
-        if scrolling || self.fx.active(now) {
+        if moving || seen_pending {
             window.request_animation_frame();
         }
     }
@@ -2876,6 +3335,15 @@ fn next_change(
 }
 
 /// `~/dev/repo` instead of `/Users/me/dev/repo`.
+/// A check run's duration: `47s`, `5m 47s`, `1h 2m`.
+fn fmt_duration(secs: u64) -> String {
+    match secs {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
+        s => format!("{}h {}m", s / 3600, s % 3600 / 60),
+    }
+}
+
 /// The PR's state pill: label and color (unknown detail reads as open).
 fn pr_state(t: &Theme, detail: Option<&PrDetail>) -> (&'static str, u32) {
     match detail.map(|d| (d.state.as_str(), d.is_draft)) {
@@ -2970,11 +3438,11 @@ impl Render for AppView {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // Typing goes to the field whenever it has focus, also after
                 // a mouse click into it (keymap `Insert` mode then).
-                this.composing = this
-                    .reply
-                    .as_ref()
-                    .is_some_and(|r| r.focus_handle(cx).is_focused(window));
-                if this.composing && this.composer_key(ev, cx) {
+                this.composing = [Field::Reply, Field::Verdict].into_iter().find(|&f| {
+                    this.field(f)
+                        .is_some_and(|r| r.focus_handle(cx).is_focused(window))
+                });
+                if this.composing.is_some() && this.composer_key(ev, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -2991,6 +3459,13 @@ impl Render for AppView {
 #[cfg(test)]
 mod tests {
     use super::{files_label, next_change};
+
+    #[test]
+    fn check_durations_read_like_the_video() {
+        assert_eq!(super::fmt_duration(47), "47s");
+        assert_eq!(super::fmt_duration(347), "5m 47s");
+        assert_eq!(super::fmt_duration(3720), "1h 2m");
+    }
 
     #[test]
     fn step_subtitle_names_the_first_file_and_counts_the_rest() {
