@@ -106,6 +106,10 @@ pub struct AppView {
     conv_refresh: bool,
     /// Fetch the CI checks again (on entering the Verdict tab).
     checks_refresh: bool,
+    /// The session being planned by the agent (its key) and since when;
+    /// the last planning error (T-071).
+    planning: Option<(String, Instant)>,
+    plan_error: Option<String>,
     /// When the previous frame started (`REVIEW_PROFILE`).
     last_frame: Option<Instant>,
     /// Step, scroll offset, viewport height and focused hunk at the last
@@ -115,6 +119,46 @@ pub struct AppView {
     visual: Option<yank::Pos>,
     /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
     toast: Option<(String, Instant)>,
+}
+
+/// A planning job: the session's key, where the agent runs, what it plans.
+struct PlanJob {
+    key: String,
+    cwd: std::path::PathBuf,
+    req: agent::PlanRequest,
+}
+
+/// Use the cached plan of `s` if there is one; otherwise the job to ask the
+/// agent for it. `None` also for an empty diff or a repo-less session.
+fn plan_job(s: &mut Session) -> Option<PlanJob> {
+    if s.hunks.is_empty() || s.repo.as_os_str().is_empty() || s.planned_by_agent {
+        return None;
+    }
+    if let Some(plan) = s.cached_plan() {
+        s.apply_plan(&plan, true);
+        return None;
+    }
+    Some(PlanJob {
+        key: s.key.clone(),
+        cwd: s.repo.clone(),
+        req: s.plan_request(),
+    })
+}
+
+/// The agent's display name: the command's first word (`omp`).
+fn agent_name() -> String {
+    agent::acp::agent_cmd()
+        .split_whitespace()
+        .next()
+        .and_then(|w| w.rsplit('/').next())
+        .unwrap_or("agent")
+        .to_string()
+}
+
+/// The login shell's `PATH`, looked up once (the agent lives in `~/.local/bin`).
+fn login_path() -> Option<&'static str> {
+    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PATH.get_or_init(agent::acp::login_path).as_deref()
 }
 
 /// The app's text fields.
@@ -274,6 +318,8 @@ impl AppView {
             posting: false,
             conv_refresh: false,
             last_frame: None,
+            planning: None,
+            plan_error: None,
             seen_sig: None,
             checks_refresh: false,
         };
@@ -978,10 +1024,110 @@ impl AppView {
         };
         match &target {
             Target::Pr(pr) => self.load_detail(pr.clone(), cx),
-            Target::Local => self.activate_local(),
+            Target::Local => {
+                self.activate_local();
+                let busy = self
+                    .planning
+                    .as_ref()
+                    .is_some_and(|(k, _)| *k == self.s.key);
+                if !busy && let Some(job) = plan_job(&mut self.s) {
+                    self.spawn_planning(job, cx);
+                }
+            }
         }
         self.open = Some(target);
         self.nav.open_pr(number);
+    }
+
+    /// Ask the agent for a plan in the background (T-071).
+    fn spawn_planning(&mut self, job: PlanJob, cx: &mut Context<Self>) {
+        let PlanJob { key, cwd, req } = job;
+        eprintln!("review: planning {key} with `{}`", agent::acp::agent_cmd());
+        self.planning = Some((key.clone(), Instant::now()));
+        let task = cx.background_executor().spawn(async move {
+            agent::planning::run(&agent::acp::agent_cmd(), &cwd, login_path(), &req)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| view.plan_done(&key, result, cx));
+        })
+        .detach();
+    }
+
+    /// The agent's plan arrived: cache it and use it wherever its session is.
+    fn plan_done(
+        &mut self,
+        key: &str,
+        result: Result<agent::Plan, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let took = self
+            .planning
+            .take_if(|(k, _)| k == key)
+            .map_or(0., |(_, t)| t.elapsed().as_secs_f32());
+        let plan = match result {
+            Ok(plan) => plan,
+            Err(err) => {
+                eprintln!("review: planning {key} failed after {took:.0}s: {err}");
+                self.plan_error = Some(err.clone());
+                self.show_toast(format!("{} could not plan: {err}", agent_name()), cx);
+                return;
+            }
+        };
+        eprintln!(
+            "review: planned {key} in {took:.0}s: {} steps, {} notes",
+            plan.steps.len(),
+            plan.notes.len()
+        );
+        self.plan_error = None;
+        let msg = format!(
+            "{} planned {} steps · {} notes",
+            agent_name(),
+            plan.steps.len(),
+            plan.notes.len()
+        );
+        if self.s.key == key {
+            self.s.cache_plan(&plan);
+            self.s.apply_plan(&plan, true);
+            // Mid-review: the steps changed under the cursor.
+            if self.nav.total_steps > 0 {
+                self.nav.total_steps = self.s.steps.len();
+                self.nav.step = self.nav.step.min(self.s.steps.len().saturating_sub(1));
+                self.fx = Fx::default();
+                self.reset_cursor();
+            }
+            self.show_toast(msg, cx);
+        } else if let Prepare::Ready(_, session) = &mut self.prepare
+            && session.key == key
+        {
+            session.cache_plan(&plan);
+            session.apply_plan(&plan, true);
+        } else if let Some(local) = self.local_stash.as_mut().filter(|l| l.key == key) {
+            local.cache_plan(&plan);
+            local.apply_plan(&plan, true);
+        }
+        cx.notify();
+    }
+
+    /// What the start bar says about the plan of `s`.
+    fn plan_status(&self, s: &Session) -> String {
+        if self.planning.as_ref().is_some_and(|(k, _)| *k == s.key) {
+            return format!("{} is planning the review…", agent_name());
+        }
+        if s.planned_by_agent {
+            let notes = s.notes.len();
+            return format!(
+                "{} planned {} steps · {} note{}",
+                agent_name(),
+                s.steps.len(),
+                notes,
+                if notes == 1 { "" } else { "s" }
+            );
+        }
+        match &self.plan_error {
+            Some(_) => format!("Planning failed · {} steps, one per file", s.steps.len()),
+            None => format!("{} steps, one per file", s.steps.len()),
+        }
     }
 
     /// Check the PR out and diff it in the background; once done, the start
@@ -1011,13 +1157,18 @@ impl AppView {
                         hunks.len()
                     );
                 }
+                let mut job = None;
                 view.prepare = match result {
-                    Ok((worktree, hunks)) => Prepare::Ready(
-                        pr.clone(),
-                        Box::new(Session::from_pr(worktree, &detail, hunks)),
-                    ),
+                    Ok((worktree, hunks)) => {
+                        let mut session = Session::from_pr(worktree, &detail, hunks);
+                        job = plan_job(&mut session);
+                        Prepare::Ready(pr.clone(), Box::new(session))
+                    }
                     Err(err) => Prepare::Failed(pr.clone(), err),
                 };
+                if let Some(job) = job {
+                    view.spawn_planning(job, cx);
+                }
                 if std::env::var("REVIEW_AUTOSTART").as_deref() == Ok("1")
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
@@ -1934,7 +2085,7 @@ impl AppView {
                             .pr(px(6.))
                             .text_size(px(16.))
                             .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
-                            .child(format!("Planned {} steps · one per file", s.steps.len()))
+                            .child(self.plan_status(s))
                             .child(components::button(
                                 t,
                                 "start-review",
@@ -2049,11 +2200,7 @@ impl AppView {
                             .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
                             .map(|bar| match &self.prepare {
                                 Prepare::Ready(p, session) if p == pr => bar
-                                    .child(format!(
-                                        "Planned {} steps · {} hunks",
-                                        session.steps.len(),
-                                        session.hunks.len()
-                                    ))
+                                    .child(self.plan_status(session))
                                     .child(components::button(
                                         t,
                                         "start-review",
