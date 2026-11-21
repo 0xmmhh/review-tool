@@ -1,10 +1,11 @@
 use crate::assets::Icon;
 use crate::chrome;
 use crate::components::{self, ButtonKind};
-use crate::diffview::{self, Card};
+use crate::diffview;
 use crate::markdown;
 use crate::motion;
 use crate::queue::{self, QueueModel, QueueStatus, Row as QueueRow, Target};
+use crate::rows;
 use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
 use git::{GithubRest, JsonCache, PrDetail, PrRef, QUEUE_KEY, QueueItem, SystemRunner, detail_key};
@@ -762,7 +763,7 @@ impl AppView {
         self.expand.insert(id, target);
         // Lines appear above the cursor: keep the cursor line where it is.
         self.smooth
-            .anchor(&self.scroll, (target - cur) as f32 * diffview::LINE_H);
+            .anchor(&self.scroll, (target - cur) as f32 * rows::LINE_H);
     }
 
     fn reset_cursor(&mut self) {
@@ -1778,7 +1779,63 @@ impl AppView {
         }
     }
 
-    /// The hunk cards of `step`; `cur` is the focused card (None while the
+    /// The file cards of `step` (T-031): one card per run of hunks of one
+    /// file; approved, folded and collapsing hunks stand alone.
+    fn card_models(&self, step: usize) -> Vec<rows::CardModel> {
+        let ks = self
+            .s
+            .steps
+            .get(step)
+            .map_or(&[][..], |st| st.hunks.as_slice());
+        let files: Vec<_> = ks
+            .iter()
+            .map(|&k| self.s.file(&self.s.hunks[k].path))
+            .collect();
+        let sections: Vec<rows::Section> = ks
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| {
+                let h = &self.s.hunks[k];
+                let in_file = |above: bool| {
+                    self.s.hunks.iter().any(|o| {
+                        o.path == h.path
+                            && o.id != h.id
+                            && if above {
+                                o.new.end <= h.new.start
+                            } else {
+                                o.new.start >= h.new.end
+                            }
+                    })
+                };
+                rows::Section {
+                    step_i: i,
+                    hunk: h,
+                    file: &files[i],
+                    above: self.revealed(k),
+                    below: self.revealed_below(k),
+                    max_above: self.max_above(k),
+                    max_below: self.max_below(k),
+                    prev_in_file: in_file(true),
+                    next_in_file: in_file(false),
+                    scope_row: match self.s.context(k) {
+                        Some(diff::HunkContext::Scope(row)) => Some(row),
+                        _ => None,
+                    },
+                    solo: self.approved.contains(&h.id)
+                        || self.fx.collapse.contains_key(&h.id)
+                        || self.folded(k),
+                }
+            })
+            .collect();
+        rows::build(&sections)
+    }
+
+    /// A hunk the agent filed under a category and the user has not unfolded.
+    fn folded(&self, k: usize) -> bool {
+        self.s.category(k).is_some() && !self.unfolded.contains(&self.s.hunks[k].id)
+    }
+
+    /// The file cards of `step`; `cur` is the focused hunk (None while the
     /// step is leaving), `enter` the M7 entry progress.
     fn step_cards(
         &self,
@@ -1788,106 +1845,62 @@ impl AppView {
         now: Instant,
     ) -> Vec<gpui::Div> {
         let t = &self.theme;
-        let hunks = self
+        let ks = self
             .s
             .steps
             .get(step)
             .map_or(&[][..], |st| st.hunks.as_slice());
         let cur_i = cur.unwrap_or(usize::MAX);
-        hunks
+        let states: Vec<diffview::HunkState> = ks
             .iter()
             .enumerate()
             .map(|(i, &k)| {
                 let h = &self.s.hunks[k];
-                let file = self.s.file(&h.path);
-                let revealed = self.revealed(k);
-                let reveal = match self.fx.reveal.get(&h.id) {
+                let (above_new, below_new, reveal_p) = match self.fx.reveal.get(&h.id) {
                     Some(&(a, b, start)) => (a, b, eased(start, motion::dur::CONTENT, now)),
                     None => (0, 0, 1.),
                 };
-                // Lines above the hunk are unchanged, so both sides share the offset.
-                let shift = i64::from(h.old.start) - i64::from(h.new.start);
-                let scope_row = match self.s.context(k) {
-                    Some(diff::HunkContext::Scope(row))
-                        if h.new.start - revealed > row.func_start =>
-                    {
-                        Some(row)
-                    }
-                    _ => None,
-                };
-                let above = (h.new.start - revealed..h.new.start)
-                    .map(|n| diff::Line {
-                        kind: LineKind::Context,
-                        old_no: u32::try_from(i64::from(n) + shift).ok(),
-                        new_no: Some(n),
-                        text: file.get(n as usize - 1).cloned().unwrap_or_default(),
-                        dim: true,
-                    })
-                    .collect();
-                let scope = self.s.scope(&h.path, h.new.start);
-                let category = self
-                    .s
-                    .category(k)
-                    .filter(|_| !self.unfolded.contains(&h.id));
-                let card =
-                    diffview::hunk_card(
-                        t,
-                        h,
-                        &Card {
-                            scope: &scope,
-                            focused: i == cur_i,
-                            cursor: self.line_cur,
-                            approved: self.approved.contains(&h.id),
-                            category,
-                            above,
-                            hidden_above: self.max_above(k) - revealed,
-                            below: {
-                                let shown = self.revealed_below(k);
-                                (h.new.end..h.new.end + shown)
-                                    .map(|n| diff::Line {
-                                        kind: LineKind::Context,
-                                        old_no: u32::try_from(i64::from(n) + shift).ok(),
-                                        new_no: Some(n),
-                                        text: file.get(n as usize - 1).cloned().unwrap_or_default(),
-                                        dim: true,
-                                    })
-                                    .collect()
-                            },
-                            hidden_below: self.max_below(k) - self.revealed_below(k),
-                            gap_above: self.s.hunks.iter().any(|o| {
-                                o.path == h.path && o.id != h.id && o.new.end <= h.new.start
-                            }),
-                            gap_below: self.s.hunks.iter().any(|o| {
-                                o.path == h.path && o.id != h.id && o.new.start >= h.new.end
-                            }),
-                            focus_mix: match self.fx.focus {
-                                Some((prev, start)) => {
-                                    let p = eased(start, motion::dur::MICRO, now);
-                                    if i == cur_i {
-                                        p
-                                    } else if i == prev {
-                                        1. - p
-                                    } else {
-                                        0.
-                                    }
-                                }
-                                None => f32::from(u8::from(i == cur_i)),
-                            },
-                            above_new: reveal.0,
-                            below_new: reveal.1,
-                            reveal_p: reveal.2,
-                            body: self.fx.collapse.get(&h.id).map(|&(approving, start)| {
-                                let p = eased(start, COLLAPSE, now);
-                                if approving { 1. - p } else { p }
-                            }),
-                            scope_row,
-                        },
-                    );
+                diffview::HunkState {
+                    k,
+                    scope: self.s.scope(&h.path, h.new.start),
+                    approved: self.approved.contains(&h.id),
+                    category: self.s.category(k).filter(|_| self.folded(k)),
+                    focus_mix: match self.fx.focus {
+                        Some((prev, start)) => {
+                            let p = eased(start, motion::dur::MICRO, now);
+                            if i == cur_i {
+                                p
+                            } else if i == prev {
+                                1. - p
+                            } else {
+                                0.
+                            }
+                        }
+                        None => f32::from(u8::from(i == cur_i)),
+                    },
+                    above_new,
+                    below_new,
+                    reveal_p,
+                    body: self.fx.collapse.get(&h.id).map(|&(approving, start)| {
+                        let p = eased(start, COLLAPSE, now);
+                        if approving { 1. - p } else { p }
+                    }),
+                }
+            })
+            .collect();
+        let cx = diffview::Ctx {
+            s: &self.s,
+            hunks: &states,
+            cursor: cur.map(|h| (h, self.line_cur)),
+        };
+        self.card_models(step)
+            .iter()
+            .map(|card| {
                 div()
                     .relative()
                     .top(px((1. - enter) * 48.))
                     .opacity(enter)
-                    .child(card)
+                    .child(diffview::file_card(t, card, &cx))
             })
             .collect()
     }
@@ -2184,28 +2197,12 @@ impl AppView {
 
     /// Content-space top of the cursor line inside the focused card.
     fn cursor_line_top(&self) -> Option<f32> {
-        let &k = self.step_hunks().get(self.hunk_cur)?;
-        let h = &self.s.hunks[k];
-        let card = self.scroll.bounds_for_item(self.hunk_cur)?;
+        let cards = self.card_models(self.nav.step);
+        let (c, y) = rows::cursor_offset(&cards, self.hunk_cur, self.line_cur)?;
+        let card = self.scroll.bounds_for_item(c)?;
         let viewport = self.scroll.bounds();
         let offset = f32::from(self.scroll.offset().y);
-        let card_top = f32::from(card.top() - viewport.top()) - offset;
-        let collapsed = self.approved.contains(&h.id)
-            || (self.s.category(k).is_some() && !self.unfolded.contains(&h.id));
-        if collapsed {
-            return Some(card_top);
-        }
-        let revealed = self.revealed(k);
-        let top_row = match self.s.context(k) {
-            Some(diff::HunkContext::Scope(row)) if h.new.start - revealed > row.func_start => true,
-            _ => self.max_above(k) > revealed,
-        };
-        Some(
-            card_top
-                + diffview::HEADER_H
-                + if top_row { diffview::GAP_H } else { 0. }
-                + (revealed as usize + self.line_cur) as f32 * diffview::LINE_H,
-        )
+        Some(f32::from(card.top() - viewport.top()) - offset + y)
     }
 
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
@@ -2217,7 +2214,7 @@ impl AppView {
                 let target = motion::follow_offset(
                     f32::from(self.scroll.offset().y),
                     line_top,
-                    diffview::LINE_H,
+                    rows::LINE_H,
                     f32::from(self.scroll.bounds().size.height),
                     f32::from(self.scroll.max_offset().y),
                     0.25,
