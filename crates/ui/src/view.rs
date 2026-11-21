@@ -794,9 +794,12 @@ impl AppView {
         let Some(id) = self.current_hunk().map(|h| h.id.clone()) else {
             return;
         };
-        self.s.set_approved(&id, true);
-        self.fx.collapse.insert(id.clone(), (true, Instant::now()));
-        self.approved.insert(id);
+        // Already "Looks good": no second collapse (it replayed the M6
+        // animation, so the card flashed open and shut).
+        if self.approved.insert(id.clone()) {
+            self.s.set_approved(&id, true);
+            self.fx.collapse.insert(id, (true, Instant::now()));
+        }
         let next = self
             .step_hunks()
             .iter()
