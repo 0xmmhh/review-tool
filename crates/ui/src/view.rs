@@ -64,6 +64,32 @@ pub struct AppView {
     /// Detail of the open PR (cached, then fresh) and the last fetch error.
     detail: Option<PrDetail>,
     detail_error: Option<String>,
+    /// Checkout + diff of the open PR (T-030).
+    prepare: Prepare,
+    /// The local review while a PR's session is active in `s`.
+    local_stash: Option<Session>,
+}
+
+/// Getting a PR ready to review.
+enum Prepare {
+    Idle,
+    Running(PrRef),
+    Ready(PrRef, Box<Session>),
+    Failed(PrRef, String),
+}
+
+/// Clone/fetch/worktree and diff a PR; runs on the background executor.
+fn prepare_pr(detail: &PrDetail) -> Result<(std::path::PathBuf, Vec<Hunk>), String> {
+    let root = crate::session::app_support_dir()
+        .ok_or("no home directory")?
+        .join("workspace");
+    let git = git::LocalGit::new(SystemRunner);
+    let worktree = git.ensure_pr(&root, detail).map_err(|e| e.to_string())?;
+    let repo = git.repo_dir(&root, &detail.pr);
+    let patch = git
+        .pr_diff(&repo, &detail.base_sha, &detail.head_sha)
+        .map_err(|e| e.to_string())?;
+    Ok((worktree, diff::parse_unified_diff(&patch)))
 }
 
 /// Start times of the transitions that are playing.
@@ -154,6 +180,8 @@ impl AppView {
             open: None,
             detail: None,
             detail_error: None,
+            prepare: Prepare::Idle,
+            local_stash: None,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -165,6 +193,15 @@ impl AppView {
             me.refresh_queue(cx);
         }
         me.sync_queue_count();
+        // REVIEW_OPEN=owner/repo#N opens that PR at start (dev); with
+        // REVIEW_AUTOSTART=1 the review starts as soon as it is prepared.
+        if let Ok(spec) = std::env::var("REVIEW_OPEN")
+            && let Some((repo, number)) = spec.split_once('#')
+            && let Some((owner, name)) = repo.split_once('/')
+            && let Ok(number) = number.parse()
+        {
+            me.open_target(Target::Pr(PrRef::new(owner, name, number)), cx);
+        }
         // REVIEW_START=workspace skips straight to the workspace (dev).
         if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
             me.open = Some(Target::Local);
@@ -282,6 +319,7 @@ impl AppView {
             },
             Screen::Description { .. } => match action {
                 KeyAction::Confirm if self.open == Some(Target::Local) => self.start_review(),
+                KeyAction::Confirm => self.start_pr_review(),
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
@@ -304,11 +342,104 @@ impl AppView {
             Target::Local => 0,
             Target::Pr(pr) => pr.number,
         };
-        if let Target::Pr(pr) = &target {
-            self.load_detail(pr.clone(), cx);
+        match &target {
+            Target::Pr(pr) => self.load_detail(pr.clone(), cx),
+            Target::Local => self.activate_local(),
         }
         self.open = Some(target);
         self.nav.open_pr(number);
+    }
+
+    /// Check the PR out and diff it in the background; once done, the start
+    /// bar offers "Start the review".
+    fn start_prepare(&mut self, detail: PrDetail, cx: &mut Context<Self>) {
+        let pr = detail.pr.clone();
+        match &self.prepare {
+            Prepare::Running(p) | Prepare::Ready(p, _) if *p == pr => return,
+            _ => {}
+        }
+        self.prepare = Prepare::Running(pr.clone());
+        let job_detail = detail.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { prepare_pr(&job_detail) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                if !matches!(&view.prepare, Prepare::Running(p) if *p == pr) {
+                    return;
+                }
+                if let Ok((worktree, hunks)) = &result {
+                    eprintln!(
+                        "review: prepared {} at {} ({} hunks)",
+                        pr.key(),
+                        worktree.display(),
+                        hunks.len()
+                    );
+                }
+                view.prepare = match result {
+                    Ok((worktree, hunks)) => Prepare::Ready(
+                        pr.clone(),
+                        Box::new(Session::from_pr(worktree, &detail, hunks)),
+                    ),
+                    Err(err) => Prepare::Failed(pr.clone(), err),
+                };
+                if std::env::var("REVIEW_AUTOSTART").as_deref() == Ok("1")
+                    && matches!(view.nav.screen, Screen::Description { .. })
+                {
+                    view.start_pr_review();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Make the prepared PR session the active one and enter the workspace.
+    fn start_pr_review(&mut self) {
+        let Prepare::Ready(_, session) = std::mem::replace(&mut self.prepare, Prepare::Idle) else {
+            return;
+        };
+        let previous = std::mem::replace(&mut self.s, *session);
+        if self.local_stash.is_none() {
+            // Only the local review is worth keeping; an old PR session is dropped.
+            if !previous.key.starts_with("local/") || previous.hunks.is_empty() {
+                drop(previous);
+            } else {
+                self.local_stash = Some(previous);
+            }
+        }
+        self.reset_review_state();
+        self.start_review();
+        eprintln!(
+            "review: reviewing {} — {} steps, {} hunks, {} approved",
+            self.s.key,
+            self.s.steps.len(),
+            self.s.hunks.len(),
+            self.approved.len()
+        );
+    }
+
+    /// Back to the local review's session if a PR's is active.
+    fn activate_local(&mut self) {
+        if let Some(local) = self.local_stash.take() {
+            self.s = local;
+            self.reset_review_state();
+        }
+    }
+
+    /// Per-session view state that must not leak between reviews.
+    fn reset_review_state(&mut self) {
+        self.approved = self.s.approvals();
+        self.expand.clear();
+        self.expand_below.clear();
+        self.unfolded.clear();
+        self.fx = Fx::default();
+    }
+
+    /// The local working-tree review, wherever it currently is.
+    fn local_session(&self) -> &Session {
+        self.local_stash.as_ref().unwrap_or(&self.s)
     }
 
     /// PR detail: from the cache at once, then from GitHub in the background.
@@ -319,6 +450,9 @@ impl AppView {
             .map(|c| c.value)
             .filter(|d| d.pr == pr);
         self.detail_error = None;
+        if let Some(d) = self.detail.clone() {
+            self.start_prepare(d, cx);
+        }
         let fetch_pr = pr.clone();
         let fetch = cx
             .background_executor()
@@ -334,7 +468,16 @@ impl AppView {
                     Ok(detail) => {
                         let _ = JsonCache::new(JsonCache::default_dir())
                             .save(&detail_key(&pr), &detail);
-                        view.detail = Some(detail);
+                        // A newer head than the cached detail: prepare again.
+                        let stale = view
+                            .detail
+                            .as_ref()
+                            .is_none_or(|d| d.head_sha != detail.head_sha);
+                        view.detail = Some(detail.clone());
+                        if stale {
+                            view.prepare = Prepare::Idle;
+                            view.start_prepare(detail, cx);
+                        }
                     }
                     Err(err) => view.detail_error = Some(err.to_string()),
                 }
@@ -673,10 +816,6 @@ impl AppView {
             .border_color(rgba(self.theme.colors.hairline_strong))
     }
 
-    fn files_changed(&self) -> usize {
-        self.s.steps.len()
-    }
-
     /// Review queue (v1-01): a centered column under a glass header card,
     /// sections with counts, PR rows, and the key-hint bar bottom-left.
     fn render_queue(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -756,26 +895,28 @@ impl AppView {
                         .text_color(rgb(t.colors.brand))
                         .child(count.to_string()),
                 ),
-            QueueRow::Local => self.queue_row(
-                "queue-local",
-                self.queue.is_selected(&row),
-                &self.s.repo_name,
-                t.colors.brand,
-                self.s.branch.clone(),
-                if self.s.hunks.is_empty() {
-                    "no changes to review".to_string()
-                } else {
-                    format!(
-                        "{} · {} hunks in {} files · {}",
-                        self.s.repo_name,
-                        self.s.hunks.len(),
-                        self.files_changed(),
-                        self.progress().counter()
-                    )
-                },
-                self.s.target.clone(),
-                false,
-            ),
+            QueueRow::Local => {
+                let l = self.local_session();
+                self.queue_row(
+                    "queue-local",
+                    self.queue.is_selected(&row),
+                    &l.repo_name,
+                    t.colors.brand,
+                    l.branch.clone(),
+                    if l.hunks.is_empty() {
+                        "no changes to review".to_string()
+                    } else {
+                        format!(
+                            "{} · {} hunks in {} files",
+                            l.repo_name,
+                            l.hunks.len(),
+                            l.steps.len()
+                        )
+                    },
+                    l.target.clone(),
+                    false,
+                )
+            }
             QueueRow::Item(i) => {
                 let it = &self.queue.items[*i];
                 let comments = match it.comments {
@@ -1130,11 +1271,39 @@ impl AppView {
                             .pr(px(12.))
                             .text_size(px(16.))
                             .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
-                            .child(
-                                div()
-                                    .text_color(rgb(t.colors.muted))
-                                    .child("Preparing the diff…"),
-                            ),
+                            .map(|bar| match &self.prepare {
+                                Prepare::Ready(p, session) if p == pr => bar
+                                    .child(format!(
+                                        "Planned {} steps · {} hunks",
+                                        session.steps.len(),
+                                        session.hunks.len()
+                                    ))
+                                    .child(components::button(
+                                        t,
+                                        "start-review",
+                                        ButtonKind::Primary,
+                                        Some(Icon::ArrowRight),
+                                        "Start the review",
+                                        Some("↵"),
+                                    )),
+                                Prepare::Failed(p, err) if p == pr => bar.child(
+                                    div()
+                                        .max_w(px(640.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_color(rgb(t.colors.deletion))
+                                        .child(format!(
+                                            "Checkout failed: {}",
+                                            err.lines().next().unwrap_or("")
+                                        )),
+                                ),
+                                _ => bar.child(
+                                    div()
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(format!("Checking out {}…", pr.key())),
+                                ),
+                            }),
                     ),
             )
     }
