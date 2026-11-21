@@ -1,5 +1,7 @@
 # Task index
 
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-060** (sidebar with real PR data), then T-031 (new diff renderer).
+
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
 Implementer prompt: `../review-tool-handoff/roles/deepseek-implement.md`. Reviewer prompt: `../review-tool-handoff/roles/opus-review.md`.
