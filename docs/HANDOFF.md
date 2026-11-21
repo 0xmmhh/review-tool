@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-032). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-033). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -75,7 +75,7 @@ Source documents (in `../review-tool-handoff/`):
 **UI:**
 - T-003/004/005/006: GPUI, components, keymap, `?`.
 - T-100: video look. T-101/102: motion engine + focus/expand/approve/step-change motions.
-- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`.
+- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus.
 
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
@@ -87,6 +87,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   - `REVIEW_OPEN=owner/repo#N` + `REVIEW_AUTOSTART=1`: open a PR and start its review.
   - `REVIEW_KEYS_AFTER_START='^J^Jd\n'`: replay keys once the autostarted review began (`^j` = ctrl-j, `\n` = Enter); logs `review: after keys screen=… step=…`.
   - stderr logs `review: prepared …` / `review: reviewing …`.
+  - **`./scripts/check.sh` does not rebuild `target/debug/review`.** Run `cargo build -p ui` before launching the binary.
 - **Screenshot of the window:**
   ```sh
   B=$(osascript -e 'tell application "System Events" to tell (first process whose name is "review") to get {position, size} of window 1' | tr -d ' '); screencapture -x -R"$B" out.png
@@ -110,12 +111,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 1. ~~T-060~~ done.
 2. ~~T-031~~ done (virtualization deferred to T-092).
 3. ~~T-032~~ done.
-4. **T-033: hunk states** (v1-03, v1-07).
-   - Collapsed category row ("Plumbing" `space unfold`).
-   - The approved row: ✓ · `M` · path · scope · "Looks good" · ↶ `U`.
-   - Key chips (`💬 M`, `✓ L`) only on the focused hunk.
-   - Dim/blur of hunks after the focused one (opacity approximation).
-   - `j/k` must treat a folded hunk as one stop (found in T-032).
+4. ~~T-033~~ done.
 5. **T-061: step header + navigation polish.**
    - Hunk dots (current = elongated pill, approved = green).
    - "N of M · all good" + "→ Next step ^J" button (clickable).
