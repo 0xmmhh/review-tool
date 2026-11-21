@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-041/T-081). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-080/T-082). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -75,13 +75,14 @@ Source documents (in `../review-tool-handoff/`):
 **UI:**
 - T-003/004/005/006: GPUI, components, keymap, `?`.
 - T-100: video look. T-101/102: motion engine + focus/expand/approve/step-change motions.
-- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus. T-061: clickable steps + Next step, overall bar, `file +N`, step list follows. T-023/T-062: Conversation tab (GitHub timeline, reply composer ⌘↵). T-041/T-081: seen lines + Verdict (donut, CI checks, verdict text, Copy for an agent).
+- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus. T-061: clickable steps + Next step, overall bar, `file +N`, step list follows. T-023/T-062: Conversation tab (GitHub timeline, reply composer ⌘↵). T-041/T-081: seen lines + Verdict (donut, CI checks, verdict text, Copy for an agent). T-080/T-082: `m` composer under the line, held comments, Comment now, submit as one review.
 
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
 ## 5. How to verify UI work (lessons learned)
 - **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. **For the user to test, launch `target/release/review`** (`cargo build --release -p ui`). Debug is noticeably slower.
 - `REVIEW_PROFILE=1` logs frame build times and intervals, plus per frame the cursor's screen y, scroll offset/target and card layout vs. model heights.
+- `REVIEW_DRAFT="text"` holds a comment on the cursor line after autostart (local DB only). **Delete test drafts afterwards** (`sqlite3 …/review.db "delete from drafts where …"`), or they would go into the user's real review.
 - `REVIEW_HOLD="j:90"` presses a key N times at key-repeat pace (33 ms) after autostart: tests held keys without touching the user's keyboard (FIX-002).
 - GPUI pitfall: `ScrollHandle::bounds_for_item` is **unscrolled** (content) position + container origin. Don't subtract the offset.
 - Git network calls use `gh`'s token (`git::GIT_AUTH_ARGS`) and never prompt. A credential-manager prompt once hung checkouts (FIX-001).
@@ -119,9 +120,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 5. ~~T-061~~ done (`◇ N` badges wait for T-072).
 6. ~~T-023 + T-062~~ done (composer typing/⌘↵ untested by me: real keys + outward-facing).
 7. ~~T-041 + T-081~~ done.
-8. **T-080 + T-082: inline comment composer `m`** (v1-05) + submit review.
-   - Pending review held until the verdict; submit Approve / Request changes / Comment as one GitHub review.
-   - **Ask the user before the first real submission.**
+8. ~~T-080 + T-082~~ done (typing/posting/submitting untested by me: outward-facing).
 9. **T-070–T-073: agent.** ACP client (`spawn_agent`), plan prompt + validation + cache (replaces `fallback_plan`), inline agent notes (v1-06), Ask panel `a` with context chip and streaming (v1-10…v1-13).
 10. **T-040, T-090, T-091, T-092, T-093:**
     - settings file + UI (fonts, tint, agent command);
