@@ -7,9 +7,9 @@ mod gallery;
 mod markdown;
 mod motion;
 mod queue;
+mod rows;
 mod sandbox;
 mod session;
-mod syntax;
 mod view;
 
 use gpui::{

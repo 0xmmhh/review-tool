@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-031** (new diff renderer), then T-032.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-032** (cursor + visual line mode), then T-033.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -55,7 +55,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-022 | Disk cache for queue/detail JSON + background refresh contract | M1 | T-020 | low | done (Opus) |
 | T-023 | Conversation timeline + reply | M1 | T-020 | medium |
 | T-030 | Open a GitHub PR for review (checkout, diff, PR session) | M3 | T-012, T-014, T-015 | high | done (Opus) |
-| T-031 | Diff row renderer over `model::Row` with `list()` virtualization | M3 | T-030, T-004, T-005 | high |
+| T-031 | Diff row renderer over `model::Row` with `list()` virtualization | M3 | T-030, T-004, T-005 | high | done (Opus; virtualization moved to T-092) |
 | T-032 | Cursor, visual line mode, yank in UI | M3 | T-031, T-006 | medium |
 | T-033 | Hunk states: collapsed category, approved row, focus border, dim after focus | M3 | T-031 | medium |
 | T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low |

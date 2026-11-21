@@ -1,0 +1,468 @@
+//! The step's diff as file cards made of fixed-height rows (T-031, PROMPT
+//! C.3a, v2-02). Pure: `view.rs` gathers the per-hunk state into
+//! [`Section`]s, [`build`] lays the cards out, `diffview.rs` draws them and
+//! [`cursor_offset`] tells cursor-follow where the cursor line sits.
+
+use diff::{FileStatus, Hunk, Line, LineKind, ScopeRow};
+use shell::SyntaxRole;
+use std::ops::Range;
+
+/// Fixed row heights, so the cursor line can be placed exactly.
+pub const HEADER_H: f32 = 40.;
+pub const GAP_H: f32 = 26.;
+pub const LINE_H: f32 = 20.;
+
+/// One hunk of the step with everything the layout needs.
+pub struct Section<'a> {
+    /// The hunk's index within the step.
+    pub step_i: usize,
+    pub hunk: &'a Hunk,
+    /// Lines of the head version of the file (1-based numbers index `n - 1`).
+    pub file: &'a [String],
+    /// Context lines revealed above / below.
+    pub above: u32,
+    pub below: u32,
+    /// How many lines could be revealed above / below at most.
+    pub max_above: u32,
+    pub max_below: u32,
+    /// Another hunk of this file lies above / below (outside this card or
+    /// not): the hidden lines are "collapsed" rather than "the file above".
+    pub prev_in_file: bool,
+    pub next_in_file: bool,
+    /// Far function start: a signature row instead of the top gap row.
+    pub scope_row: Option<ScopeRow>,
+    /// Approved, folded or animating: its own card, never grouped.
+    pub solo: bool,
+}
+
+/// Where a gap row sits in its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapPlace {
+    /// Above the card's first hunk.
+    Top,
+    /// Between two hunks of the card.
+    Between,
+    /// Below the card's last hunk.
+    Bottom,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row {
+    /// `↑ [ read file above`, `⇕ ] 172 lines collapsed`, `↓ ] read file below`.
+    Gap {
+        place: GapPlace,
+        hidden: u32,
+        /// The hidden lines border other code of the same file.
+        collapsed: bool,
+        /// Step indices of the hunks above / below the gap in this card.
+        above: Option<usize>,
+        below: Option<usize>,
+    },
+    /// The enclosing function's signature, far above the hunk.
+    Scope { hunk: usize, row: ScopeRow },
+    Line {
+        hunk: usize,
+        line: Line,
+        /// Index into `hunk.lines`; `None` for revealed context.
+        body: Option<usize>,
+        /// Revealed context, and where: a reveal fades in only its new lines.
+        reveal: Option<Reveal>,
+    },
+}
+
+/// A revealed context line above or below its hunk, ranked from the outer
+/// edge (0 = farthest from the hunk = the most recently revealed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reveal {
+    Above(usize),
+    Below(usize),
+}
+
+impl Row {
+    pub fn height(&self) -> f32 {
+        match self {
+            Row::Gap { .. } | Row::Scope { .. } => GAP_H,
+            Row::Line { .. } => LINE_H,
+        }
+    }
+}
+
+/// One file card: a header plus rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardModel {
+    pub path: String,
+    pub status: FileStatus,
+    /// Step indices of the hunks in this card, in order.
+    pub hunks: Vec<usize>,
+    pub rows: Vec<Row>,
+}
+
+impl CardModel {
+    /// Height of the rows under the header.
+    pub fn body_height(&self) -> f32 {
+        self.rows.iter().map(Row::height).sum()
+    }
+}
+
+fn context(file: &[String], n: u32, shift: i64) -> Line {
+    Line {
+        kind: LineKind::Context,
+        old_no: u32::try_from(i64::from(n) + shift).ok(),
+        new_no: Some(n),
+        text: file
+            .get((n as usize).wrapping_sub(1))
+            .cloned()
+            .unwrap_or_default(),
+        dim: true,
+    }
+}
+
+/// Lay out the step: consecutive hunks of one file (in step order, going
+/// down the file) share a card; solo hunks get their own.
+pub fn build(sections: &[Section]) -> Vec<CardModel> {
+    let mut cards: Vec<CardModel> = Vec::new();
+    // Revealed-below count of the previous hunk in the open card.
+    let mut prev_below = 0u32;
+    for (i, s) in sections.iter().enumerate() {
+        let h = s.hunk;
+        // Lines above are unchanged, so both sides share the offset.
+        let shift = i64::from(h.old.start) - i64::from(h.new.start);
+        let joins = i > 0 && {
+            let p = &sections[i - 1];
+            !s.solo && !p.solo && p.hunk.path == h.path && p.hunk.new.end <= h.new.start
+        };
+        let mut above = s.above.min(s.max_above);
+        if joins {
+            let p = &sections[i - 1];
+            let gap = h.new.start - p.hunk.new.end;
+            above = above.min(gap.saturating_sub(prev_below));
+            let card = cards.last_mut().expect("a joined hunk follows a card");
+            let hidden = gap.saturating_sub(prev_below + above);
+            if hidden > 0 {
+                card.rows.push(Row::Gap {
+                    place: GapPlace::Between,
+                    hidden,
+                    collapsed: true,
+                    above: Some(p.step_i),
+                    below: Some(s.step_i),
+                });
+            }
+            card.hunks.push(s.step_i);
+        } else {
+            cards.push(CardModel {
+                path: h.path.clone(),
+                status: h.status,
+                hunks: vec![s.step_i],
+                rows: Vec::new(),
+            });
+        }
+        let rows = &mut cards.last_mut().expect("pushed above").rows;
+        let first_line = h.new.start - above;
+        match &s.scope_row {
+            Some(row) if first_line > row.func_start => rows.push(Row::Scope {
+                hunk: s.step_i,
+                row: row.clone(),
+            }),
+            _ if !joins && s.max_above > above => rows.push(Row::Gap {
+                place: GapPlace::Top,
+                hidden: s.max_above - above,
+                collapsed: s.prev_in_file,
+                above: None,
+                below: Some(s.step_i),
+            }),
+            _ => {}
+        }
+        rows.extend((first_line..h.new.start).map(|n| Row::Line {
+            hunk: s.step_i,
+            line: context(s.file, n, shift),
+            body: None,
+            reveal: Some(Reveal::Above((n - first_line) as usize)),
+        }));
+        rows.extend(h.lines.iter().enumerate().map(|(k, l)| Row::Line {
+            hunk: s.step_i,
+            line: l.clone(),
+            body: Some(k),
+            reveal: None,
+        }));
+        // Below: into the gap only as far as the next hunk of this card.
+        let joins_next = sections.get(i + 1).is_some_and(|n| {
+            !s.solo && !n.solo && n.hunk.path == h.path && h.new.end <= n.hunk.new.start
+        });
+        let below = s.below.min(s.max_below);
+        rows.extend((h.new.end..h.new.end + below).map(|n| Row::Line {
+            hunk: s.step_i,
+            line: context(s.file, n, shift),
+            body: None,
+            reveal: Some(Reveal::Below((h.new.end + below - 1 - n) as usize)),
+        }));
+        if !joins_next && s.max_below > below {
+            rows.push(Row::Gap {
+                place: GapPlace::Bottom,
+                hidden: s.max_below - below,
+                collapsed: s.next_in_file,
+                above: Some(s.step_i),
+                below: None,
+            });
+        }
+        prev_below = below;
+    }
+    cards
+}
+
+/// Card index and y offset (from the card's top, header included) of the
+/// cursor on line `line` of the step's hunk `hunk`. A hunk without that line
+/// (collapsed) reports its card's top.
+pub fn cursor_offset(cards: &[CardModel], hunk: usize, line: usize) -> Option<(usize, f32)> {
+    let c = cards.iter().position(|c| c.hunks.contains(&hunk))?;
+    let mut y = HEADER_H;
+    for row in &cards[c].rows {
+        if let Row::Line {
+            hunk: h,
+            body: Some(k),
+            ..
+        } = row
+            && *h == hunk
+            && *k == line
+        {
+            return Some((c, y));
+        }
+        y += row.height();
+    }
+    Some((c, 0.))
+}
+
+/// One styled run of a line: syntax role and whether it is a changed token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub range: Range<usize>,
+    pub role: Option<SyntaxRole>,
+    pub changed: bool,
+}
+
+/// Split `text` into runs at every syntax and changed-token boundary.
+/// Ranges that fall outside the text or inside a UTF-8 character are dropped.
+pub fn runs(
+    text: &str,
+    syntax: &[(Range<usize>, SyntaxRole)],
+    changed: &[Range<usize>],
+) -> Vec<Run> {
+    let ok = |r: &Range<usize>| {
+        r.start < r.end
+            && r.end <= text.len()
+            && text.is_char_boundary(r.start)
+            && text.is_char_boundary(r.end)
+    };
+    let syntax: Vec<_> = syntax.iter().filter(|(r, _)| ok(r)).collect();
+    let changed: Vec<_> = changed.iter().filter(|r| ok(r)).collect();
+    let mut cuts: Vec<usize> = vec![0, text.len()];
+    for (r, _) in &syntax {
+        cuts.extend([r.start, r.end]);
+    }
+    for r in &changed {
+        cuts.extend([r.start, r.end]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|w| {
+            let at = w[0];
+            Run {
+                range: w[0]..w[1],
+                role: syntax
+                    .iter()
+                    .find(|(r, _)| r.contains(&at))
+                    .map(|(_, role)| *role),
+                changed: changed.iter().any(|r| r.contains(&at)),
+            }
+        })
+        .filter(|r| r.role.is_some() || r.changed)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diff::HunkId;
+
+    fn hunk(id: &str, path: &str, new: Range<u32>, lines: usize) -> Hunk {
+        Hunk {
+            id: HunkId(id.into()),
+            path: path.into(),
+            status: FileStatus::Modified,
+            old: new.clone(),
+            new: new.clone(),
+            lines: (0..lines)
+                .map(|k| Line {
+                    kind: LineKind::Context,
+                    old_no: Some(new.start + k as u32),
+                    new_no: Some(new.start + k as u32),
+                    text: format!("l{}", new.start + k as u32),
+                    dim: false,
+                })
+                .collect(),
+        }
+    }
+
+    fn section<'a>(i: usize, h: &'a Hunk, file: &'a [String]) -> Section<'a> {
+        Section {
+            step_i: i,
+            hunk: h,
+            file,
+            above: 0,
+            below: 0,
+            max_above: 0,
+            max_below: 0,
+            prev_in_file: false,
+            next_in_file: false,
+            scope_row: None,
+            solo: false,
+        }
+    }
+
+    fn file(n: u32) -> Vec<String> {
+        (1..=n).map(|k| format!("l{k}")).collect()
+    }
+
+    fn kinds(c: &CardModel) -> Vec<String> {
+        c.rows
+            .iter()
+            .map(|r| match r {
+                Row::Gap { place, hidden, .. } => format!("{place:?}{hidden}"),
+                Row::Scope { .. } => "scope".into(),
+                Row::Line { line, .. } => format!("{}", line.new_no.unwrap_or(0)),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_file_two_hunks_share_a_card_with_a_gap_between() {
+        let f = file(100);
+        let (a, b) = (hunk("a", "x.rs", 10..12, 2), hunk("b", "x.rs", 50..51, 1));
+        let mut sa = section(0, &a, &f);
+        sa.max_above = 9;
+        sa.max_below = 38;
+        sa.below = 3;
+        sa.next_in_file = true;
+        let mut sb = section(1, &b, &f);
+        sb.max_above = 38;
+        sb.above = 2;
+        sb.max_below = 50;
+        sb.prev_in_file = true;
+        let cards = build(&[sa, sb]);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].hunks, vec![0, 1]);
+        assert_eq!(
+            kinds(&cards[0]),
+            [
+                "Top9",
+                "10",
+                "11",
+                "12",
+                "13",
+                "14",
+                "Between33",
+                "48",
+                "49",
+                "50",
+                "Bottom50"
+            ]
+        );
+    }
+
+    #[test]
+    fn reveals_from_both_sides_never_overlap() {
+        let f = file(30);
+        let (a, b) = (hunk("a", "x.rs", 1..3, 2), hunk("b", "x.rs", 8..9, 1));
+        let mut sa = section(0, &a, &f);
+        sa.max_below = 5;
+        sa.below = 4;
+        let mut sb = section(1, &b, &f);
+        sb.max_above = 5;
+        sb.above = 5;
+        let cards = build(&[sa, sb]);
+        // 3..=6 below a, then only line 7 is left for b: no gap row.
+        assert_eq!(kinds(&cards[0]), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    }
+
+    #[test]
+    fn other_files_and_solo_hunks_get_their_own_cards() {
+        let f = file(100);
+        let (a, b, c) = (
+            hunk("a", "x.rs", 10..11, 1),
+            hunk("b", "y.rs", 10..11, 1),
+            hunk("c", "y.rs", 30..31, 1),
+        );
+        let mut sc = section(2, &c, &f);
+        sc.solo = true;
+        let cards = build(&[section(0, &a, &f), section(1, &b, &f), sc]);
+        assert_eq!(cards.len(), 3);
+    }
+
+    #[test]
+    fn far_function_start_shows_the_scope_row_instead_of_the_top_gap() {
+        let f = file(100);
+        let a = hunk("a", "x.rs", 60..61, 1);
+        let mut s = section(0, &a, &f);
+        s.max_above = 59;
+        s.scope_row = Some(ScopeRow {
+            signature: "fn big() {".into(),
+            func_start: 10,
+            func_len: 80,
+        });
+        assert_eq!(kinds(&build(&[s])[0]), ["scope", "60"]);
+    }
+
+    #[test]
+    fn cursor_offset_counts_rows_above_the_line() {
+        let f = file(100);
+        let (a, b) = (hunk("a", "x.rs", 10..12, 2), hunk("b", "x.rs", 50..52, 2));
+        let mut sa = section(0, &a, &f);
+        sa.max_above = 9;
+        let cards = build(&[sa, section(1, &b, &f)]);
+        // header, top gap, 2 lines of a, the between gap, then b's line 1.
+        assert_eq!(
+            cursor_offset(&cards, 1, 1),
+            Some((0, HEADER_H + GAP_H + 2. * LINE_H + GAP_H + LINE_H))
+        );
+        assert_eq!(cursor_offset(&cards, 0, 0), Some((0, HEADER_H + GAP_H)));
+        assert_eq!(cursor_offset(&cards, 5, 0), None);
+    }
+
+    #[test]
+    fn runs_split_at_syntax_and_change_boundaries() {
+        let r = runs(
+            "let x = 1;",
+            &[(0..3, SyntaxRole::Keyword), (8..9, SyntaxRole::Number)],
+            std::slice::from_ref(&(4..9)),
+        );
+        assert_eq!(
+            r,
+            vec![
+                Run {
+                    range: 0..3,
+                    role: Some(SyntaxRole::Keyword),
+                    changed: false
+                },
+                Run {
+                    range: 4..8,
+                    role: None,
+                    changed: true
+                },
+                Run {
+                    range: 8..9,
+                    role: Some(SyntaxRole::Number),
+                    changed: true
+                },
+            ]
+        );
+        // Out of range and mid-character ranges are ignored.
+        assert_eq!(
+            runs(
+                "é",
+                &[(0..1, SyntaxRole::Keyword)],
+                std::slice::from_ref(&(0..9))
+            ),
+            vec![]
+        );
+    }
+}

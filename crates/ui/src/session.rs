@@ -1,12 +1,17 @@
 //! Local review session: diff from a git checkout, fallback plan, persistence.
 //! No network and no agent: everything here works offline (MVP).
 
-use diff::{Hunk, HunkContext, HunkId, Lang, LineKind, ParsedFile};
+use diff::{Hunk, HunkContext, HunkId, Lang, Line, LineKind, ParsedFile};
+use shell::SyntaxRole;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+
+/// Changed-token byte ranges for each line of a hunk.
+pub type WordSpans = Vec<Vec<Range<usize>>>;
 
 pub struct StepInfo {
     pub title: String,
@@ -27,8 +32,14 @@ pub struct Session {
     pub key: String,
     /// The GitHub PR under review (`None` for local and demo reviews).
     pub pr: Option<git::PrDetail>,
+    /// The revision of the diff's old side (merge base, or `HEAD` for
+    /// uncommitted changes); `None` when there is no repository (demo).
+    pub base: Option<String>,
     files: RefCell<HashMap<String, Rc<Vec<String>>>>,
     parsed: RefCell<HashMap<String, Option<Rc<ParsedFile>>>>,
+    old_parsed: RefCell<HashMap<String, Option<Rc<ParsedFile>>>>,
+    /// Changed-token spans per hunk line (T-012), computed once per hunk.
+    words: RefCell<HashMap<usize, Rc<WordSpans>>>,
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -91,9 +102,15 @@ impl Session {
             .ok();
         let store = git_dir.and_then(|d| store::Store::open(d.join("review.sqlite")).ok());
         let key = store::pr_key("local", &repo_name, 0) + &format!("@{target}");
-        Ok(Self::from_hunks(
-            repo, repo_name, branch, target, hunks, store, key,
-        ))
+        let base = match target.split_once("...") {
+            Some((b, _)) => git(&repo, &["merge-base", b, "HEAD"]).ok(),
+            None => Some("HEAD".into()),
+        }
+        .map(|b| b.trim().to_string());
+        Ok(Self {
+            base,
+            ..Self::from_hunks(repo, repo_name, branch, target, hunks, store, key)
+        })
     }
 
     /// A GitHub PR checked out at `worktree` (its head), with `hunks` from
@@ -105,8 +122,20 @@ impl Session {
             store::Store::open(d.join("review.db")).ok()
         });
         let key = store::pr_key(&detail.pr.owner, &detail.pr.repo, detail.pr.number);
+        let base = git(
+            &worktree,
+            &[
+                "merge-base",
+                detail.base_sha.as_str(),
+                detail.head_sha.as_str(),
+            ],
+        )
+        .map(|b| b.trim().to_string())
+        .ok()
+        .or_else(|| Some(detail.base_sha.clone()));
         Self {
             pr: Some(detail.clone()),
+            base,
             ..Self::from_hunks(
                 worktree,
                 detail.pr.repo.clone(),
@@ -195,8 +224,11 @@ impl Session {
             store,
             key,
             pr: None,
+            base: None,
             files: Default::default(),
             parsed: Default::default(),
+            old_parsed: Default::default(),
+            words: Default::default(),
         }
     }
 
@@ -234,12 +266,70 @@ impl Session {
         parsed
     }
 
+    /// The old side of `path` (at `base`) parsed with tree-sitter (cached);
+    /// `None` for unsupported languages, new files and the demo.
+    pub fn old_parsed(&self, path: &str) -> Option<Rc<ParsedFile>> {
+        if let Some(cached) = self.old_parsed.borrow().get(path) {
+            return cached.clone();
+        }
+        let parsed = Lang::from_path(path).and_then(|lang| {
+            let base = self.base.as_deref()?;
+            let source = git(&self.repo, &["show", &format!("{base}:{path}")]).ok()?;
+            ParsedFile::parse(lang, &source).map(Rc::new)
+        });
+        self.old_parsed
+            .borrow_mut()
+            .insert(path.to_string(), parsed.clone());
+        parsed
+    }
+
+    /// Syntax spans of one diff line: deleted lines from the old file, the
+    /// rest from the new one. Empty when the parsed line differs from the
+    /// diff's text (a stale checkout) or the language is unsupported.
+    pub fn line_syntax(&self, path: &str, line: &Line) -> Vec<(Range<usize>, SyntaxRole)> {
+        let (file, no) = match line.kind {
+            LineKind::Del => (self.old_parsed(path), line.old_no),
+            _ => (self.parsed(path), line.new_no),
+        };
+        let (Some(file), Some(no)) = (file, no) else {
+            return Vec::new();
+        };
+        let Some(i) = (no as usize).checked_sub(1) else {
+            return Vec::new();
+        };
+        if file.line(i) != line.text {
+            return Vec::new();
+        }
+        file.highlights()
+            .get(i)
+            .map(|spans| spans.iter().map(|s| (s.start..s.end, s.role)).collect())
+            .unwrap_or_default()
+    }
+
+    /// Changed-token spans for each line of hunk `i` (cached).
+    pub fn word_spans(&self, i: usize) -> Rc<WordSpans> {
+        if let Some(cached) = self.words.borrow().get(&i) {
+            return cached.clone();
+        }
+        let h = &self.hunks[i];
+        let (old, new) = (self.old_parsed(&h.path), self.parsed(&h.path));
+        let spans: Rc<WordSpans> = Rc::new(
+            diff::intra_line_spans(h, old.as_deref(), new.as_deref())
+                .into_iter()
+                .map(|line| line.into_iter().map(|s| s.start..s.end).collect())
+                .collect(),
+        );
+        self.words.borrow_mut().insert(i, spans.clone());
+        spans
+    }
+
     /// Function context of hunk `i` (C.3a): extend to a near signature, or
-    /// show a scope row for a far one.
+    /// show a scope row for a far one. Deleted files use the old side.
     pub fn context(&self, i: usize) -> Option<HunkContext> {
         let h = &self.hunks[i];
         let file = self.parsed(&h.path);
-        diff::hunk_context(h, file.as_deref(), None)
+        let old = file.is_none().then(|| self.old_parsed(&h.path)).flatten();
+        diff::hunk_context(h, file.as_deref(), old.as_deref())
     }
 
     /// Signature of the innermost scope around `line` (1-based), trimmed.

@@ -1,40 +1,49 @@
-//! Hunk card rendering: dual gutters, change bar, word-level spans, cursor.
+//! File card rendering (T-031, C.3a): one card per file with the step's
+//! hunks stacked, gap rows between them, dual gutters, change bars,
+//! tree-sitter syntax and changed-token highlights, the cursor line.
 
 use crate::assets::Icon;
 use crate::components;
-use crate::syntax::{self, Seg, Tok};
-use diff::{FileStatus, Hunk, LineKind, diff_spans};
-use gpui::{FontWeight, HighlightStyle, Rgba, StyledText, div, prelude::*, px, rgb, rgba};
+use crate::rows::{CardModel, GAP_H, GapPlace, HEADER_H, LINE_H, Reveal, Row};
+use crate::session::Session;
+use diff::{FileStatus, LineKind};
+use gpui::{FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb, rgba};
+use shell::Theme;
 use shell::theme::scale;
-use shell::{SyntaxRole, Theme};
-use std::ops::Range;
 
 pub const MONO: &str = "Menlo";
+/// Width of one line-number gutter.
+const GUTTER_W: f32 = 36.;
+/// Opacity of revealed context lines (C.3a "rendered dimmer").
+const DIM: f32 = 0.55;
 
-/// Per-line word-level spans: Del/Add runs are paired positionally.
-fn word_spans(h: &Hunk) -> Vec<Vec<Range<usize>>> {
-    let mut out = vec![Vec::new(); h.lines.len()];
-    let mut i = 0;
-    while i < h.lines.len() {
-        if h.lines[i].kind != LineKind::Del {
-            i += 1;
-            continue;
-        }
-        let ds = i;
-        while i < h.lines.len() && h.lines[i].kind == LineKind::Del {
-            i += 1;
-        }
-        let as_ = i;
-        while i < h.lines.len() && h.lines[i].kind == LineKind::Add {
-            i += 1;
-        }
-        for k in 0..(as_ - ds).min(i - as_) {
-            let (o, n) = diff_spans(&h.lines[ds + k].text, &h.lines[as_ + k].text);
-            out[ds + k] = o.iter().map(|s| s.start..s.end).collect();
-            out[as_ + k] = n.iter().map(|s| s.start..s.end).collect();
-        }
-    }
-    out
+/// View state of one hunk of the step (indexed by its step index).
+pub struct HunkState<'a> {
+    /// Index into `Session::hunks`.
+    pub k: usize,
+    /// Enclosing scope signature for the header.
+    pub scope: String,
+    pub approved: bool,
+    /// Agent category ("Plumbing") while folded.
+    pub category: Option<&'a str>,
+    /// M4: how far the focus border has faded in (0..=1).
+    pub focus_mix: f32,
+    /// M5: the newest `above_new` / `below_new` revealed lines fade in to
+    /// their dimmed opacity with progress `reveal_p`.
+    pub above_new: usize,
+    pub below_new: usize,
+    pub reveal_p: f32,
+    /// M6: body height factor while collapsing into / out of "Looks good"
+    /// (1 = full card, 0 = header only). `None` = at rest.
+    pub body: Option<f32>,
+}
+
+/// Everything the cards of one step share.
+pub struct Ctx<'a> {
+    pub s: &'a Session,
+    pub hunks: &'a [HunkState<'a>],
+    /// Step-local hunk and line of the cursor; `None` while the step leaves.
+    pub cursor: Option<(usize, usize)>,
 }
 
 fn badge(s: FileStatus) -> &'static str {
@@ -44,46 +53,6 @@ fn badge(s: FileStatus) -> &'static str {
         FileStatus::Deleted => "D",
         FileStatus::Renamed => "R",
     }
-}
-
-/// Fixed row heights, so the view can place the cursor line exactly
-/// (cursor-follow scrolling and scroll anchoring).
-pub const HEADER_H: f32 = 40.;
-pub const GAP_H: f32 = 26.;
-pub const LINE_H: f32 = 20.;
-
-/// Everything a card needs besides the hunk itself.
-pub struct Card<'a> {
-    pub scope: &'a str,
-    pub focused: bool,
-    pub cursor: usize,
-    pub approved: bool,
-    /// Agent category ("Plumbing") when the hunk is collapsed by default.
-    pub category: Option<&'a str>,
-    /// Context lines revealed above the hunk (dimmed).
-    pub above: Vec<diff::Line>,
-    /// Lines still hidden above the hunk.
-    pub hidden_above: u32,
-    /// The enclosing function starts far above: show its signature as a
-    /// scope row with "read 20" / "all N lines" (C.3a).
-    pub scope_row: Option<diff::ScopeRow>,
-    /// Context lines revealed below the hunk (dimmed) and how many remain.
-    pub below: Vec<diff::Line>,
-    pub hidden_below: u32,
-    /// The hidden lines above/below sit between two hunks of the same file
-    /// ("N lines collapsed") rather than at the file's edge ("the file above").
-    pub gap_above: bool,
-    pub gap_below: bool,
-    /// Motion (MOTION.md): how far the focus border has faded in (0..=1).
-    pub focus_mix: f32,
-    /// M5: the first `n` lines of `above` / last `n` of `below` are new and
-    /// fade in to their dimmed opacity with progress `p`.
-    pub above_new: usize,
-    pub below_new: usize,
-    pub reveal_p: f32,
-    /// M6: body height factor while collapsing into / expanding out of the
-    /// "Looks good" row (1 = full card, 0 = header only). `None` = at rest.
-    pub body: Option<f32>,
 }
 
 /// Blend two RGBA colors (`0xRRGGBBAA`) by `t`.
@@ -97,49 +66,227 @@ fn mix_rgba(a: u32, b: u32, t: f32) -> u32 {
     (m(24) << 24) | (m(16) << 16) | (m(8) << 8) | m(0)
 }
 
-/// A gap row as in the videos: `↑ the file above [` or `⇕ 172 lines collapsed ]`.
-fn gap_row(t: &Theme, arrow: &str, text: String, key: &str) -> gpui::Div {
+/// The `..  ..` gutters of gap and scope rows.
+fn dots_gutter(t: &Theme) -> [gpui::Div; 2] {
+    [0, 1].map(|_| {
+        div()
+            .w(px(GUTTER_W))
+            .flex_none()
+            .text_right()
+            .font_family(MONO)
+            .text_sm()
+            .text_color(rgb(t.diff.faint))
+            .child("..")
+    })
+}
+
+/// `⌃ [ read file above`, `⇕ ] 172 lines collapsed`, `⌄ ] read file below` (v2-02).
+fn gap_row(t: &Theme, row: &Row, cursor_hunk: Option<usize>) -> gpui::Div {
+    let Row::Gap {
+        place,
+        hidden,
+        collapsed,
+        below,
+        ..
+    } = row
+    else {
+        return div();
+    };
+    let (glyph, key) = match place {
+        GapPlace::Top => ("⌃", "["),
+        GapPlace::Bottom => ("⌄", "]"),
+        // `[` grows the hunk below the gap when it has the cursor.
+        GapPlace::Between if below.is_some() && *below == cursor_hunk => ("⇕", "["),
+        GapPlace::Between => ("⇕", "]"),
+    };
+    let text = match place {
+        GapPlace::Top if !collapsed => "read file above".to_string(),
+        GapPlace::Bottom if !collapsed => "read file below".to_string(),
+        _ if *hidden == 1 => "1 line collapsed".to_string(),
+        _ => format!("{hidden} lines collapsed"),
+    };
     div()
         .h(px(GAP_H))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(12.))
-        .text_size(px(scale::text("md").0))
-        .text_color(rgb(t.diff.faint))
-        .child(arrow.to_string())
-        .child(text)
-        .child(components::keycap(t, key.to_string()))
+        .gap_2()
+        .pr_3()
+        .bg(rgb(t.diff.hunk_bg))
+        .children(dots_gutter(t))
+        .child(div().w(px(13.)).flex_none())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(scale::text("md").0))
+                .text_color(rgb(t.diff.faint))
+                .child(glyph)
+                .child(components::keycap(t, key))
+                .child(text),
+        )
 }
 
-fn tok_color(t: &Theme, k: Tok) -> Rgba {
-    let role = match k {
-        Tok::Keyword => SyntaxRole::Keyword,
-        Tok::String => SyntaxRole::String,
-        Tok::Number => SyntaxRole::Number,
-        Tok::Comment => SyntaxRole::Comment,
-        Tok::Type => SyntaxRole::TypeName,
+/// The enclosing function's signature with "read 20" / "all N lines" (C.3a).
+fn scope_row(t: &Theme, row: &diff::ScopeRow) -> gpui::Div {
+    div()
+        .h(px(GAP_H))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pr_3()
+        .bg(rgb(t.diff.hunk_bg))
+        .font_family(MONO)
+        .text_sm()
+        .children(dots_gutter(t))
+        .child(div().w(px(13.)).flex_none())
+        .child(div().text_color(rgb(t.diff.faint)).child("⌃"))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(rgb(t.diff.text))
+                .child(row.signature.clone()),
+        )
+        .child(components::hint(t, "[", &format!("read {}", row.read20())))
+        .child(components::hint(
+            t,
+            "{",
+            &format!("all {} lines", row.all()),
+        ))
+}
+
+/// One code line: gutters, change bar, marker, highlighted text.
+fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
+    let Row::Line {
+        hunk,
+        line,
+        body,
+        reveal,
+    } = row
+    else {
+        return div();
     };
-    rgb(t.syntax(role))
+    let st = &cx.hunks[*hunk];
+    let h = &cx.s.hunks[st.k];
+    let (line_bg, word_bg, bar, marker) = match line.kind {
+        LineKind::Del => (
+            Some(t.diff.del_bg),
+            t.diff.del_word_bg,
+            Some(t.diff.del_rail),
+            "−",
+        ),
+        LineKind::Add => (
+            Some(t.diff.add_bg),
+            t.diff.add_word_bg,
+            Some(t.diff.add_rail),
+            "+",
+        ),
+        LineKind::Context => (None, 0, None, " "),
+    };
+    let words = body
+        .map(|k| cx.s.word_spans(st.k)[k].clone())
+        .unwrap_or_default();
+    let syntax = cx.s.line_syntax(&h.path, line);
+    let highlights: Vec<_> = crate::rows::runs(&line.text, &syntax, &words)
+        .into_iter()
+        .map(|r| {
+            (
+                r.range,
+                HighlightStyle {
+                    color: r.role.map(|role| rgb(t.syntax(role)).into()),
+                    background_color: r.changed.then(|| rgb(word_bg).into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let at_cursor = body.is_some() && cx.cursor == Some((*hunk, body.unwrap_or(usize::MAX)));
+    let num = |n: Option<u32>| {
+        div()
+            .w(px(GUTTER_W))
+            .flex_none()
+            .text_right()
+            .text_color(rgb(if at_cursor {
+                t.colors.ink
+            } else {
+                t.diff.faint
+            }))
+            .child(n.map(|n| n.to_string()).unwrap_or_default())
+    };
+    let opacity = match reveal {
+        Some(Reveal::Above(rank)) if *rank < st.above_new => DIM * st.reveal_p,
+        Some(Reveal::Below(rank)) if *rank < st.below_new => DIM * st.reveal_p,
+        Some(_) => DIM,
+        None => 1.,
+    };
+    div()
+        .h(px(LINE_H))
+        .flex_none()
+        .flex()
+        .items_center()
+        .font_family(MONO)
+        .text_sm()
+        .gap_2()
+        .pr_3()
+        .when_some(line_bg, |d, c| d.bg(rgb(c)))
+        .when(at_cursor, |d| {
+            d.bg(rgba(components::with_alpha(t.colors.accent_border, 0x40)))
+        })
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .h_full()
+                .items_center()
+                .opacity(opacity)
+                .child(num(line.old_no))
+                .child(num(line.new_no)),
+        )
+        .child(
+            div()
+                .w(px(3.))
+                .flex_none()
+                .h_full()
+                .when_some(bar, |d, c| d.bg(rgb(c))),
+        )
+        .child(div().w(px(10.)).flex_none().child(marker))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(rgb(t.diff.text))
+                .opacity(opacity)
+                .child(StyledText::new(line.text.clone()).with_highlights(highlights)),
+        )
 }
 
-/// Render one hunk card (file-card header + gap separator + lines).
-pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
-    let (focused, approved) = (c.focused, c.approved);
-    let (dir, file) = h
+/// The card header: badge, path, scope or hunk count, and the hunk's state.
+fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
+    let (dir, file) = card
         .path
         .rsplit_once('/')
         .map(|(d, f)| (format!("{d}/"), f.to_string()))
-        .unwrap_or((String::new(), h.path.clone()));
-    let header = div()
+        .unwrap_or((String::new(), card.path.clone()));
+    let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
+    let focused = cx.cursor.is_some_and(|(h, _)| card.hunks.contains(&h));
+    let category = only.and_then(|s| s.category);
+    let approved = only.is_some_and(|s| s.approved);
+    div()
         .h(px(HEADER_H))
         .flex_none()
         .flex()
         .items_center()
         .gap_2()
         .px_3()
-        .when(c.category.is_some(), |d| {
+        .when(category.is_some(), |d| {
             d.child(div().text_color(rgb(t.colors.muted)).child("⌄"))
         })
         .child(
@@ -148,24 +295,31 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                 .rounded(px(4.))
                 .bg(rgba(t.colors.glass_hover))
                 .text_xs()
-                .child(badge(h.status)),
+                .child(badge(card.status)),
         )
         .child(
-            div().font_family(MONO).text_sm().child(
-                div()
-                    .flex()
-                    .child(div().text_color(rgb(t.colors.muted)).child(dir))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(file)),
-            ),
+            div()
+                .font_family(MONO)
+                .text_sm()
+                .flex()
+                .child(div().text_color(rgb(t.colors.muted)).child(dir))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(file)),
         )
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .text_xs()
                 .text_color(rgb(t.colors.muted))
-                .child(c.scope.to_string()),
+                .child(match only {
+                    Some(s) => s.scope.clone(),
+                    None => format!("{} hunks", card.hunks.len()),
+                }),
         )
-        .when_some(c.category, |d, cat| {
+        .when_some(category, |d, cat| {
             d.child(
                 div()
                     .flex()
@@ -183,7 +337,7 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                     .child("✓ Looks good"),
             )
         })
-        .when(!approved && focused && c.category.is_none(), |d| {
+        .when(!approved && focused && category.is_none(), |d| {
             d.child(
                 div()
                     .flex()
@@ -196,9 +350,17 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
                     .child(components::icon(Icon::Check, 13., t.colors.success))
                     .child(components::keycap(t, "L")),
             )
-        });
+        })
+}
 
-    let card = div()
+/// Render one file card.
+pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
+    let focus = card
+        .hunks
+        .iter()
+        .map(|&i| cx.hunks[i].focus_mix)
+        .fold(0., f32::max);
+    let shell = div()
         .flex()
         .flex_col()
         .min_w_0()
@@ -210,169 +372,31 @@ pub fn hunk_card(t: &Theme, h: &Hunk, c: &Card) -> gpui::Div {
         .border_color(rgba(mix_rgba(
             t.colors.hairline_strong,
             components::with_alpha(t.colors.accent_border, 0xff),
-            c.focus_mix,
+            focus,
         )))
-        .child(header);
-    if c.category.is_some() || (approved && c.body.is_none()) {
-        return card;
+        .child(header(t, card, cx));
+    let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
+    let folded = only.is_some_and(|s| s.category.is_some() || (s.approved && s.body.is_none()));
+    if folded {
+        return shell;
     }
-    let full_card = card;
-    let mut card = div().flex().flex_col();
-
-    // Gap separator: instant, dim, with the keys that reveal more.
-    if let Some(row) = &c.scope_row {
-        card = card.child(
+    let cursor_hunk = cx.cursor.map(|(h, _)| h);
+    let body = div()
+        .flex()
+        .flex_col()
+        .children(card.rows.iter().map(|row| match row {
+            Row::Gap { .. } => gap_row(t, row, cursor_hunk),
+            Row::Scope { row, .. } => scope_row(t, row),
+            Row::Line { .. } => line_row(t, cx, row),
+        }));
+    match only.and_then(|s| s.body) {
+        Some(f) => shell.child(
             div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pr_3()
-                .h(px(GAP_H))
-                .bg(rgb(t.diff.hunk_bg))
-                .text_color(rgb(t.diff.faint))
-                .child(div().w(px(36.)).text_right().text_sm().child(".."))
-                .child(div().w(px(36.)).text_right().text_sm().child(".."))
-                .child(div().w(px(3.)))
-                .child(components::icon(
-                    Icon::ChevronsUpDown,
-                    scale::ICON_SM,
-                    t.diff.faint,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .font_family(MONO)
-                        .text_sm()
-                        .text_color(rgb(t.diff.text))
-                        .child(row.signature.clone()),
-                )
-                .child(components::hint(t, "[", &format!("read {}", row.read20())))
-                .child(components::hint(
-                    t,
-                    "{",
-                    &format!("all {} lines", row.all()),
-                )),
-        );
-    } else if c.hidden_above > 0 {
-        card = card.child(if c.gap_above {
-            gap_row(t, "⇕", format!("{} lines collapsed", c.hidden_above), "[")
-        } else {
-            gap_row(t, "↑", "the file above".to_string(), "[")
-        });
-    }
-
-    let texts: Vec<&str> = c
-        .above
-        .iter()
-        .map(|l| l.text.as_str())
-        .chain(h.lines.iter().map(|l| l.text.as_str()))
-        .chain(c.below.iter().map(|l| l.text.as_str()))
-        .collect();
-    let syn = syntax::highlight_lines(&texts);
-    let words = word_spans(h);
-    let (del_bg, add_bg): (Rgba, Rgba) = (rgb(t.diff.del_bg), rgb(t.diff.add_bg));
-    let n_above = c.above.len();
-    for (i, l) in c
-        .above
-        .iter()
-        .chain(h.lines.iter())
-        .chain(c.below.iter())
-        .enumerate()
-    {
-        // Index into h.lines; None for revealed context above/below.
-        let hi = i.checked_sub(n_above).filter(|&k| k < h.lines.len());
-        let (line_bg, word_bg, bar) = match l.kind {
-            LineKind::Del => (Some(del_bg), rgb(t.diff.del_word_bg), Some(t.diff.del_rail)),
-            LineKind::Add => (Some(add_bg), rgb(t.diff.add_word_bg), Some(t.diff.add_rail)),
-            LineKind::Context => (None, rgba(0), None),
-        };
-        let marker = match l.kind {
-            LineKind::Del => "−",
-            LineKind::Add => "+",
-            LineKind::Context => " ",
-        };
-        let w: &[Range<usize>] = hi.map(|k| words[k].as_slice()).unwrap_or(&[]);
-        let hl = syntax::merge(l.text.len(), &syn[i], w)
-            .into_iter()
-            .map(|(r, Seg { tok, changed })| {
-                (
-                    r,
-                    HighlightStyle {
-                        color: tok.map(|k| tok_color(t, k).into()),
-                        background_color: changed.then(|| word_bg.into()),
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let num = |n: Option<u32>| {
-            div()
-                .w(px(36.))
-                .text_right()
-                .text_color(rgb(t.diff.faint))
-                .child(n.map(|n| n.to_string()).unwrap_or_default())
-        };
-        card = card.child(
-            div()
-                .h(px(LINE_H))
-                .flex_none()
-                .items_center()
-                .flex()
-                .font_family(MONO)
-                .text_sm()
-                .gap_2()
-                .pr_3()
-                .when_some(line_bg, |d, c| d.bg(c))
-                .when(focused && hi == Some(c.cursor), |d| {
-                    d.bg(rgba(components::with_alpha(t.colors.accent_border, 0x40)))
-                })
-                .child(num(l.old_no))
-                .child(num(l.new_no))
-                .child(div().w(px(3.)).h_full().when_some(bar, |d, c| d.bg(rgb(c))))
-                .child(div().w(px(10.)).child(marker))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_color(rgb(t.diff.text))
-                        .child(StyledText::new(l.text.clone()).with_highlights(hl)),
-                )
-                .when(l.dim, |d| {
-                    let fresh = i < c.above_new
-                        || (hi.is_none()
-                            && i >= n_above + h.lines.len() + c.below.len() - c.below_new);
-                    d.opacity(if fresh { 0.55 * c.reveal_p } else { 0.55 })
-                }),
-        );
-    }
-    if c.hidden_below > 0 {
-        card = card.child(if c.gap_below {
-            gap_row(t, "⇕", format!("{} lines collapsed", c.hidden_below), "]")
-        } else {
-            gap_row(t, "↓", "the file below".to_string(), "]")
-        });
-    }
-    let body_h = (c.above.len() + h.lines.len() + c.below.len()) as f32 * LINE_H
-        + if c.scope_row.is_some() || c.hidden_above > 0 {
-            GAP_H
-        } else {
-            0.
-        }
-        + if c.hidden_below > 0 { GAP_H } else { 0. };
-    match c.body {
-        Some(f) => full_card.child(
-            div()
-                .h(px(body_h * f))
+                .h(px(card.body_height() * f))
                 .overflow_hidden()
                 .opacity(f)
-                .child(card),
+                .child(body),
         ),
-        None => full_card.child(card),
+        None => shell.child(body),
     }
 }
