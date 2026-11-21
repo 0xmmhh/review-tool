@@ -240,11 +240,11 @@ pub fn merge_sections(sections: Vec<Vec<QueueItem>>) -> Vec<QueueItem> {
     merged
 }
 
-fn parse_json(json: &str) -> Result<serde_json::Value, GitError> {
+pub(crate) fn parse_json(json: &str) -> Result<serde_json::Value, GitError> {
     serde_json::from_str(json).map_err(|e| GitError::Parse(e.to_string()))
 }
 
-fn reject_graphql_errors(value: &serde_json::Value) -> Result<(), GitError> {
+pub(crate) fn reject_graphql_errors(value: &serde_json::Value) -> Result<(), GitError> {
     let first = value
         .get("errors")
         .and_then(serde_json::Value::as_array)
@@ -262,20 +262,23 @@ fn reject_graphql_errors(value: &serde_json::Value) -> Result<(), GitError> {
     }
 }
 
-fn lookup<'a>(mut value: &'a serde_json::Value, path: &[&str]) -> Option<&'a serde_json::Value> {
+pub(crate) fn lookup<'a>(
+    mut value: &'a serde_json::Value,
+    path: &[&str],
+) -> Option<&'a serde_json::Value> {
     for key in path {
         value = value.get(*key)?;
     }
     Some(value)
 }
 
-fn string_at(value: &serde_json::Value, path: &[&str]) -> Option<String> {
+pub(crate) fn string_at(value: &serde_json::Value, path: &[&str]) -> Option<String> {
     lookup(value, path)
         .and_then(serde_json::Value::as_str)
         .map(str::to_string)
 }
 
-fn required_string(
+pub(crate) fn required_string(
     value: &serde_json::Value,
     path: &[&str],
     what: &str,
