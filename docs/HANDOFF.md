@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-080/T-082). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-070). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -22,6 +22,7 @@ Source documents (in `../review-tool-handoff/`):
 - **Liked the translucent "liquid glass" window. Disliked the painted purple gradient.**
   - Default = blurred window + neutral tint. `REVIEW_GLASS_TINT=00..ff` tunes it; `REVIEW_BACKDROP=aurora` paints the video gradient.
   - Resolved 2026-11-27 (T-023): the desktop never showed through. gpui-component's `Root` painted an opaque theme background. It is now transparent (`main.rs`), so the blur shows. **The user likes the real glass** (2026-11-27). Keep it.
+- **Agent: omp** (`omp --mode acp`, user's choice 2026-11-27; opencode is installed but fails here). Override with `REVIEW_AGENT_CMD`. Planning runs automatically on PR open (user's choice); cache it per commit.
 - Uses **AeroSpace** (tiling WM): windows are resized/moved, often off-screen on another workspace. GitHub account: `0xmmhh` (PRs graftui#72, lazypihole#18).
 - **Never send synthetic keystrokes (osascript) while the user is using the Mac.** Keys go to the frontmost app (it happened once with YouTube in front). Prefer dev hooks + stderr logs (§5).
 - Workflow history: first Opus planned and DeepSeek implemented via cards and prompts (`../prompts/`). **Since T-005 Opus implements directly.** Don't write DeepSeek prompts unless asked.
@@ -42,7 +43,7 @@ Source documents (in `../review-tool-handoff/`):
 | `diff` | `parse_unified_diff`, `HunkId`, `lang` (tree-sitter `ParsedFile`, highlights, line tokens), `scope` (`enclosing_scope`), `context` (`hunk_context`: near → inline, far → `ScopeRow`), `expand` (gaps, `change_starts`), `intraline` (token pairing spans, **not yet used by the UI**), `rematch` (D7 approvals follow shifted hunks) |
 | `git` | `Runner`/`SystemRunner`/`FakeRunner`, `LocalGit` (`ensure_pr`, `pr_diff`, `file_at`), `FileCache`, `GithubRest` via `gh` (`queue`, `pr_detail`, checks, submit), `cache` (`JsonCache`, `load_then_refresh`) |
 | `store` | rusqlite: approvals (+content_key), seen lines, drafts, cursor, plan cache |
-| `agent` | plan types + `fallback_plan` (one step per file); ACP is a stub |
+| `agent` | plan types + `fallback_plan`; `acp::AcpClient` (JSON-RPC over stdio, streaming `Update`s, permission policy, `login_path`) |
 | `ui` | the `review` binary (see below) |
 
 ### `ui` modules

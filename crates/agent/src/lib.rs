@@ -3,6 +3,8 @@
 //! Pure logic + types, no GPUI. The [`AgentTransport`] trait is the seam;
 //! [`AcpTransport`] is the ACP-backed implementation (spawns `agent_cmd`).
 
+pub mod acp;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
