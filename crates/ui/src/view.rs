@@ -637,6 +637,23 @@ impl AppView {
                     if std::mem::take(&mut view.conv_refresh) {
                         view.load_conversation(cx);
                     }
+                    // REVIEW_HOLD="j:60" presses `j` 60 times at key-repeat
+                    // pace (33 ms), like a held key (dev; with REVIEW_PROFILE).
+                    if let Ok(hold) = std::env::var("REVIEW_HOLD")
+                        && let Some((key, n)) = hold.split_once(':')
+                        && let Ok(n) = n.parse::<usize>()
+                    {
+                        let key = key.to_string();
+                        cx.spawn(async move |this, cx| {
+                            for _ in 0..n {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(33))
+                                    .await;
+                                let _ = this.update(cx, |view, cx| view.replay_keys(&key, cx));
+                            }
+                        })
+                        .detach();
+                    }
                     // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
                     // (dev; `\n` is Enter).
                     if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
@@ -2698,13 +2715,23 @@ impl AppView {
     }
 
     /// Content-space top of the cursor line inside the focused card.
+    /// Top of the cursor line in the diff column's content (unscrolled) px.
     fn cursor_line_top(&self) -> Option<f32> {
         let cards = self.card_models(self.nav.step);
         let (c, y) = rows::cursor_offset(&cards, self.hunk_cur, self.line_cur)?;
+        // A collapsed hunk is drawn as its header only: the cursor is the card.
+        let collapsed = self.step_hunks().get(self.hunk_cur).is_some_and(|&k| {
+            self.collapsed(k) && !self.fx.collapse.contains_key(&self.s.hunks[k].id)
+        });
+        Some(self.card_top(c)? + if collapsed { 0. } else { y })
+    }
+
+    /// A card's top in content px. GPUI records child bounds before the
+    /// scroll offset is applied, so they must not be shifted by it again
+    /// (doing so ran the view ahead of a held `j`, FIX-002).
+    fn card_top(&self, c: usize) -> Option<f32> {
         let card = self.scroll.bounds_for_item(c)?;
-        let viewport = self.scroll.bounds();
-        let offset = f32::from(self.scroll.offset().y);
-        Some(f32::from(card.top() - viewport.top()) - offset + y)
+        Some(f32::from(card.top() - self.scroll.bounds().top()))
     }
 
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
@@ -2725,6 +2752,34 @@ impl AppView {
             }
         }
         let scrolling = self.smooth.tick(&self.scroll, now);
+        if std::env::var_os("REVIEW_PROFILE").is_some()
+            && let Some(line_top) = self.cursor_line_top()
+        {
+            let offset = f32::from(self.scroll.offset().y);
+            let cards = self.card_models(self.nav.step);
+            let viewport = self.scroll.bounds();
+            let layout: Vec<String> = (0..cards.len())
+                .filter_map(|c| {
+                    let b = self.scroll.bounds_for_item(c)?;
+                    Some(format!(
+                        "{}:{:.0}+{:.0}/{:.0}",
+                        c,
+                        f32::from(b.top() - viewport.top()),
+                        f32::from(b.size.height),
+                        rows::HEADER_H + cards[c].body_height()
+                    ))
+                })
+                .collect();
+            eprintln!("review: cards {}", layout.join(" "));
+            eprintln!(
+                "review: follow line={} cursor_y={:.0} offset={:.0} heading={:.0} view_h={:.0}",
+                self.line_cur,
+                line_top + offset,
+                offset,
+                self.smooth.heading(&self.scroll),
+                f32::from(self.scroll.bounds().size.height)
+            );
+        }
         if scrolling || self.fx.active(now) {
             window.request_animation_frame();
         }
