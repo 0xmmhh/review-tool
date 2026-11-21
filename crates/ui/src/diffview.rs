@@ -26,8 +26,10 @@ pub struct HunkState<'a> {
     /// Enclosing scope signature for the header.
     pub scope: String,
     pub approved: bool,
-    /// Agent category ("Plumbing") while folded.
+    /// Agent category ("Plumbing"), folded by default.
     pub category: Option<&'a str>,
+    /// Shown as its one-line header (approved or categorised, not unfolded).
+    pub collapsed: bool,
     /// M4: how far the focus border has faded in (0..=1).
     pub focus_mix: f32,
     /// M5: the newest `above_new` / `below_new` revealed lines fade in to
@@ -294,7 +296,23 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         )
 }
 
-/// The card header: badge, path, scope or hunk count, and the hunk's state.
+/// A key chip next to its icon; unfocused hunks show the icon only (C.3).
+fn action(t: &Theme, icon: Icon, color: u32, key: &str, focused: bool, tint: bool) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(8.))
+        .when(tint, |d| d.bg(rgba(components::with_alpha(color, 0x40))))
+        .child(components::icon(icon, 13., color))
+        .when(focused, |d| d.child(components::keycap(t, key.to_string())))
+}
+
+/// The card header: badge, path, scope or hunk count, and the hunk's state
+/// (v1-03, v1-07): a folded category row, the approved "Looks good" row,
+/// or the comment/approve actions.
 fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
     let (dir, file) = card
         .path
@@ -303,8 +321,11 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .unwrap_or((String::new(), card.path.clone()));
     let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
     let focused = cx.cursor.is_some_and(|(h, _)| card.hunks.contains(&h));
-    let category = only.and_then(|s| s.category);
     let approved = only.is_some_and(|s| s.approved);
+    let collapsed = only.is_some_and(|s| s.collapsed);
+    let category = only
+        .filter(|s| s.collapsed && !s.approved)
+        .and_then(|s| s.category);
     div()
         .h(px(HEADER_H))
         .flex_none()
@@ -312,6 +333,9 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .items_center()
         .gap_2()
         .px_3()
+        .when(approved && collapsed, |d| {
+            d.child(components::icon(Icon::CircleCheck, 16., t.colors.success))
+        })
         .when(category.is_some(), |d| {
             d.child(div().text_color(rgb(t.colors.muted)).child("⌄"))
         })
@@ -349,33 +373,31 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
             d.child(
                 div()
                     .flex()
+                    .items_center()
                     .gap_2()
                     .text_xs()
                     .text_color(rgb(t.colors.muted))
                     .child(cat.to_string())
-                    .child("space unfold"),
+                    .child(components::keycap(t, "space"))
+                    .child("unfold"),
             )
         })
         .when(approved, |d| {
-            d.child(
-                div()
-                    .text_color(rgb(t.colors.success))
-                    .child("✓ Looks good"),
-            )
+            d.child(div().text_color(rgb(t.colors.success)).child("Looks good"))
+                .child(action(t, Icon::Undo2, t.colors.muted, "U", focused, false))
         })
-        .when(!approved && focused && category.is_none(), |d| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(8.))
-                    .bg(rgba(components::with_alpha(t.colors.success, 0x40)))
-                    .child(components::icon(Icon::Check, 13., t.colors.success))
-                    .child(components::keycap(t, "L")),
-            )
+        .when(!approved, |d| {
+            d.when(!collapsed, |d| {
+                d.child(action(
+                    t,
+                    Icon::MessageSquare,
+                    t.colors.muted,
+                    "M",
+                    focused,
+                    false,
+                ))
+            })
+            .child(action(t, Icon::Check, t.colors.success, "L", focused, true))
         })
 }
 
@@ -402,7 +424,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         )))
         .child(header(t, card, cx));
     let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
-    let folded = only.is_some_and(|s| s.category.is_some() || (s.approved && s.body.is_none()));
+    let folded = only.is_some_and(|s| s.collapsed && s.body.is_none());
     if folded {
         return shell;
     }

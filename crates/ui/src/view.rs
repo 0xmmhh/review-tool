@@ -78,6 +78,9 @@ pub struct AppView {
     toast: Option<(String, Instant)>,
 }
 
+/// Opacity of the cards after the focused one.
+const AFTER_FOCUS: f32 = 0.45;
+
 /// How long a toast stays up.
 const TOAST: Duration = Duration::from_millis(1600);
 
@@ -240,7 +243,11 @@ impl AppView {
                 continue;
             }
             let ch = if ctrl { c.to_ascii_lowercase() } else { c }.to_string();
-            let name = if c == '\n' { "enter" } else { ch.as_str() };
+            let name = match c {
+                '\n' => "enter",
+                ' ' => "space",
+                _ => ch.as_str(),
+            };
             let key = Key::from_platform(name, Some(&ch), ctrl, false, false, false);
             ctrl = false;
             if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
@@ -662,9 +669,7 @@ impl AppView {
             }
             KeyAction::GoBottom => {
                 self.hunk_cur = self.step_hunks().len().saturating_sub(1);
-                self.line_cur = self
-                    .current_hunk()
-                    .map_or(0, |h| h.lines.len().saturating_sub(1));
+                self.line_cur = self.stops(self.hunk_cur).saturating_sub(1);
             }
             KeyAction::ToggleFold => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone())
@@ -672,6 +677,9 @@ impl AppView {
                 {
                     self.unfolded.insert(id);
                 }
+                self.line_cur = self
+                    .line_cur
+                    .min(self.stops(self.hunk_cur).saturating_sub(1));
             }
             KeyAction::MoveDown => self.move_cursor(1),
             KeyAction::MoveUp => self.move_cursor(-1),
@@ -830,17 +838,29 @@ impl AppView {
     }
 
     /// j/k walk lines inside a hunk, then spill into the neighbouring hunk of the step.
+    /// Cursor stops in the step's hunk `i`: its lines, or one for a
+    /// collapsed hunk (its header row).
+    fn stops(&self, i: usize) -> usize {
+        self.step_hunks().get(i).map_or(0, |&k| {
+            if self.collapsed(k) {
+                1
+            } else {
+                self.s.hunks[k].lines.len()
+            }
+        })
+    }
+
     fn move_cursor(&mut self, d: isize) {
-        let Some(h) = self.current_hunk() else { return };
-        let n = h.lines.len();
+        if self.current_hunk().is_none() {
+            return;
+        }
+        let n = self.stops(self.hunk_cur);
         let next = self.line_cur as isize + d;
         if next >= 0 && (next as usize) < n {
             self.line_cur = next as usize;
         } else if next < 0 && self.hunk_cur > 0 {
             self.hunk_cur -= 1;
-            self.line_cur = self
-                .current_hunk()
-                .map_or(0, |h| h.lines.len().saturating_sub(1));
+            self.line_cur = self.stops(self.hunk_cur).saturating_sub(1);
         } else if next >= n as isize && self.hunk_cur + 1 < self.step_hunks().len() {
             self.hunk_cur += 1;
             self.line_cur = 0;
@@ -854,6 +874,7 @@ impl AppView {
         // Already "Looks good": no second collapse (it replayed the M6
         // animation, so the card flashed open and shut).
         if self.approved.insert(id.clone()) {
+            self.unfolded.remove(&id);
             self.s.set_approved(&id, true);
             self.fx.collapse.insert(id, (true, Instant::now()));
         }
@@ -1883,16 +1904,18 @@ impl AppView {
                     },
                     solo: self.approved.contains(&h.id)
                         || self.fx.collapse.contains_key(&h.id)
-                        || self.folded(k),
+                        || self.collapsed(k),
                 }
             })
             .collect();
         rows::build(&sections)
     }
 
-    /// A hunk the agent filed under a category and the user has not unfolded.
-    fn folded(&self, k: usize) -> bool {
-        self.s.category(k).is_some() && !self.unfolded.contains(&self.s.hunks[k].id)
+    /// A hunk shown as its one-line header: approved, or filed under a
+    /// category by the agent, and not unfolded with `space` (T-033).
+    fn collapsed(&self, k: usize) -> bool {
+        let id = &self.s.hunks[k].id;
+        (self.approved.contains(id) || self.s.category(k).is_some()) && !self.unfolded.contains(id)
     }
 
     /// The file cards of `step`; `cur` is the focused hunk (None while the
@@ -1924,7 +1947,8 @@ impl AppView {
                     k,
                     scope: self.s.scope(&h.path, h.new.start),
                     approved: self.approved.contains(&h.id),
-                    category: self.s.category(k).filter(|_| self.folded(k)),
+                    category: self.s.category(k),
+                    collapsed: self.collapsed(k),
                     focus_mix: match self.fx.focus {
                         Some((prev, start)) => {
                             let p = eased(start, motion::dur::MICRO, now);
@@ -1957,13 +1981,22 @@ impl AppView {
                 .filter(|_| cur.is_some())
                 .map(|a| (a, (self.hunk_cur, self.line_cur))),
         };
-        self.card_models(step)
+        let cards = self.card_models(step);
+        // Cards after the focused one recede (C.3 "blurred and dimmed"; GPUI
+        // has no element blur, so opacity stands in for it).
+        let focus_card = cards
             .iter()
-            .map(|card| {
+            .position(|c| c.hunks.contains(&cur_i))
+            .unwrap_or(usize::MAX);
+        cards
+            .iter()
+            .enumerate()
+            .map(|(c, card)| {
+                let dim = if c > focus_card { AFTER_FOCUS } else { 1. };
                 div()
                     .relative()
                     .top(px((1. - enter) * 48.))
-                    .opacity(enter)
+                    .opacity(enter * dim)
                     .child(diffview::file_card(t, card, &cx))
             })
             .collect()
