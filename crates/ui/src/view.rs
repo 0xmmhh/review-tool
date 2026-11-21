@@ -498,7 +498,13 @@ impl AppView {
             let b = self.verdict_scroll.bounds();
             let kids: Vec<String> = (0..4)
                 .filter_map(|i| self.verdict_scroll.bounds_for_item(i))
-                .map(|c| format!("{:.0}+{:.0}", f32::from(c.top() - b.top()), f32::from(c.size.height)))
+                .map(|c| {
+                    format!(
+                        "{:.0}+{:.0}",
+                        f32::from(c.top() - b.top()),
+                        f32::from(c.size.height)
+                    )
+                })
                 .collect();
             eprintln!(
                 "review: verdict scroll h={:.0} max={max:.0} children={kids:?}",
