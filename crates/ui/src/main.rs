@@ -23,6 +23,13 @@ fn main() {
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
+        // Text fields (the reply composer) in the dark variant, like the app.
+        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+        // gpui-component's Root paints the theme background under the whole
+        // app, which hid the window's blur. Clear it: `chrome` owns the backdrop.
+        let root_bg = &mut gpui_component::Theme::global_mut(cx).tokens.background;
+        root_bg.color = gpui::transparent_black();
+        root_bg.background = gpui::transparent_black().into();
         // Dark vibrant glass behind the window, as in the videos, whatever the
         // system appearance is.
         cx.set_window_appearance(Some(gpui::WindowAppearance::VibrantDark));
