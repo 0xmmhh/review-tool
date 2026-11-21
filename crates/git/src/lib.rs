@@ -768,7 +768,13 @@ impl<R: Runner> GithubRest<R> {
     }
 
     /// Post one inline comment immediately ("Comment now" path).
-    pub fn post_inline_comment(&self, pr: &PrRef, comment: &ReviewComment) -> Result<(), GitError> {
+    /// GitHub requires the commit the line belongs to (`commit_id`): the head.
+    pub fn post_inline_comment(
+        &self,
+        pr: &PrRef,
+        commit_id: &str,
+        comment: &ReviewComment,
+    ) -> Result<(), GitError> {
         let endpoint = format!(
             "repos/{}/{}/pulls/{}/comments",
             pr.owner, pr.repo, pr.number
@@ -777,9 +783,11 @@ impl<R: Runner> GithubRest<R> {
         let path = format!("path={}", comment.path);
         let line = format!("line={}", comment.line);
         let side = format!("side={}", comment.side.gh_name());
+        let commit = format!("commit_id={commit_id}");
         self.api(
             endpoint.as_str(),
             &[
+                ("-f", commit.as_str()),
                 ("-f", body.as_str()),
                 ("-f", path.as_str()),
                 ("-F", line.as_str()),
@@ -846,6 +854,36 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
     use crate::testing::FailingRunner;
+
+    #[test]
+    fn comment_now_posts_on_the_head_commit() {
+        let gh = GithubRest::new(FakeRunner::new().with(
+            "gh",
+            &[
+                "api",
+                "repos/octo/hunk/pulls/1013/comments",
+                "-f",
+                "commit_id=abc",
+                "-f",
+                "body=why two locks?",
+                "-f",
+                "path=src/a.rs",
+                "-F",
+                "line=84",
+                "-f",
+                "side=LEFT",
+            ],
+            "{}",
+        ));
+        let c = ReviewComment {
+            path: "src/a.rs".into(),
+            side: Side::Old,
+            line: 84,
+            body: "why two locks?".into(),
+        };
+        gh.post_inline_comment(&pr(), "abc", &c).unwrap();
+        assert_eq!(gh.runner.calls.borrow().len(), 1);
+    }
 
     #[test]
     fn checks_ask_gh_for_the_head_sha_then_its_check_runs() {
