@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-070** (ACP agent client), then T-071–T-073.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-071** (agent plan on PR open), then T-072, T-073.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -65,7 +65,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low | done (Opus) |
 | T-061 | Step header card + step navigation | M6 | T-060 | low | done (Opus) |
 | T-062 | Conversation tab UI | M6 | T-023, T-060 | medium | done (Opus, see T-023.md) |
-| T-070 | ACP client thread (`spawn_agent`) | M7 | T-001 | high |
+| T-070 | ACP client thread (`spawn_agent`) | M7 | T-001 | high | done (Opus) |
 | T-071 | Plan prompt, validation, repair, cache | M7 | T-070 | high |
 | T-072 | Inline agent notes | M7 | T-033, T-071 | low |
 | T-073 | Ask panel: dock, context chip, streaming answer, tool log | M7 | T-070, T-032 | medium |
