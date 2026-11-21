@@ -856,7 +856,11 @@ mod tests {
     fn notes_anchor_to_file_lines_or_to_positions_in_the_hunk() {
         let s = Session::demo();
         let h = &s.hunks[0];
-        let k = h.lines.iter().position(|l| l.kind == LineKind::Add).unwrap();
+        let k = h
+            .lines
+            .iter()
+            .position(|l| l.kind == LineKind::Add)
+            .unwrap();
         let note = |side: &str, number: u32| agent::Note {
             hunk_id: h.id.0.clone(),
             line: agent::NoteLine {
