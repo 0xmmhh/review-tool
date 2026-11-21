@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-023 + T-062** (Conversation tab), then T-041/T-081.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-041 + T-081** (seen lines + Verdict screen), then T-080/T-082.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -53,7 +53,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-014 | Function-context rule on real files (`hunk_context`) + `fffExtension` fixture | M2 | T-011 | high | done (Opus) |
 | T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium | done (Opus) |
 | T-022 | Disk cache for queue/detail JSON + background refresh contract | M1 | T-020 | low | done (Opus) |
-| T-023 | Conversation timeline + reply | M1 | T-020 | medium |
+| T-023 | Conversation timeline + reply | M1 | T-020 | medium | done (Opus, with T-062) |
 | T-030 | Open a GitHub PR for review (checkout, diff, PR session) | M3 | T-012, T-014, T-015 | high | done (Opus) |
 | T-031 | Diff row renderer over `model::Row` with `list()` virtualization | M3 | T-030, T-004, T-005 | high | done (Opus; virtualization moved to T-092) |
 | T-032 | Cursor, visual line mode, yank in UI | M3 | T-031, T-006 | medium | done (Opus) |
@@ -64,7 +64,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium | done (Opus; bar wired in T-030) |
 | T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low | done (Opus) |
 | T-061 | Step header card + step navigation | M6 | T-060 | low | done (Opus) |
-| T-062 | Conversation tab UI | M6 | T-023, T-060 | medium |
+| T-062 | Conversation tab UI | M6 | T-023, T-060 | medium | done (Opus, see T-023.md) |
 | T-070 | ACP client thread (`spawn_agent`) | M7 | T-001 | high |
 | T-071 | Plan prompt, validation, repair, cache | M7 | T-070 | high |
 | T-072 | Inline agent notes | M7 | T-033, T-071 | low |
