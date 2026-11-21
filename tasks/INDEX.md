@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-060** (sidebar with real PR data), then T-031 (new diff renderer).
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-031** (new diff renderer), then T-032.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -62,7 +62,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-041 | Seen-line tracking + coverage | M4 | T-031 | medium |
 | T-050 | Review queue screen with real GitHub PRs | M5 | T-005, T-020, T-022 | low | done (Opus) |
 | T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium | done (Opus; bar wired in T-030) |
-| T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low |
+| T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low | done (Opus) |
 | T-061 | Step header card + step navigation | M6 | T-060 | low |
 | T-062 | Conversation tab UI | M6 | T-023, T-060 | medium |
 | T-070 | ACP client thread (`spawn_agent`) | M7 | T-001 | high |

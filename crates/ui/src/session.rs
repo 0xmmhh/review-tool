@@ -25,6 +25,8 @@ pub struct Session {
     pub steps: Vec<StepInfo>,
     pub store: Option<store::Store>,
     pub key: String,
+    /// The GitHub PR under review (`None` for local and demo reviews).
+    pub pr: Option<git::PrDetail>,
     files: RefCell<HashMap<String, Rc<Vec<String>>>>,
     parsed: RefCell<HashMap<String, Option<Rc<ParsedFile>>>>,
 }
@@ -103,15 +105,18 @@ impl Session {
             store::Store::open(d.join("review.db")).ok()
         });
         let key = store::pr_key(&detail.pr.owner, &detail.pr.repo, detail.pr.number);
-        Self::from_hunks(
-            worktree,
-            detail.pr.repo.clone(),
-            detail.title.clone(),
-            format!("{} ← {}", detail.base_ref, detail.head_ref),
-            hunks,
-            store,
-            key,
-        )
+        Self {
+            pr: Some(detail.clone()),
+            ..Self::from_hunks(
+                worktree,
+                detail.pr.repo.clone(),
+                detail.title.clone(),
+                format!("{} ← {}", detail.base_ref, detail.head_ref),
+                hunks,
+                store,
+                key,
+            )
+        }
     }
 
     /// No local review (started outside a repo, or with nothing changed).
@@ -189,6 +194,7 @@ impl Session {
             steps,
             store,
             key,
+            pr: None,
             files: Default::default(),
             parsed: Default::default(),
         }

@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-030). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-060). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -28,7 +28,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ## 3. Repo and conventions
 - Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`).
-- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (173 tests now).
+- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (175 tests now).
 - One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Per task, write `tasks/T-xxx.md` (what was done + how it was verified), plus `T-xxx.review.md` when there are findings. Update `tasks/INDEX.md` status to `done (Opus)`. Save a screenshot `tasks/T-xxx-*.png` for UI work.
 - **Toolchain:** no Xcode, only Command Line Tools. GPUI must use `features = ["runtime_shaders"]` (already set).
@@ -74,7 +74,7 @@ Source documents (in `../review-tool-handoff/`):
 **UI:**
 - T-003/004/005/006: GPUI, components, keymap, `?`.
 - T-100: video look. T-101/102: motion engine + focus/expand/approve/step-change motions.
-- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review.
+- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip.
 
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
@@ -84,6 +84,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   - `REVIEW_START=workspace`: skip to the local review.
   - `REVIEW_KEYS="jjl?"`: replay keys at start.
   - `REVIEW_OPEN=owner/repo#N` + `REVIEW_AUTOSTART=1`: open a PR and start its review.
+  - `REVIEW_KEYS_AFTER_START='^J^Jd\n'`: replay keys once the autostarted review began (`^j` = ctrl-j, `\n` = Enter); logs `review: after keys screen=… step=…`.
   - stderr logs `review: prepared …` / `review: reviewing …`.
 - **Screenshot of the window:**
   ```sh
@@ -105,11 +106,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 ## 6. The plan (do in this order; each line = one task/branch)
 
 ### A. Real data (current priority)
-1. **T-060: sidebar with real PR data** (v1-03, PROMPT §3.C items 1–7).
-   - Meta row `#72 · Open · (avatar) author`. The description card shows a 2-line excerpt of the body + "Read the description `D`". `d` returns to the description screen; `Enter` there goes back to the workspace at the same step.
-   - `Conversation N` count from `PrDetail.comments`. `Queue · N` = real count.
-   - Local reviews keep the current "Local" badge.
-   - Accept: screenshot of graftui#72 in the workspace; `d` → description → `Enter` → same step.
+1. ~~T-060~~ done.
 2. **T-031: new diff renderer** (the core of the product; PROMPT C.3a, v2-02…v2-07).
    - **One card per file** with all the step's hunks of that file stacked, separated by gap rows `⇕ N lines collapsed ]`. Top row `↑ [ read file above`, bottom row `the file below`.
    - Syntax via tree-sitter `ParsedFile::highlights` + `Theme::syntax(role)`, replacing `syntax.rs`.
