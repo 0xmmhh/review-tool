@@ -96,7 +96,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   ```sh
   B=$(osascript -e 'tell application "System Events" to tell (first process whose name is "review") to get {position, size} of window 1' | tr -d ' '); screencapture -x -R"$B" out.png
   ```
-  Under AeroSpace the window may be off-screen. Then capture it by id without moving it: `W=$(aerospace list-windows --all | awk -F'|' '$2 ~ /review/ {gsub(/ /,"",$1); print $1}'); screencapture -x -o -l$W out.png`. Then the capture shows whatever covers that area. **Check the image before trusting it.**
+  Under AeroSpace the window may be off-screen; then a region capture shows whatever covers that area. **Check the image before trusting it.** Better: capture the window by id, which works off-screen and moves nothing: `W=$(aerospace list-windows --all | awk -F'|' '$2 ~ /review/ {gsub(/ /,"",$1); print $1}'); screencapture -x -o -l$W out.png`.
 - **Motion:** record the window with `screencapture -v -V 4 -R"$B" rec.mov` while sending keys. Tile the frames with
   ```sh
   ffmpeg -i rec.mov -vf "select='between(n,A,B)',scale=480:-1,tile=6x3" -fps_mode passthrough -frames:v 1 out.png
