@@ -12,6 +12,9 @@ use shell::Theme;
 use shell::theme::scale;
 
 pub const MONO: &str = "Menlo";
+
+// The comment composer's buttons (handled by the view, T-080).
+gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 /// Opacity of revealed context lines (C.3a "rendered dimmer").
@@ -50,6 +53,10 @@ pub struct Ctx<'a> {
     pub cursor: Option<(usize, usize)>,
     /// Visual line mode: the anchor and the cursor (T-032).
     pub selection: Option<(crate::yank::Pos, crate::yank::Pos)>,
+    /// The inline comment composer's text field, when open (T-080).
+    pub composer: Option<&'a gpui::Entity<gpui_component::input::TextareaState>>,
+    /// "Comment now" posts at once: only for GitHub PRs.
+    pub can_post: bool,
 }
 
 fn badge(s: FileStatus) -> &'static str {
@@ -310,6 +317,114 @@ fn action(t: &Theme, icon: Icon, color: u32, key: &str, focused: bool, tint: boo
         .when(focused, |d| d.child(components::keycap(t, key.to_string())))
 }
 
+/// The inline comment composer under the cursor line (C.5, v1-05).
+fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
+    let button = |id: &'static str, kind, label: &str, key: Option<&str>| {
+        components::button(t, id, kind, None, label, key)
+    };
+    div()
+        .h(px(crate::rows::COMPOSER_H))
+        .flex_none()
+        .px(px(14.))
+        .py(px(10.))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
+                .p(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(
+                    cx.composer
+                        .map(|c| gpui_component::input::Textarea::new(c).h(px(64.))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.faint))
+                                .child("Held until you give the verdict"),
+                        )
+                        .child(
+                            button(
+                                "comment-cancel",
+                                components::ButtonKind::Ghost,
+                                "Cancel",
+                                Some("esc"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(CancelComment), cx)),
+                        )
+                        .when(cx.can_post, |d| {
+                            d.child(
+                                button(
+                                    "comment-now",
+                                    components::ButtonKind::Ghost,
+                                    "Comment now",
+                                    None,
+                                )
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(CommentNow), cx)),
+                            )
+                        })
+                        .child(
+                            button(
+                                "comment-add",
+                                components::ButtonKind::Primary,
+                                "Add to review",
+                                Some("⌘↵"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(AddToReview), cx)),
+                        ),
+                ),
+        )
+}
+
+/// A comment held for the review, under its line.
+fn draft_row(t: &Theme, text: &str) -> gpui::Div {
+    div()
+        .h(px(crate::rows::DRAFT_H))
+        .flex_none()
+        .px(px(14.))
+        .py(px(6.))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(10.))
+                .bg(rgba(components::with_alpha(t.colors.brand, 0x1c)))
+                .border_l_2()
+                .border_color(rgb(t.colors.brand))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(components::icon(Icon::MessageSquare, 15., t.colors.brand))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(15.))
+                        .child(text.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(t.colors.faint))
+                        .child("in your review"),
+                ),
+        )
+}
+
 /// The card header: badge, path, scope or hunk count, and the hunk's state
 /// (v1-03, v1-07): a folded category row, the approved "Looks good" row,
 /// or the comment/approve actions.
@@ -436,6 +551,8 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
             Row::Gap { .. } => gap_row(t, row, cursor_hunk),
             Row::Scope { row, .. } => scope_row(t, row),
             Row::Line { .. } => line_row(t, cx, row),
+            Row::Composer { .. } => composer_row(t, cx),
+            Row::Draft { text, .. } => draft_row(t, text),
         }));
     match only.and_then(|s| s.body) {
         Some(f) => shell.child(

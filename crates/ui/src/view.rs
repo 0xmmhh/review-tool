@@ -89,6 +89,14 @@ pub struct AppView {
     /// `Some(None)` back to the app; plus clear the reply composer.
     focus_field: Option<Option<Field>>,
     clear_reply: bool,
+    /// The inline comment composer's field and where it is open:
+    /// (step, step-local hunk, line) (T-080).
+    comment_field: Option<gpui::Entity<TextareaState>>,
+    composer_at: Option<(usize, usize, usize)>,
+    clear_comment: bool,
+    /// A review is being submitted (T-082); clear its text once done.
+    submitting: bool,
+    clear_verdict: bool,
     /// CI check runs of the PR under review (T-081), or the fetch error.
     checks: Option<(PrRef, Result<Vec<git::CheckRun>, String>)>,
     verdict_scroll: ScrollHandle,
@@ -116,7 +124,15 @@ enum Field {
     Reply,
     /// The Verdict tab's text to the author.
     Verdict,
+    /// The inline comment composer under a diff line (T-080).
+    Comment,
 }
+
+// The Verdict's submit buttons (T-082).
+gpui::actions!(
+    verdict,
+    [SubmitApprove, SubmitRequestChanges, SubmitComment]
+);
 
 /// Opacity of the cards after the focused one.
 const AFTER_FOCUS: f32 = 0.45;
@@ -250,6 +266,11 @@ impl AppView {
             clear_reply: false,
             checks: None,
             verdict_scroll: ScrollHandle::new(),
+            comment_field: None,
+            composer_at: None,
+            clear_comment: false,
+            submitting: false,
+            clear_verdict: false,
             posting: false,
             conv_refresh: false,
             last_frame: None,
@@ -465,17 +486,25 @@ impl AppView {
             KeyAction::CopyForAgent => {
                 let text = self.agent_handoff(cx);
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                self.toast = Some(("Copied the review for an agent".into(), Instant::now()));
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(TOAST).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
+                // "…on the clipboard, and off this review" (v1-15).
+                self.s.clear_drafts();
+                self.show_toast("Copied the review for an agent".into(), cx);
                 return true;
             }
             _ => return false,
         };
         let max = f32::from(self.verdict_scroll.max_offset().y);
+        if std::env::var_os("REVIEW_PROFILE").is_some() {
+            let b = self.verdict_scroll.bounds();
+            let kids: Vec<String> = (0..4)
+                .filter_map(|i| self.verdict_scroll.bounds_for_item(i))
+                .map(|c| format!("{:.0}+{:.0}", f32::from(c.top() - b.top()), f32::from(c.size.height)))
+                .collect();
+            eprintln!(
+                "review: verdict scroll h={:.0} max={max:.0} children={kids:?}",
+                f32::from(b.size.height)
+            );
+        }
         let y = (-f32::from(self.verdict_scroll.offset().y) + step).clamp(0., max);
         self.verdict_scroll.set_offset(gpui::point(px(0.), px(-y)));
         true
@@ -500,6 +529,21 @@ impl AppView {
         );
         if !verdict.is_empty() {
             out.push_str(&format!("\n{verdict}\n"));
+        }
+        let comments: Vec<String> = self
+            .s
+            .drafts()
+            .iter()
+            .filter_map(|d| {
+                let (i, _) = self.s.draft_pos(d)?;
+                Some(format!("{}:{} — {}", self.s.hunks[i].path, d.line, d.text))
+            })
+            .collect();
+        if !comments.is_empty() {
+            out.push_str("\nLine comments:\n");
+            for c in comments {
+                out.push_str(&format!("- {c}\n"));
+            }
         }
         out
     }
@@ -529,11 +573,27 @@ impl AppView {
     fn composer_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &ev.keystroke;
         match k.key.as_str() {
-            // Submitting the verdict as a GitHub review comes with T-082.
-            "enter" if k.modifiers.platform && self.composing == Some(Field::Reply) => {
-                self.post_reply(cx)
-            }
+            "enter" if k.modifiers.platform => match self.composing {
+                Some(Field::Reply) => self.post_reply(cx),
+                Some(Field::Comment) => self.add_to_review(cx),
+                // The primary verdict: approve, or comment on your own PR.
+                Some(Field::Verdict) => {
+                    let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
+                    self.submit_review(
+                        if own {
+                            git::Verdict::Comment
+                        } else {
+                            git::Verdict::Approve
+                        },
+                        cx,
+                    )
+                }
+                None => return false,
+            },
             "escape" => {
+                if self.composing == Some(Field::Comment) {
+                    self.composer_at = None;
+                }
                 self.composing = None;
                 self.focus_field = Some(None);
             }
@@ -541,6 +601,186 @@ impl AppView {
         }
         cx.notify();
         true
+    }
+
+    /// `m`: a comment composer under the cursor line (T-080, v1-05).
+    fn open_composer(&mut self) {
+        let Some(&k) = self.step_hunks().get(self.hunk_cur) else {
+            return;
+        };
+        if self.collapsed(k) {
+            return;
+        }
+        self.composer_at = Some((self.nav.step, self.hunk_cur, self.line_cur));
+        self.clear_comment = true;
+        self.composing = Some(Field::Comment);
+        self.focus_field = Some(Some(Field::Comment));
+    }
+
+    /// The composer's text and the line it is about, if open.
+    fn composer_target(&self, cx: &Context<Self>) -> Option<(usize, usize, String)> {
+        let (step, i, line) = self.composer_at?;
+        let &k = self.s.steps.get(step)?.hunks.get(i)?;
+        let text = self
+            .comment_field
+            .as_ref()?
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        Some((k, line, text))
+    }
+
+    fn close_composer(&mut self) {
+        self.composer_at = None;
+        self.clear_comment = true;
+        self.composing = None;
+        self.focus_field = Some(None);
+    }
+
+    /// "Add to review" (⌘↵): hold the comment until the verdict.
+    fn add_to_review(&mut self, cx: &mut Context<Self>) {
+        let Some((k, line, text)) = self.composer_target(cx) else {
+            return;
+        };
+        if !text.is_empty() {
+            let msg = match self.s.add_draft(k, &self.s.hunks[k].lines[line], &text) {
+                Ok(()) => {
+                    let n = self.s.drafts().len();
+                    format!(
+                        "Held for your review · {n} comment{}",
+                        if n == 1 { "" } else { "s" }
+                    )
+                }
+                Err(e) => format!("Could not hold the comment: {e}"),
+            };
+            self.show_toast(msg, cx);
+        }
+        self.close_composer();
+    }
+
+    /// "Comment now": post this one comment to GitHub at once.
+    fn comment_now(&mut self, cx: &mut Context<Self>) {
+        let (Some((k, line, text)), Some(d)) = (self.composer_target(cx), self.s.pr.clone()) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let l = &self.s.hunks[k].lines[line];
+        let Some((side, no)) = crate::session::draft_anchor(l) else {
+            return;
+        };
+        let comment = git::ReviewComment {
+            path: self.s.hunks[k].path.clone(),
+            side: if side == "old" {
+                git::Side::Old
+            } else {
+                git::Side::New
+            },
+            line: no,
+            body: text,
+        };
+        self.close_composer();
+        let job = cx.background_executor().spawn(async move {
+            GithubRest::new(SystemRunner).post_inline_comment(&d.pr, &d.head_sha, &comment)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                let msg = match result {
+                    Ok(()) => "Commented on GitHub".to_string(),
+                    Err(e) => format!("Could not comment: {e}"),
+                };
+                view.show_toast(msg, cx);
+                view.conv_refresh = true;
+                view.load_conversation(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Submit the verdict text and every held comment as one GitHub review
+    /// (T-082). The own-PR rule turns an approval into a comment.
+    fn submit_review(&mut self, verdict: git::Verdict, cx: &mut Context<Self>) {
+        let Some(d) = self.s.pr.clone() else {
+            return;
+        };
+        if self.submitting {
+            return;
+        }
+        let body = self
+            .verdict_text
+            .as_ref()
+            .map(|v| v.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let comments: Vec<git::ReviewComment> = self
+            .s
+            .drafts()
+            .iter()
+            .filter_map(|dr| {
+                let (i, _) = self.s.draft_pos(dr)?;
+                Some(git::ReviewComment {
+                    path: self.s.hunks[i].path.clone(),
+                    side: if dr.side == "old" {
+                        git::Side::Old
+                    } else {
+                        git::Side::New
+                    },
+                    line: dr.line,
+                    body: dr.text.clone(),
+                })
+            })
+            .collect();
+        self.submitting = true;
+        self.composing = None;
+        self.focus_field = Some(None);
+        let job = cx.background_executor().spawn(async move {
+            GithubRest::new(SystemRunner).submit_review(
+                &d.pr,
+                d.viewer_is_author,
+                verdict,
+                &body,
+                &comments,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.submitting = false;
+                let msg = match result {
+                    Ok(done) => {
+                        view.s.clear_drafts();
+                        view.clear_verdict = true;
+                        let mut m = format!(
+                            "Review submitted: {} with {} comment{}",
+                            done.event.to_lowercase().replace('_', " "),
+                            done.comment_count,
+                            if done.comment_count == 1 { "" } else { "s" }
+                        );
+                        if let Some(n) = done.notice {
+                            m.push_str(&format!(" ({n})"));
+                        }
+                        view.load_conversation(cx);
+                        m
+                    }
+                    Err(e) => format!("Could not submit: {e}"),
+                };
+                view.show_toast(msg, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A short message at the bottom for [`TOAST`].
+    fn show_toast(&mut self, msg: String, cx: &mut Context<Self>) {
+        self.toast = Some((msg, Instant::now()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Keys of the Conversation tab: `j/k` scroll, `↵` writes a reply.
@@ -651,10 +891,25 @@ impl AppView {
                     .placeholder("Say something to the author (optional for an approval)")
             }));
         }
+        if self.comment_field.is_none() {
+            self.comment_field = Some(cx.new(|cx| {
+                TextareaState::new(window, cx).placeholder("Leave a comment on this line")
+            }));
+        }
         if let Some(reply) = self.reply.clone()
             && std::mem::take(&mut self.clear_reply)
         {
             reply.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        if let Some(c) = self.comment_field.clone()
+            && std::mem::take(&mut self.clear_comment)
+        {
+            c.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        if let Some(v) = self.verdict_text.clone()
+            && std::mem::take(&mut self.clear_verdict)
+        {
+            v.update(cx, |r, cx| r.set_value("", window, cx));
         }
         match self.focus_field.take() {
             Some(Some(f)) => {
@@ -671,6 +926,7 @@ impl AppView {
         match f {
             Field::Reply => self.reply.as_ref(),
             Field::Verdict => self.verdict_text.as_ref(),
+            Field::Comment => self.comment_field.as_ref(),
         }
     }
 
@@ -762,6 +1018,14 @@ impl AppView {
                     view.start_pr_review();
                     if std::mem::take(&mut view.conv_refresh) {
                         view.load_conversation(cx);
+                    }
+                    // REVIEW_DRAFT="text" holds a comment on the cursor line
+                    // (dev; local only, never posted).
+                    if let Ok(text) = std::env::var("REVIEW_DRAFT")
+                        && let Some(&k) = view.step_hunks().get(view.hunk_cur)
+                    {
+                        let line = view.s.hunks[k].lines[view.line_cur].clone();
+                        let _ = view.s.add_draft(k, &line, &text);
                     }
                     // REVIEW_HOLD="j:60" presses `j` 60 times at key-repeat
                     // pace (33 ms), like a held key (dev; with REVIEW_PROFILE).
@@ -1024,6 +1288,7 @@ impl AppView {
                 }
             }
             KeyAction::Approve => self.approve_current(),
+            KeyAction::Comment => self.open_composer(),
             KeyAction::UndoApprove => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
                     self.s.set_approved(&id, false);
@@ -2305,7 +2570,40 @@ impl AppView {
                 }
             })
             .collect();
-        rows::build(&sections)
+        let mut cards = rows::build(&sections);
+        // Held comments and the open composer hang under their lines (T-080).
+        let local: HashMap<usize, usize> = ks.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+        for d in self.s.drafts() {
+            if let (Some((k, line)), Some(id)) = (self.s.draft_pos(&d), d.id)
+                && let Some(&i) = local.get(&k)
+            {
+                rows::insert_under(
+                    &mut cards,
+                    i,
+                    line,
+                    rows::Row::Draft {
+                        hunk: i,
+                        body: line,
+                        id,
+                        text: d.text.clone(),
+                    },
+                );
+            }
+        }
+        if let Some((s, i, line)) = self.composer_at
+            && s == step
+        {
+            rows::insert_under(
+                &mut cards,
+                i,
+                line,
+                rows::Row::Composer {
+                    hunk: i,
+                    body: line,
+                },
+            );
+        }
+        cards
     }
 
     /// A hunk shown as its one-line header: approved, or filed under a
@@ -2377,6 +2675,8 @@ impl AppView {
                 .visual
                 .filter(|_| cur.is_some())
                 .map(|a| (a, (self.hunk_cur, self.line_cur))),
+            composer: self.comment_field.as_ref(),
+            can_post: self.s.pr.is_some(),
         };
         let cards = self.card_models(step);
         // Cards after the focused one recede (C.3 "blurred and dimmed"; GPUI
@@ -2805,6 +3105,8 @@ impl AppView {
         let p = self.progress();
         let c = self.coverage();
         let total = c.total().max(1) as f32;
+        let held = self.s.drafts().len();
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
         let label = |text: &str| {
             div()
                 .text_size(px(13.))
@@ -2918,10 +3220,21 @@ impl AppView {
                             .child(row("Not seen", "to go", c.unseen_lines, t.colors.faint)),
                     ),
             )
-            .child(div().flex().gap(px(8.)).child(chip(
-                format!("{} of {} hunks good", p.approved, p.total),
-                t.colors.muted,
-            )));
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(chip(
+                        format!("{} of {} hunks good", p.approved, p.total),
+                        t.colors.muted,
+                    ))
+                    .when(held > 0, |d| {
+                        d.child(chip(
+                            format!("{held} comment{} in your review", plural(held)),
+                            t.colors.brand,
+                        ))
+                    }),
+            );
         let checks = self.s.pr.as_ref().map(|d| {
             let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
                 None => div()
@@ -2938,8 +3251,48 @@ impl AppView {
             section().child(body)
         });
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
+        let verdict_label = match held {
+            0 => "Your verdict".to_string(),
+            n => format!("Your verdict, with your {n} line comment{}", plural(n)),
+        };
+        let submit = |id: &'static str, kind, text: &str, key: Option<&str>| {
+            components::button(t, id, kind, None, text, key)
+        };
+        let actions = self.s.pr.as_ref().map(|_| {
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(10.))
+                .when(self.submitting, |d| {
+                    d.child(div().text_color(rgb(t.colors.muted)).child("Submitting…"))
+                })
+                .child(
+                    submit(
+                        "submit-comment",
+                        ButtonKind::Secondary,
+                        "Comment",
+                        own.then_some("⌘↵"),
+                    )
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitComment), cx)),
+                )
+                .when(!own, |d| {
+                    d.child(
+                        submit(
+                            "submit-changes",
+                            ButtonKind::Secondary,
+                            "Request changes",
+                            None,
+                        )
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitRequestChanges), cx)),
+                    )
+                    .child(
+                        submit("submit-approve", ButtonKind::Primary, "Approve", Some("⌘↵"))
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitApprove), cx)),
+                    )
+                })
+        });
         let verdict = section()
-            .child(label("Your verdict"))
+            .child(label(&verdict_label))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .when(own, |d| {
                 d.child(
@@ -2986,12 +3339,16 @@ impl AppView {
                     } else {
                         self.hint("↵", "write").into_any_element()
                     }),
-            );
-        div().size_full().child(
+            )
+            .children(actions);
+        // A scroll container in a flex column needs `min_h_0`, and its cards
+        // must not shrink, or nothing overflows and nothing scrolls.
+        div().size_full().flex().flex_col().child(
             div()
                 .id("verdict")
                 .track_scroll(&self.verdict_scroll)
-                .size_full()
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
@@ -3021,9 +3378,9 @@ impl AppView {
                                 .child(subtitle),
                         ),
                 )
-                .child(went_through)
-                .children(checks)
-                .child(verdict),
+                .child(went_through.flex_none())
+                .children(checks.map(|c| c.flex_none()))
+                .child(verdict.flex_none()),
         )
     }
 
@@ -3438,16 +3795,35 @@ impl Render for AppView {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // Typing goes to the field whenever it has focus, also after
                 // a mouse click into it (keymap `Insert` mode then).
-                this.composing = [Field::Reply, Field::Verdict].into_iter().find(|&f| {
-                    this.field(f)
-                        .is_some_and(|r| r.focus_handle(cx).is_focused(window))
-                });
+                this.composing = [Field::Reply, Field::Verdict, Field::Comment]
+                    .into_iter()
+                    .find(|&f| {
+                        this.field(f)
+                            .is_some_and(|r| r.focus_handle(cx).is_focused(window))
+                    });
                 if this.composing.is_some() && this.composer_key(ev, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(|this, ev, _w, cx| this.on_key(ev, cx)))
             .on_action(cx.listener(|this, _: &chrome::BackToQueue, _w, cx| this.go_to_queue(cx)))
+            .on_action(
+                cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
+            )
+            .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
+            .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
+                this.close_composer();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SubmitApprove, _w, cx| {
+                this.submit_review(git::Verdict::Approve, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SubmitRequestChanges, _w, cx| {
+                this.submit_review(git::Verdict::RequestChanges, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SubmitComment, _w, cx| {
+                this.submit_review(git::Verdict::Comment, cx)
+            }))
             .size_full()
             .relative()
             .text_color(rgb(t.colors.ink))

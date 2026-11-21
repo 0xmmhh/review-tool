@@ -352,6 +352,55 @@ impl Session {
         }
     }
 
+    /// Comments held for the review (T-080), oldest first.
+    pub fn drafts(&self) -> Vec<store::Draft> {
+        self.store
+            .as_ref()
+            .and_then(|st| st.drafts(&self.key).ok())
+            .unwrap_or_default()
+    }
+
+    /// Hold a comment on `line` of hunk `i` for the review.
+    pub fn add_draft(&self, i: usize, line: &Line, text: &str) -> Result<(), String> {
+        let store = self.store.as_ref().ok_or("this review has no store")?;
+        let (side, no) = draft_anchor(line).ok_or("this line has no number")?;
+        store
+            .save_draft(
+                &self.key,
+                &store::Draft {
+                    id: None,
+                    hunk_id: self.hunks[i].id.0.clone(),
+                    side: side.into(),
+                    line: no,
+                    text: text.to_string(),
+                    via: "composer".into(),
+                },
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Drop held comments (after submitting or handing them to an agent).
+    pub fn clear_drafts(&self) {
+        if let Some(st) = &self.store {
+            for d in self.drafts() {
+                if let Some(id) = d.id {
+                    let _ = st.delete_draft(&self.key, id);
+                }
+            }
+        }
+    }
+
+    /// Where a held comment sits: the hunk index and the line index in it.
+    pub fn draft_pos(&self, d: &store::Draft) -> Option<(usize, usize)> {
+        let i = self.hunks.iter().position(|h| h.id.0 == d.hunk_id)?;
+        let k = self.hunks[i]
+            .lines
+            .iter()
+            .position(|l| draft_anchor(l) == Some((d.side.as_str(), d.line)))?;
+        Some((i, k))
+    }
+
     /// Changed-token spans for each line of hunk `i` (cached).
     pub fn word_spans(&self, i: usize) -> Rc<WordSpans> {
         if let Some(cached) = self.words.borrow().get(&i) {
@@ -482,6 +531,15 @@ impl Session {
 }
 
 /// `~/Library/Application Support/review` (`$REVIEW_HOME` overrides it).
+/// Which side and number a comment on `line` anchors to (GitHub's LEFT for
+/// deleted lines, RIGHT otherwise).
+pub fn draft_anchor(line: &Line) -> Option<(&'static str, u32)> {
+    match line.kind {
+        LineKind::Del => Some(("old", line.old_no?)),
+        _ => Some(("new", line.new_no?)),
+    }
+}
+
 pub fn app_support_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("REVIEW_HOME") {
         return Some(PathBuf::from(dir));
