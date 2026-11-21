@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-070). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-071). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -144,7 +144,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 ### C. Known gaps / tech debt
 - No row virtualization yet (T-092). No grammar for C#/others: plain text.
 - `view.rs` is ~1900 lines. Split per screen (queue / description / workspace / verdict) when touching it heavily.
-- Steps are one per file (`agent::fallback_plan`) until T-071.
+- Steps come from the agent's plan (T-071), cached per diff. Fallback: one step per file.
 - `git::retain_approvals` and `store::retain_approvals` are unused since T-013. Remove them in T-040.
 - `docs/ARCHITECTURE.md` is partly stale: it still names `ensure_checkout` and 1git chrome. The code and this file win.
 - Glass tint default awaits the user's feedback (§2). Real glass shows since T-023.
