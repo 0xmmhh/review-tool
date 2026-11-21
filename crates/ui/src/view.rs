@@ -72,6 +72,8 @@ pub struct AppView {
     local_stash: Option<Session>,
     /// What the workspace is reviewing; `d` → `Enter` returns to it.
     reviewing: Option<Target>,
+    /// The sidebar's step list, kept on the current step (T-061).
+    steps_scroll: ScrollHandle,
     /// Visual line mode: where `V` was pressed (T-032).
     visual: Option<yank::Pos>,
     /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
@@ -199,6 +201,7 @@ impl AppView {
             reviewing: None,
             visual: None,
             toast: None,
+            steps_scroll: ScrollHandle::new(),
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -271,6 +274,7 @@ impl AppView {
             .s
             .saved_step()
             .min(self.s.steps.len().saturating_sub(1));
+        self.steps_scroll.scroll_to_item(self.nav.step);
         self.reset_cursor();
     }
 
@@ -715,6 +719,7 @@ impl AppView {
             self.fx.focus = None;
         }
         self.s.save_step(self.nav.step);
+        self.steps_scroll.scroll_to_item(self.nav.step);
         self.reset_cursor();
     }
 
@@ -1525,7 +1530,7 @@ impl AppView {
 
     /// Workspace sidebar (v1-03): back row, PR meta, title, description card,
     /// tabs, step count, the step list and the "From" footer.
-    fn render_sidebar(&self, tab: Tab, step: usize) -> gpui::Div {
+    fn render_sidebar(&self, tab: Tab, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let prog = self.progress();
         let comments = self.s.pr.as_ref().map_or(0, |d| d.comments);
@@ -1558,19 +1563,14 @@ impl AppView {
             let cur = i == step;
             let (done, total) = self.step_done(i);
             let complete = done == total && total > 0;
-            let file = st
-                .hunks
-                .first()
-                .map(|&k| {
-                    self.s.hunks[k]
-                        .path
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or("")
-                        .to_string()
-                })
-                .unwrap_or_default();
+            let file = step_files(&self.s, i);
             div()
+                .id(("step", i))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.go_step(i as isize - this.nav.step as isize);
+                    cx.notify();
+                }))
                 .flex()
                 .gap(px(12.))
                 .px(px(10.))
@@ -1719,9 +1719,17 @@ impl AppView {
                             )
                             .child(div().text_color(rgb(t.colors.faint)).child("?")),
                     )
+                    // Overall progress under the steps header (C.1 item 6).
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .mt(px(-6.))
+                            .child(components::progress_bar(t, prog.fraction() as f32)),
+                    )
                     .child(
                         div()
                             .id("steps")
+                            .track_scroll(&self.steps_scroll)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -2002,7 +2010,7 @@ impl AppView {
             .collect()
     }
 
-    fn render_changes(&self, step: usize) -> gpui::Div {
+    fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let now = Instant::now();
         // M7: the step's content rises and fades in after a short beat.
@@ -2133,14 +2141,22 @@ impl AppView {
                                     ),
                             )
                             .when(all_good && step + 1 < self.nav.total_steps, |d| {
-                                d.child(components::button(
-                                    t,
-                                    "next-step",
-                                    ButtonKind::Primary,
-                                    Some(Icon::ArrowRight),
-                                    "Next step",
-                                    Some("^J"),
-                                ))
+                                d.child(
+                                    components::button(
+                                        t,
+                                        "next-step",
+                                        ButtonKind::Primary,
+                                        Some(Icon::ArrowRight),
+                                        "Next step",
+                                        Some("^J"),
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.go_step(1);
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
                             }),
                     ),
             )
@@ -2302,11 +2318,11 @@ impl AppView {
             )
     }
 
-    fn render_workspace(&self, tab: Tab) -> gpui::Div {
+    fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let step = self.nav.step;
         let main = match tab {
-            Tab::Changes => self.render_changes(step),
+            Tab::Changes => self.render_changes(step, cx),
             Tab::Conversation => self
                 .card()
                 .p_4()
@@ -2317,7 +2333,9 @@ impl AppView {
         div()
             .flex()
             .size_full()
-            .when(self.sidebar, |d| d.child(self.render_sidebar(tab, step)))
+            .when(self.sidebar, |d| {
+                d.child(self.render_sidebar(tab, step, cx))
+            })
             .child(
                 div()
                     .flex_1()
@@ -2474,6 +2492,35 @@ fn pill(label: &'static str, color: u32) -> gpui::Div {
         .child(label)
 }
 
+/// A step's subtitle file part: `name.rs`, or `name.rs +2` when the step
+/// spans more files (v1-03).
+fn step_files(s: &Session, step: usize) -> String {
+    files_label(
+        s.steps[step]
+            .hunks
+            .iter()
+            .map(|&k| s.hunks[k].path.as_str()),
+    )
+}
+
+/// The first file's name plus how many other distinct files follow.
+fn files_label<'a>(paths: impl Iterator<Item = &'a str>) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for p in paths {
+        if !seen.contains(&p) {
+            seen.push(p);
+        }
+    }
+    let Some(first) = seen.first() else {
+        return String::new();
+    };
+    let name = first.rsplit('/').next().unwrap_or(first);
+    match seen.len() {
+        1 => name.to_string(),
+        n => format!("{name} +{}", n - 1),
+    }
+}
+
 fn home_relative(path: &std::path::Path) -> String {
     let shown = path.display().to_string();
     match std::env::var("HOME") {
@@ -2497,7 +2544,7 @@ impl Render for AppView {
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(cx),
             Screen::Description { .. } => self.render_description(),
-            Screen::Workspace { tab, .. } => self.render_workspace(tab),
+            Screen::Workspace { tab, .. } => self.render_workspace(tab, cx),
         };
         div()
             .id("root")
@@ -2514,7 +2561,15 @@ impl Render for AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::next_change;
+    use super::{files_label, next_change};
+
+    #[test]
+    fn step_subtitle_names_the_first_file_and_counts_the_rest() {
+        let label = |p: &[&str]| files_label(p.iter().copied());
+        assert_eq!(label(&["a/x.rs", "a/x.rs"]), "x.rs");
+        assert_eq!(label(&["a/x.rs", "b/y.rs", "a/x.rs", "c.rs"]), "x.rs +2");
+        assert_eq!(label(&[]), "");
+    }
 
     #[test]
     fn change_jumps_cross_hunks_and_stop_at_the_ends() {
