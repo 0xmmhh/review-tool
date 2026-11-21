@@ -21,6 +21,12 @@ pub struct StepInfo {
 }
 
 pub struct Session {
+    /// Whether `steps` come from the agent (else one step per file).
+    pub planned_by_agent: bool,
+    /// Hunks the plan collapsed under a category ("Plumbing").
+    categories: HashMap<usize, String>,
+    /// The agent's inline notes (shown by T-072).
+    pub notes: Vec<agent::Note>,
     pub repo: PathBuf,
     pub repo_name: String,
     pub branch: String,
@@ -186,52 +192,117 @@ impl Session {
         store: Option<store::Store>,
         key: String,
     ) -> Self {
-        let req = agent::PlanRequest {
-            pr_title: branch.clone(),
-            pr_body: String::new(),
-            hunks: hunks
-                .iter()
-                .map(|h| agent::HunkRef {
-                    id: h.id.0.clone(),
-                    path: h.path.clone(),
-                })
-                .collect(),
-        };
-        let plan = agent::fallback_plan(&req);
-        let index: HashMap<&str, usize> = hunks
-            .iter()
-            .enumerate()
-            .map(|(i, h)| (h.id.0.as_str(), i))
-            .collect();
-        let steps = plan
-            .steps
-            .iter()
-            .map(|s| StepInfo {
-                title: s.title.clone(),
-                instruction: s.instruction.clone(),
-                hunks: s
-                    .hunks
-                    .iter()
-                    .filter_map(|h| index.get(h.id.as_str()).copied())
-                    .collect(),
-            })
-            .collect();
-        Self {
+        let mut s = Self {
             repo,
             repo_name,
             branch,
             target,
             hunks,
-            steps,
             store,
             key,
             pr: None,
             base: None,
+            steps: Vec::new(),
+            planned_by_agent: false,
+            categories: HashMap::new(),
+            notes: Vec::new(),
             files: Default::default(),
             parsed: Default::default(),
             old_parsed: Default::default(),
             words: Default::default(),
             seen: Default::default(),
+        };
+        let plan = agent::fallback_plan(&s.plan_request());
+        s.apply_plan(&plan, false);
+        s
+    }
+
+    /// What the agent plans from: the title, the description and every
+    /// hunk with its diff (T-071).
+    pub fn plan_request(&self) -> agent::PlanRequest {
+        agent::PlanRequest {
+            pr_title: self
+                .pr
+                .as_ref()
+                .map_or_else(|| self.branch.clone(), |d| d.title.clone()),
+            pr_body: self.pr.as_ref().map(|d| d.body.clone()).unwrap_or_default(),
+            hunks: self
+                .hunks
+                .iter()
+                .map(|h| agent::HunkRef {
+                    id: h.id.0.clone(),
+                    path: h.path.clone(),
+                    diff: h
+                        .lines
+                        .iter()
+                        .map(|l| {
+                            let mark = match l.kind {
+                                LineKind::Add => '+',
+                                LineKind::Del => '-',
+                                LineKind::Context => ' ',
+                            };
+                            format!("{mark}{}", l.text)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                })
+                .collect(),
+        }
+    }
+
+    /// Use `plan` for the steps, categories and notes. `by_agent` marks a
+    /// real plan (vs. the one-step-per-file fallback).
+    pub fn apply_plan(&mut self, plan: &agent::Plan, by_agent: bool) {
+        let index: HashMap<&str, usize> = self
+            .hunks
+            .iter()
+            .enumerate()
+            .map(|(i, h)| (h.id.0.as_str(), i))
+            .collect();
+        self.steps = plan
+            .steps
+            .iter()
+            .map(|st| StepInfo {
+                title: st.title.clone(),
+                instruction: st.instruction.clone(),
+                hunks: st
+                    .hunks
+                    .iter()
+                    .filter_map(|h| index.get(h.id.as_str()).copied())
+                    .collect(),
+            })
+            .filter(|st| !st.hunks.is_empty())
+            .collect();
+        self.categories = plan
+            .steps
+            .iter()
+            .flat_map(|st| &st.hunks)
+            .filter(|h| h.collapsed)
+            .filter_map(|h| {
+                let i = *index.get(h.id.as_str())?;
+                Some((i, h.category.clone().unwrap_or_else(|| "Plumbing".into())))
+            })
+            .collect();
+        self.notes = plan.notes.clone();
+        self.planned_by_agent = by_agent;
+    }
+
+    /// The agent's plan for this exact diff, if one was cached.
+    pub fn cached_plan(&self) -> Option<agent::Plan> {
+        let key = agent::planning::plan_key(&self.plan_request());
+        let json = self
+            .store
+            .as_ref()?
+            .plan_cache_get(&self.key, &key)
+            .ok()??;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Remember the agent's plan for this diff.
+    pub fn cache_plan(&self, plan: &agent::Plan) {
+        let key = agent::planning::plan_key(&self.plan_request());
+        if let (Some(st), Ok(json)) = (&self.store, serde_json::to_string(plan)) {
+            let _ = st.plan_cache_put(&self.key, &key, &json);
         }
     }
 
@@ -446,7 +517,12 @@ impl Session {
     }
 
     /// Hunks that touch nothing but imports/blank lines are "Plumbing" (collapsed by default).
-    pub fn category(&self, hunk: usize) -> Option<&'static str> {
+    /// The category a hunk is folded under: the agent's, or for the
+    /// fallback plan "Plumbing" when it only touches imports.
+    pub fn category(&self, hunk: usize) -> Option<&str> {
+        if self.planned_by_agent {
+            return self.categories.get(&hunk).map(String::as_str);
+        }
         let h = &self.hunks[hunk];
         let changed: Vec<_> = h
             .lines
