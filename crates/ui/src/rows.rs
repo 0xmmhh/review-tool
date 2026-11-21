@@ -11,6 +11,10 @@ use std::ops::Range;
 pub const HEADER_H: f32 = 40.;
 pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
+/// The inline comment composer under a line (C.5, v1-05).
+pub const COMPOSER_H: f32 = 150.;
+/// A held review comment under its line.
+pub const DRAFT_H: f32 = 56.;
 
 /// One hunk of the step with everything the layout needs.
 pub struct Section<'a> {
@@ -68,6 +72,15 @@ pub enum Row {
         /// Revealed context, and where: a reveal fades in only its new lines.
         reveal: Option<Reveal>,
     },
+    /// The open comment composer, under hunk line `body`.
+    Composer { hunk: usize, body: usize },
+    /// A comment held for the review (store draft `id`), under its line.
+    Draft {
+        hunk: usize,
+        body: usize,
+        id: i64,
+        text: String,
+    },
 }
 
 /// A revealed context line above or below its hunk, ranked from the outer
@@ -83,6 +96,8 @@ impl Row {
         match self {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
             Row::Line { .. } => LINE_H,
+            Row::Composer { .. } => COMPOSER_H,
+            Row::Draft { .. } => DRAFT_H,
         }
     }
 }
@@ -207,6 +222,27 @@ pub fn build(sections: &[Section]) -> Vec<CardModel> {
         prev_below = below;
     }
     cards
+}
+
+/// Put `row` right under the line `body` of the step's hunk `hunk` (after
+/// any rows already hanging there). No-op when that line is not drawn.
+pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row) {
+    for card in cards.iter_mut().filter(|c| c.hunks.contains(&hunk)) {
+        let Some(mut at) = card.rows.iter().position(
+            |r| matches!(r, Row::Line { hunk: h, body: Some(k), .. } if *h == hunk && *k == body),
+        ) else {
+            continue;
+        };
+        at += 1;
+        while matches!(
+            card.rows.get(at),
+            Some(Row::Draft { .. } | Row::Composer { .. })
+        ) {
+            at += 1;
+        }
+        card.rows.insert(at, row);
+        return;
+    }
 }
 
 /// Card index and y offset (from the card's top, header included) of the
@@ -383,6 +419,8 @@ mod tests {
                 Row::Gap { place, hidden, .. } => format!("{place:?}{hidden}"),
                 Row::Scope { .. } => "scope".into(),
                 Row::Line { line, .. } => format!("{}", line.new_no.unwrap_or(0)),
+                Row::Composer { .. } => "composer".into(),
+                Row::Draft { id, .. } => format!("draft{id}"),
             })
             .collect()
     }
@@ -525,6 +563,28 @@ mod tests {
         );
         assert!(visible_lines(&cards, &[top], &[false], 0., 1000.).is_empty());
         assert!(visible_lines(&cards, &[None], &[true], 0., 1000.).is_empty());
+    }
+
+    #[test]
+    fn drafts_and_the_composer_hang_under_their_line() {
+        let f = file(100);
+        let a = hunk("a", "x.rs", 10..13, 3);
+        let mut cards = build(&[section(0, &a, &f)]);
+        let draft = |id| Row::Draft {
+            hunk: 0,
+            body: 1,
+            id,
+            text: "nit".into(),
+        };
+        insert_under(&mut cards, 0, 1, draft(1));
+        insert_under(&mut cards, 0, 1, Row::Composer { hunk: 0, body: 1 });
+        insert_under(&mut cards, 0, 9, draft(2)); // no such line: ignored
+        assert_eq!(kinds(&cards[0]), ["10", "11", "draft1", "composer", "12"]);
+        // The cursor below them moves down by their heights.
+        assert_eq!(
+            cursor_offset(&cards, 0, 2),
+            Some((0, HEADER_H + 2. * LINE_H + DRAFT_H + COMPOSER_H))
+        );
     }
 
     #[test]
