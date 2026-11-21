@@ -52,7 +52,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-015 | Gap model completion: read-above, partial expand, re-collapse, next/prev change | M2 | T-001 | medium | done (Opus) |
 | T-022 | Disk cache for queue/detail JSON + background refresh contract | M1 | T-020 | low | done (Opus) |
 | T-023 | Conversation timeline + reply | M1 | T-020 | medium |
-| T-030 | `model` crate: rows, cursor, steps, approvals (ReviewModel) | M3 | T-012, T-014, T-015 | high |
+| T-030 | Open a GitHub PR for review (checkout, diff, PR session) | M3 | T-012, T-014, T-015 | high | done (Opus) |
 | T-031 | Diff row renderer over `model::Row` with `list()` virtualization | M3 | T-030, T-004, T-005 | high |
 | T-032 | Cursor, visual line mode, yank in UI | M3 | T-031, T-006 | medium |
 | T-033 | Hunk states: collapsed category, approved row, focus border, dim after focus | M3 | T-031 | medium |
