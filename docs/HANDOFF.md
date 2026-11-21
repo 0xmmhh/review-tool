@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-031). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-032). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -18,7 +18,7 @@ Source documents (in `../review-tool-handoff/`):
 - Writes in **Polish**; answer in Polish. Code, docs, commits and task files are in English.
 - **Wants it 1:1 like the videos.** The 1git look was dropped on 2026-11-26 (D16).
 - **The feel (animations, transitions, smoothness) is the selling point.** Every UI change should eventually get its motion from MOTION.md.
-- **Current priority (2026-11-27): real data first, motion later.** Go task by task, in the order of §6.
+- **Current priority (2026-11-27): functionality first, look and motion later** (user: "Na razie najważniejsza jest funkcjonalność, potem skupimy się na wyglądzie"). Go task by task, in the order of §6.
 - **Liked the translucent "liquid glass" window. Disliked the painted purple gradient.**
   - Default = blurred window + neutral tint. `REVIEW_GLASS_TINT=00..ff` tunes it; `REVIEW_BACKDROP=aurora` paints the video gradient.
   - **Open question to the user:** whether the desktop actually shows through on their screen, and which tint they want. If nothing shows through, GPUI's NSVisualEffectView setup needs a fix.
@@ -28,7 +28,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ## 3. Repo and conventions
 - Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`).
-- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (181 tests now).
+- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (186 tests now).
 - One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Per task, write `tasks/T-xxx.md` (what was done + how it was verified), plus `T-xxx.review.md` when there are findings. Update `tasks/INDEX.md` status to `done (Opus)`. Save a screenshot `tasks/T-xxx-*.png` for UI work.
 - **Toolchain:** no Xcode, only Command Line Tools. GPUI must use `features = ["runtime_shaders"]` (already set).
@@ -75,7 +75,7 @@ Source documents (in `../review-tool-handoff/`):
 **UI:**
 - T-003/004/005/006: GPUI, components, keymap, `?`.
 - T-100: video look. T-101/102: motion engine + focus/expand/approve/step-change motions.
-- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans.
+- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`.
 
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
@@ -109,14 +109,13 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 ### A. Real data (current priority)
 1. ~~T-060~~ done.
 2. ~~T-031~~ done (virtualization deferred to T-092).
-3. **T-032: cursor + visual line mode** (PROMPT C.3, v1-12).
-   - Block cursor on the line; `V` extends a selection; `y` copies `path:L1-L2` + text; a bottom pill "VISUAL LINE · y copies · esc".
-   - Keymap mode `VisualLine` already exists in `shell::keymap`.
+3. ~~T-032~~ done.
 4. **T-033: hunk states** (v1-03, v1-07).
    - Collapsed category row ("Plumbing" `space unfold`).
    - The approved row: ✓ · `M` · path · scope · "Looks good" · ↶ `U`.
    - Key chips (`💬 M`, `✓ L`) only on the focused hunk.
    - Dim/blur of hunks after the focused one (opacity approximation).
+   - `j/k` must treat a folded hunk as one stop (found in T-032).
 5. **T-061: step header + navigation polish.**
    - Hunk dots (current = elongated pill, approved = green).
    - "N of M · all good" + "→ Next step ^J" button (clickable).

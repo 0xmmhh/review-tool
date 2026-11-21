@@ -16,6 +16,8 @@ pub const MONO: &str = "Menlo";
 const GUTTER_W: f32 = 36.;
 /// Opacity of revealed context lines (C.3a "rendered dimmer").
 const DIM: f32 = 0.55;
+/// The character under the block cursor (dark on the light block).
+const CURSOR_INK: u32 = 0x16161e;
 
 /// View state of one hunk of the step (indexed by its step index).
 pub struct HunkState<'a> {
@@ -44,6 +46,8 @@ pub struct Ctx<'a> {
     pub hunks: &'a [HunkState<'a>],
     /// Step-local hunk and line of the cursor; `None` while the step leaves.
     pub cursor: Option<(usize, usize)>,
+    /// Visual line mode: the anchor and the cursor (T-032).
+    pub selection: Option<(crate::yank::Pos, crate::yank::Pos)>,
 }
 
 fn badge(s: FileStatus) -> &'static str {
@@ -189,24 +193,43 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         ),
         LineKind::Context => (None, 0, None, " "),
     };
+    let at_cursor = body.is_some() && cx.cursor == Some((*hunk, body.unwrap_or(usize::MAX)));
+    let selected = body.is_some_and(|k| {
+        cx.selection
+            .is_some_and(|(a, b)| crate::yank::contains(a, b, (*hunk, k)))
+    });
+    // A blank cursor line still shows the block.
+    let text = if at_cursor && line.text.is_empty() {
+        " ".to_string()
+    } else {
+        line.text.clone()
+    };
     let words = body
         .map(|k| cx.s.word_spans(st.k)[k].clone())
         .unwrap_or_default();
     let syntax = cx.s.line_syntax(&h.path, line);
-    let highlights: Vec<_> = crate::rows::runs(&line.text, &syntax, &words)
+    let block = at_cursor
+        .then(|| crate::rows::block_cursor(&text))
+        .flatten();
+    let highlights: Vec<_> = crate::rows::runs(&text, &syntax, &words, block)
         .into_iter()
         .map(|r| {
-            (
-                r.range,
+            let style = if r.cursor {
+                HighlightStyle {
+                    color: Some(rgb(CURSOR_INK).into()),
+                    background_color: Some(rgb(t.colors.ink).into()),
+                    ..Default::default()
+                }
+            } else {
                 HighlightStyle {
                     color: r.role.map(|role| rgb(t.syntax(role)).into()),
                     background_color: r.changed.then(|| rgb(word_bg).into()),
                     ..Default::default()
-                },
-            )
+                }
+            };
+            (r.range, style)
         })
         .collect();
-    let at_cursor = body.is_some() && cx.cursor == Some((*hunk, body.unwrap_or(usize::MAX)));
     let num = |n: Option<u32>| {
         div()
             .w(px(GUTTER_W))
@@ -235,7 +258,10 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         .gap_2()
         .pr_3()
         .when_some(line_bg, |d, c| d.bg(rgb(c)))
-        .when(at_cursor, |d| {
+        .when(selected, |d| {
+            d.bg(rgba(components::with_alpha(t.colors.accent, 0x59)))
+        })
+        .when(at_cursor && !selected, |d| {
             d.bg(rgba(components::with_alpha(t.colors.accent_border, 0x40)))
         })
         .child(
@@ -264,7 +290,7 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
                 .whitespace_nowrap()
                 .text_color(rgb(t.diff.text))
                 .opacity(opacity)
-                .child(StyledText::new(line.text.clone()).with_highlights(highlights)),
+                .child(StyledText::new(text).with_highlights(highlights)),
         )
 }
 
