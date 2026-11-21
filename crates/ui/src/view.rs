@@ -2,11 +2,12 @@ use crate::assets::Icon;
 use crate::chrome;
 use crate::components::{self, ButtonKind};
 use crate::diffview::{self, Card};
+use crate::markdown;
 use crate::motion;
 use crate::queue::{self, QueueModel, QueueStatus, Row as QueueRow, Target};
 use crate::session::Session;
 use diff::{Hunk, HunkId, LineKind};
-use git::{GithubRest, JsonCache, QUEUE_KEY, QueueItem, SystemRunner};
+use git::{GithubRest, JsonCache, PrDetail, PrRef, QUEUE_KEY, QueueItem, SystemRunner, detail_key};
 use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
     prelude::*, px, relative, rgb, rgba,
@@ -60,6 +61,9 @@ pub struct AppView {
     github: bool,
     /// What the description/workspace screens show.
     open: Option<Target>,
+    /// Detail of the open PR (cached, then fresh) and the last fetch error.
+    detail: Option<PrDetail>,
+    detail_error: Option<String>,
 }
 
 /// Start times of the transitions that are playing.
@@ -148,6 +152,8 @@ impl AppView {
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
             open: None,
+            detail: None,
+            detail_error: None,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -263,12 +269,12 @@ impl AppView {
                 KeyAction::MoveUp => self.queue.move_selection(-1),
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
-                        self.open_target(target);
+                        self.open_target(target, cx);
                     }
                 }
                 KeyAction::ReviewFirst => {
                     if let Some(target) = self.queue.select_first_waiting() {
-                        self.open_target(target);
+                        self.open_target(target, cx);
                     }
                 }
                 KeyAction::BackToQueue => cx.quit(),
@@ -293,13 +299,49 @@ impl AppView {
     /// Back to the queue from any screen: what the queue tab, the Home button
     /// and the rail's Queue icon do (`q`'s destination).
     /// Open what the queue row points at: the local review or a GitHub PR.
-    fn open_target(&mut self, target: Target) {
+    fn open_target(&mut self, target: Target, cx: &mut Context<Self>) {
         let number = match &target {
             Target::Local => 0,
             Target::Pr(pr) => pr.number,
         };
+        if let Target::Pr(pr) = &target {
+            self.load_detail(pr.clone(), cx);
+        }
         self.open = Some(target);
         self.nav.open_pr(number);
+    }
+
+    /// PR detail: from the cache at once, then from GitHub in the background.
+    fn load_detail(&mut self, pr: PrRef, cx: &mut Context<Self>) {
+        let cache = JsonCache::new(JsonCache::default_dir());
+        self.detail = cache
+            .load::<PrDetail>(&detail_key(&pr))
+            .map(|c| c.value)
+            .filter(|d| d.pr == pr);
+        self.detail_error = None;
+        let fetch_pr = pr.clone();
+        let fetch = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).pr_detail(&fetch_pr) });
+        cx.spawn(async move |this, cx| {
+            let result = fetch.await;
+            let _ = this.update(cx, |view, cx| {
+                // The user may have opened another PR meanwhile.
+                if view.open != Some(Target::Pr(pr.clone())) {
+                    return;
+                }
+                match result {
+                    Ok(detail) => {
+                        let _ = JsonCache::new(JsonCache::default_dir())
+                            .save(&detail_key(&pr), &detail);
+                        view.detail = Some(detail);
+                    }
+                    Err(err) => view.detail_error = Some(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// `Queue · N` in the sidebar: open PRs plus the local review.
@@ -891,37 +933,7 @@ impl AppView {
     fn render_description(&self) -> gpui::Div {
         let t = &self.theme;
         if let Some(Target::Pr(pr)) = &self.open {
-            let title = self
-                .queue
-                .item(pr)
-                .map_or_else(|| pr.key(), |it| it.title.clone());
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(px(42.))
-                .child(
-                    self.card()
-                        .w(px(840.))
-                        .px(px(28.))
-                        .py(px(24.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .text_size(px(30.))
-                                .line_height(px(36.))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_color(rgb(t.colors.muted))
-                                .child(format!("{} · loading the description…", pr.key())),
-                        ),
-                );
+            return self.render_pr_description(pr);
         }
         let s = &self.s;
         div()
@@ -1003,6 +1015,214 @@ impl AppView {
                             )),
                     ),
             )
+    }
+
+    /// PR description (v1-02) for a GitHub PR: meta, title, the rendered
+    /// markdown body in one tall glass sheet, and the floating start bar.
+    fn render_pr_description(&self, pr: &PrRef) -> gpui::Div {
+        let t = &self.theme;
+        let item = self.queue.item(pr);
+        let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
+        let title = detail
+            .map(|d| d.title.clone())
+            .or_else(|| item.map(|it| it.title.clone()))
+            .unwrap_or_else(|| pr.key());
+        let author = detail
+            .map(|d| d.author.clone())
+            .or_else(|| item.map(|it| it.author.clone()))
+            .unwrap_or_default();
+        let (state, state_color) = match detail.map(|d| (d.state.as_str(), d.is_draft)) {
+            Some((_, true)) => ("Draft", t.colors.muted),
+            Some(("MERGED", _)) => ("Merged", 0xa371f7),
+            Some(("CLOSED", _)) => ("Closed", t.colors.deletion),
+            _ => ("Open", t.colors.success),
+        };
+        let body: gpui::Div = match (detail, &self.detail_error) {
+            (Some(d), _) if d.body.trim().is_empty() => div()
+                .text_color(rgb(t.colors.faint))
+                .child("No description provided."),
+            (Some(d), _) => self.render_markdown(&markdown::parse(&d.body)),
+            (None, Some(err)) => div()
+                .text_color(rgb(t.colors.deletion))
+                .child(format!("Could not load the PR: {err}")),
+            (None, None) => div()
+                .text_color(rgb(t.colors.faint))
+                .child("Loading the description…"),
+        };
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(42.))
+            .child(
+                self.card()
+                    .id("pr-description")
+                    .w(px(840.))
+                    .flex_1()
+                    .min_h_0()
+                    .rounded_b(px(0.))
+                    .border_b_0()
+                    .overflow_y_scroll()
+                    .px(px(28.))
+                    .pt(px(24.))
+                    .pb(px(90.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .text_size(px(17.))
+                    .line_height(px(24.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(15.))
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.faint))
+                                    .child(format!("#{}", pr.number)),
+                            )
+                            .child(
+                                div()
+                                    .px(px(7.))
+                                    .rounded(px(6.))
+                                    .bg(rgba(components::with_alpha(state_color, 0x2e)))
+                                    .text_color(rgb(state_color))
+                                    .text_size(px(14.))
+                                    .child(state),
+                            )
+                            .child(components::avatar(
+                                t,
+                                &author,
+                                20.,
+                                queue::repo_color(&author),
+                            ))
+                            .child(div().text_color(rgb(t.colors.muted)).child(author.clone()))
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.faint))
+                                    .child(format!("{}/{}", pr.owner, pr.repo)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .line_height(px(36.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .child(body),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16.))
+                    .left_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        components::glass_bar(t)
+                            .py(px(6.))
+                            .pl(px(12.))
+                            .pr(px(12.))
+                            .text_size(px(16.))
+                            .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.muted))
+                                    .child("Preparing the diff…"),
+                            ),
+                    ),
+            )
+    }
+
+    /// Markdown blocks in the description's style.
+    fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
+        use markdown::Block;
+        let t = &self.theme;
+        let styled = |runs: &[markdown::Run]| {
+            let mut text = String::new();
+            let mut hl = Vec::new();
+            for r in runs {
+                let start = text.len();
+                text.push_str(&r.text);
+                let st = &r.style;
+                if st.bold || st.italic || st.code || st.link {
+                    hl.push((
+                        start..text.len(),
+                        gpui::HighlightStyle {
+                            font_weight: st.bold.then_some(gpui::FontWeight::BOLD),
+                            font_style: st.italic.then_some(gpui::FontStyle::Italic),
+                            color: if st.link {
+                                Some(rgb(t.colors.brand).into())
+                            } else if st.code {
+                                Some(rgb(t.diff.text).into())
+                            } else {
+                                None
+                            },
+                            background_color: st.code.then(|| rgba(t.colors.glass_hover).into()),
+                            ..Default::default()
+                        },
+                    ));
+                }
+            }
+            gpui::StyledText::new(text).with_highlights(hl)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .children(blocks.iter().map(|b| {
+                match b {
+                    Block::Heading { level, runs } => div()
+                        .pt(px(6.))
+                        .text_size(px(match level {
+                            1 => 24.,
+                            2 => 21.,
+                            _ => 18.,
+                        }))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(styled(runs)),
+                    Block::Paragraph(runs) => div().child(styled(runs)),
+                    Block::Item {
+                        depth,
+                        ordinal,
+                        runs,
+                    } => div()
+                        .flex()
+                        .gap(px(10.))
+                        .pl(px(14. + *depth as f32 * 22.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(t.colors.faint))
+                                .child(ordinal.map_or("•".to_string(), |n| format!("{n}."))),
+                        )
+                        .child(div().flex_1().min_w_0().child(styled(runs))),
+                    Block::Code(code) => div()
+                        .rounded(px(8.))
+                        .bg(rgba(t.colors.glass_subtle))
+                        .border_1()
+                        .border_color(rgba(t.colors.hairline))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .font_family(diffview::MONO)
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(rgb(t.diff.text))
+                        .children(code.lines().map(|l| div().child(l.to_string()))),
+                    Block::Quote(runs) => div()
+                        .pl(px(12.))
+                        .border_l_2()
+                        .border_color(rgba(t.colors.hairline_strong))
+                        .text_color(rgb(t.colors.muted))
+                        .child(styled(runs)),
+                    Block::Rule => div().h(px(1.)).bg(rgba(t.colors.hairline_strong)),
+                }
+            }))
     }
 
     /// Workspace sidebar (v1-03): back row, PR meta, title, description card,
