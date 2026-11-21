@@ -231,20 +231,33 @@ pub fn cursor_offset(cards: &[CardModel], hunk: usize, line: usize) -> Option<(u
     Some((c, 0.))
 }
 
-/// One styled run of a line: syntax role and whether it is a changed token.
+/// One styled run of a line: syntax role, whether it is a changed token,
+/// and whether the block cursor sits on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub range: Range<usize>,
     pub role: Option<SyntaxRole>,
     pub changed: bool,
+    pub cursor: bool,
 }
 
-/// Split `text` into runs at every syntax and changed-token boundary.
-/// Ranges that fall outside the text or inside a UTF-8 character are dropped.
+/// The vim block cursor: the first non-whitespace character (or the first
+/// character of a blank line). `None` for an empty line.
+pub fn block_cursor(text: &str) -> Option<Range<usize>> {
+    let (i, c) = text
+        .char_indices()
+        .find(|(_, c)| !c.is_whitespace())
+        .or_else(|| text.char_indices().next())?;
+    Some(i..i + c.len_utf8())
+}
+
+/// Split `text` into runs at every syntax, changed-token and cursor
+/// boundary. Ranges outside the text or inside a UTF-8 character are dropped.
 pub fn runs(
     text: &str,
     syntax: &[(Range<usize>, SyntaxRole)],
     changed: &[Range<usize>],
+    block: Option<Range<usize>>,
 ) -> Vec<Run> {
     let ok = |r: &Range<usize>| {
         r.start < r.end
@@ -261,6 +274,10 @@ pub fn runs(
     for r in &changed {
         cuts.extend([r.start, r.end]);
     }
+    let block = block.filter(|r| ok(r));
+    if let Some(r) = &block {
+        cuts.extend([r.start, r.end]);
+    }
     cuts.sort_unstable();
     cuts.dedup();
     cuts.windows(2)
@@ -273,9 +290,10 @@ pub fn runs(
                     .find(|(r, _)| r.contains(&at))
                     .map(|(_, role)| *role),
                 changed: changed.iter().any(|r| r.contains(&at)),
+                cursor: block.as_ref().is_some_and(|r| r.contains(&at)),
             }
         })
-        .filter(|r| r.role.is_some() || r.changed)
+        .filter(|r| r.role.is_some() || r.changed || r.cursor)
         .collect()
 }
 
@@ -429,40 +447,38 @@ mod tests {
     }
 
     #[test]
-    fn runs_split_at_syntax_and_change_boundaries() {
+    fn runs_split_at_syntax_change_and_cursor_boundaries() {
+        let run = |range: Range<usize>, role, changed, cursor| Run {
+            range,
+            role,
+            changed,
+            cursor,
+        };
         let r = runs(
             "let x = 1;",
             &[(0..3, SyntaxRole::Keyword), (8..9, SyntaxRole::Number)],
             std::slice::from_ref(&(4..9)),
+            block_cursor("let x = 1;"),
         );
         assert_eq!(
             r,
             vec![
-                Run {
-                    range: 0..3,
-                    role: Some(SyntaxRole::Keyword),
-                    changed: false
-                },
-                Run {
-                    range: 4..8,
-                    role: None,
-                    changed: true
-                },
-                Run {
-                    range: 8..9,
-                    role: Some(SyntaxRole::Number),
-                    changed: true
-                },
+                run(0..1, Some(SyntaxRole::Keyword), false, true),
+                run(1..3, Some(SyntaxRole::Keyword), false, false),
+                run(4..8, None, true, false),
+                run(8..9, Some(SyntaxRole::Number), true, false),
             ]
         );
         // Out of range and mid-character ranges are ignored.
-        assert_eq!(
-            runs(
-                "é",
-                &[(0..1, SyntaxRole::Keyword)],
-                std::slice::from_ref(&(0..9))
-            ),
-            vec![]
-        );
+        let none: &[(Range<usize>, SyntaxRole)] = &[(0..1, SyntaxRole::Keyword)];
+        assert_eq!(runs("é", none, std::slice::from_ref(&(0..9)), None), vec![]);
+    }
+
+    #[test]
+    fn block_cursor_sits_on_the_first_non_blank_character() {
+        assert_eq!(block_cursor("    let"), Some(4..5));
+        assert_eq!(block_cursor("  "), Some(0..1));
+        assert_eq!(block_cursor("é"), Some(0..2));
+        assert_eq!(block_cursor(""), None);
     }
 }
