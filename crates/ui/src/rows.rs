@@ -15,6 +15,8 @@ pub const LINE_H: f32 = 20.;
 pub const COMPOSER_H: f32 = 150.;
 /// A held review comment under its line.
 pub const DRAFT_H: f32 = 56.;
+/// An agent note card under its line (C.4, v1-06).
+pub const NOTE_H: f32 = 132.;
 
 /// One hunk of the step with everything the layout needs.
 pub struct Section<'a> {
@@ -74,6 +76,14 @@ pub enum Row {
     },
     /// The open comment composer, under hunk line `body`.
     Composer { hunk: usize, body: usize },
+    /// The agent's note `idx` (into `Session::notes`), under its line.
+    Note {
+        hunk: usize,
+        body: usize,
+        idx: usize,
+        tag: String,
+        text: String,
+    },
     /// A comment held for the review (store draft `id`), under its line.
     Draft {
         hunk: usize,
@@ -98,6 +108,7 @@ impl Row {
             Row::Line { .. } => LINE_H,
             Row::Composer { .. } => COMPOSER_H,
             Row::Draft { .. } => DRAFT_H,
+            Row::Note { .. } => NOTE_H,
         }
     }
 }
@@ -236,7 +247,7 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
         at += 1;
         while matches!(
             card.rows.get(at),
-            Some(Row::Draft { .. } | Row::Composer { .. })
+            Some(Row::Draft { .. } | Row::Composer { .. } | Row::Note { .. })
         ) {
             at += 1;
         }
@@ -421,6 +432,7 @@ mod tests {
                 Row::Line { line, .. } => format!("{}", line.new_no.unwrap_or(0)),
                 Row::Composer { .. } => "composer".into(),
                 Row::Draft { id, .. } => format!("draft{id}"),
+                Row::Note { idx, .. } => format!("note{idx}"),
             })
             .collect()
     }
