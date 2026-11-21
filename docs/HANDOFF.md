@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-023/T-062). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-041/T-081). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -75,7 +75,7 @@ Source documents (in `../review-tool-handoff/`):
 **UI:**
 - T-003/004/005/006: GPUI, components, keymap, `?`.
 - T-100: video look. T-101/102: motion engine + focus/expand/approve/step-change motions.
-- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus. T-061: clickable steps + Next step, overall bar, `file +N`, step list follows. T-023/T-062: Conversation tab (GitHub timeline, reply composer ⌘↵).
+- T-050: real queue. T-051: description + markdown. T-030: open a PR → checkout → diff → review. T-060: sidebar with real PR meta/title/excerpt, `d` → `Enter` round trip. T-031: file cards + gap rows (`rows.rs` model), tree-sitter syntax on both sides, token spans. T-032: block cursor, `V` visual line + `y` yank (`yank.rs`), `^D/^U`. T-033: collapsed hunks as one cursor stop, approved/category rows, `space` unfolds approved, dim after focus. T-061: clickable steps + Next step, overall bar, `file +N`, step list follows. T-023/T-062: Conversation tab (GitHub timeline, reply composer ⌘↵). T-041/T-081: seen lines + Verdict (donut, CI checks, verdict text, Copy for an agent).
 
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
@@ -96,7 +96,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   ```sh
   B=$(osascript -e 'tell application "System Events" to tell (first process whose name is "review") to get {position, size} of window 1' | tr -d ' '); screencapture -x -R"$B" out.png
   ```
-  Under AeroSpace the window may be off-screen. Then the capture shows whatever covers that area. **Check the image before trusting it.**
+  Under AeroSpace the window may be off-screen. Then capture it by id without moving it: `W=$(aerospace list-windows --all | awk -F'|' '$2 ~ /review/ {gsub(/ /,"",$1); print $1}'); screencapture -x -o -l$W out.png`. Then the capture shows whatever covers that area. **Check the image before trusting it.**
 - **Motion:** record the window with `screencapture -v -V 4 -R"$B" rec.mov` while sending keys. Tile the frames with
   ```sh
   ffmpeg -i rec.mov -vf "select='between(n,A,B)',scale=480:-1,tile=6x3" -fps_mode passthrough -frames:v 1 out.png
@@ -118,10 +118,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 4. ~~T-033~~ done.
 5. ~~T-061~~ done (`◇ N` badges wait for T-072).
 6. ~~T-023 + T-062~~ done (composer typing/⌘↵ untested by me: real keys + outward-facing).
-7. **T-041 + T-081: seen-line tracking + Verdict screen** (v1-15, v1-16).
-   - Coverage donut (Looks good / Read / Not seen), "N of M hunks to go".
-   - CI checks card via `GithubRest` checks.
-   - Verdict textarea, own-PR rule, "Copy for an agent `Y`".
+7. ~~T-041 + T-081~~ done.
 8. **T-080 + T-082: inline comment composer `m`** (v1-05) + submit review.
    - Pending review held until the verdict; submit Approve / Request changes / Comment as one GitHub review.
    - **Ask the user before the first real submission.**

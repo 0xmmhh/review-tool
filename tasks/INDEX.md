@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-041 + T-081** (seen lines + Verdict screen), then T-080/T-082.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-080 + T-082** (inline comment composer `m`, submit review), then the agent (T-070…).
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -59,7 +59,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-032 | Cursor, visual line mode, yank in UI | M3 | T-031, T-006 | medium | done (Opus) |
 | T-033 | Hunk states: collapsed category, approved row, focus border, dim after focus | M3 | T-031 | medium | done (Opus) |
 | T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low |
-| T-041 | Seen-line tracking + coverage | M4 | T-031 | medium |
+| T-041 | Seen-line tracking + coverage | M4 | T-031 | medium | done (Opus, with T-081) |
 | T-050 | Review queue screen with real GitHub PRs | M5 | T-005, T-020, T-022 | low | done (Opus) |
 | T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium | done (Opus; bar wired in T-030) |
 | T-060 | Workspace sidebar: meta, tabs, step list, progress | M6 | T-030, T-005 | low | done (Opus) |
@@ -70,7 +70,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-072 | Inline agent notes | M7 | T-033, T-071 | low |
 | T-073 | Ask panel: dock, context chip, streaming answer, tool log | M7 | T-070, T-032 | medium |
 | T-080 | Inline comment composer + pending review | M8 | T-032 | medium |
-| T-081 | Verdict screen (coverage donut, CI card, verdict text) | M8 | T-041, T-061 | medium |
+| T-081 | Verdict screen (coverage donut, CI card, verdict text) | M8 | T-041, T-061 | medium | done (Opus, see T-041.md) |
 | T-082 | Submit review + "Copy for an agent" | M8 | T-080, T-081 | medium |
 | T-090 | Settings UI | M9 | T-040, T-005 | low |
 | T-091 | Error toasts, empty and loading states | M9 | T-050 | low |

@@ -231,6 +231,41 @@ pub fn cursor_offset(cards: &[CardModel], hunk: usize, line: usize) -> Option<(u
     Some((c, 0.))
 }
 
+/// Hunk lines (step-local hunk, index into `hunk.lines`) that lie fully
+/// inside `top..bottom` (content px), given each card's top (`None` = not
+/// laid out). Only a card's own rows count: collapsed cards pass `false` in
+/// `open` and contribute nothing (their rows are not drawn).
+pub fn visible_lines(
+    cards: &[CardModel],
+    tops: &[Option<f32>],
+    open: &[bool],
+    top: f32,
+    bottom: f32,
+) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for (c, card) in cards.iter().enumerate() {
+        let (Some(Some(card_top)), Some(true)) = (tops.get(c), open.get(c)) else {
+            continue;
+        };
+        let mut y = card_top + HEADER_H;
+        for row in &card.rows {
+            let h = row.height();
+            if let Row::Line {
+                hunk,
+                body: Some(k),
+                ..
+            } = row
+                && y >= top
+                && y + h <= bottom
+            {
+                out.push((*hunk, *k));
+            }
+            y += h;
+        }
+    }
+    out
+}
+
 /// One styled run of a line: syntax role, whether it is a changed token,
 /// and whether the block cursor sits on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,6 +507,24 @@ mod tests {
         // Out of range and mid-character ranges are ignored.
         let none: &[(Range<usize>, SyntaxRole)] = &[(0..1, SyntaxRole::Keyword)];
         assert_eq!(runs("é", none, std::slice::from_ref(&(0..9)), None), vec![]);
+    }
+
+    #[test]
+    fn visible_lines_are_the_hunk_rows_inside_the_viewport() {
+        let f = file(100);
+        let a = hunk("a", "x.rs", 10..14, 4);
+        let mut s = section(0, &a, &f);
+        s.max_above = 9;
+        s.above = 1;
+        let cards = build(&[s]);
+        // header 40, top gap 26, 1 context line, then hunk lines at 86, 106, 126, 146.
+        let top = Some(0.);
+        assert_eq!(
+            visible_lines(&cards, &[top], &[true], 90., 150.),
+            vec![(0, 1), (0, 2)]
+        );
+        assert!(visible_lines(&cards, &[top], &[false], 0., 1000.).is_empty());
+        assert!(visible_lines(&cards, &[None], &[true], 0., 1000.).is_empty());
     }
 
     #[test]
