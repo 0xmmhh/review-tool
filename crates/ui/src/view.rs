@@ -21,10 +21,14 @@ use shell::theme::scale;
 
 /// Card corner radius in the videos.
 const CARD_RADIUS: f32 = 14.;
+/// Space between the file cards of a step.
+const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
 const SIDEBAR_WIDTH: f32 = 375.;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -126,6 +130,8 @@ pub struct AppView {
     plan_error: Option<String>,
     /// When the previous frame started (`REVIEW_PROFILE`).
     last_frame: Option<Instant>,
+    /// `card_models` per step, built once per frame (T-092).
+    frame_cards: RefCell<HashMap<usize, Rc<Vec<rows::CardModel>>>>,
     /// Step, scroll offset, viewport height and focused hunk at the last
     /// seen-lines pass (T-041).
     seen_sig: Option<(usize, i32, i32, usize)>,
@@ -344,6 +350,7 @@ impl AppView {
             posting: false,
             conv_refresh: false,
             last_frame: None,
+            frame_cards: Default::default(),
             planning: None,
             plan_error: None,
             note_handler: None,
@@ -427,7 +434,16 @@ impl AppView {
                     cx.background_executor()
                         .timer(Duration::from_millis(33))
                         .await;
-                    let _ = this.update(cx, |view, cx| view.replay_keys(&key, cx));
+                    let _ = this.update(cx, |view, cx| {
+                        let start = Instant::now();
+                        view.replay_keys(&key, cx);
+                        if std::env::var_os("REVIEW_PROFILE").is_some() {
+                            eprintln!(
+                                "review: hold key handled in {:.1} ms",
+                                start.elapsed().as_secs_f32() * 1000.
+                            );
+                        }
+                    });
                 }
             })
             .detach();
@@ -1799,14 +1815,7 @@ impl AppView {
     /// previous hunk of the same file, else to the top of the file.
     fn max_above(&self, k: usize) -> u32 {
         let h = &self.s.hunks[k];
-        let floor = self
-            .s
-            .hunks
-            .iter()
-            .filter(|o| o.path == h.path && o.new.end <= h.new.start && o.id != h.id)
-            .map(|o| o.new.end.saturating_sub(1))
-            .max()
-            .unwrap_or(0);
+        let floor = self.s.neighbors(k).above.unwrap_or(0);
         h.new.start.saturating_sub(1).saturating_sub(floor)
     }
 
@@ -1814,14 +1823,7 @@ impl AppView {
     /// the same file, else to the end of the file.
     fn max_below(&self, k: usize) -> u32 {
         let h = &self.s.hunks[k];
-        let next = self
-            .s
-            .hunks
-            .iter()
-            .filter(|o| o.path == h.path && o.new.start >= h.new.end && o.id != h.id)
-            .map(|o| o.new.start)
-            .min();
-        match next {
+        match self.s.neighbors(k).below {
             Some(start) => start.saturating_sub(h.new.end),
             None => (self.s.file(&h.path).len() as u32 + 1).saturating_sub(h.new.end),
         }
@@ -3029,7 +3031,15 @@ impl AppView {
 
     /// The file cards of `step` (T-031): one card per run of hunks of one
     /// file; approved, folded and collapsing hunks stand alone.
-    fn card_models(&self, step: usize) -> Vec<rows::CardModel> {
+    fn card_models(&self, step: usize) -> Rc<Vec<rows::CardModel>> {
+        self.frame_cards
+            .borrow_mut()
+            .entry(step)
+            .or_insert_with(|| Rc::new(self.build_cards(step)))
+            .clone()
+    }
+
+    fn build_cards(&self, step: usize) -> Vec<rows::CardModel> {
         let ks = self
             .s
             .steps
@@ -3044,17 +3054,7 @@ impl AppView {
             .enumerate()
             .map(|(i, &k)| {
                 let h = &self.s.hunks[k];
-                let in_file = |above: bool| {
-                    self.s.hunks.iter().any(|o| {
-                        o.path == h.path
-                            && o.id != h.id
-                            && if above {
-                                o.new.end <= h.new.start
-                            } else {
-                                o.new.start >= h.new.end
-                            }
-                    })
-                };
+                let near = self.s.neighbors(k);
                 rows::Section {
                     step_i: i,
                     hunk: h,
@@ -3063,8 +3063,8 @@ impl AppView {
                     below: self.revealed_below(k),
                     max_above: self.max_above(k),
                     max_below: self.max_below(k),
-                    prev_in_file: in_file(true),
-                    next_in_file: in_file(false),
+                    prev_in_file: near.above.is_some(),
+                    next_in_file: near.below.is_some(),
                     scope_row: match self.s.context(k) {
                         Some(diff::HunkContext::Scope(row)) => Some(row),
                         _ => None,
@@ -3205,6 +3205,34 @@ impl AppView {
             on_note: self.note_handler.clone(),
         };
         let cards = self.card_models(step);
+        // Only the rows near the viewport are built (T-092): the current
+        // step scrolls, a leaving one is pinned at the top.
+        let scrolling = cur.is_some();
+        let (view_top, view_h) = if scrolling {
+            (
+                -f32::from(self.scroll.offset().y),
+                f32::from(self.scroll.bounds().size.height),
+            )
+        } else {
+            (0., 0.)
+        };
+        // Not laid out yet: assume a tall window.
+        let view_h = if view_h > 0. { view_h } else { 2000. };
+        let margin = view_h;
+        let mut model_top = 0.;
+        let windows: Vec<std::ops::Range<f32>> = cards
+            .iter()
+            .enumerate()
+            .map(|(c, card)| {
+                let top = scrolling
+                    .then(|| self.card_top(c))
+                    .flatten()
+                    .unwrap_or(model_top);
+                model_top = top + rows::HEADER_H + card.body_height() + 2. + CARD_GAP;
+                let body_top = top + rows::HEADER_H;
+                (view_top - margin - body_top)..(view_top + view_h + margin - body_top)
+            })
+            .collect();
         // Cards after the focused one recede (C.3 "blurred and dimmed"; GPUI
         // has no element blur, so opacity stands in for it).
         let focus_card = cards
@@ -3220,7 +3248,7 @@ impl AppView {
                     .relative()
                     .top(px((1. - enter) * 48.))
                     .opacity(enter * dim)
-                    .child(diffview::file_card(t, card, &cx))
+                    .child(diffview::file_card(t, card, &cx, windows[c].clone()))
             })
             .collect()
     }
@@ -3394,7 +3422,7 @@ impl AppView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap_3()
+                            .gap(px(CARD_GAP))
                             .children(cards),
                     )
                     .when_some(leaving, |d, (prev, alpha)| {
@@ -3407,7 +3435,7 @@ impl AppView {
                                 .overflow_hidden()
                                 .flex()
                                 .flex_col()
-                                .gap_3()
+                                .gap(px(CARD_GAP))
                                 .opacity(alpha)
                                 .children(self.step_cards(prev, None, 1., now)),
                         )
@@ -4548,6 +4576,8 @@ impl Focusable for AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = Instant::now();
+        // State only changes between frames: the cards are rebuilt once per frame.
+        self.frame_cards.get_mut().clear();
         self.tick_motion(window);
         self.sync_reply(window, cx);
         let t = &self.theme;
@@ -4556,6 +4586,8 @@ impl Render for AppView {
             Screen::Description { .. } => self.render_description(),
             Screen::Workspace { tab, .. } => self.render_workspace(tab, cx),
         };
+        // ... and dropped after it, so code between frames never sees stale ones.
+        self.frame_cards.get_mut().clear();
         // REVIEW_PROFILE=1 logs slow frames (building the element tree).
         if std::env::var_os("REVIEW_PROFILE").is_some() {
             let ms = frame_start.elapsed().as_secs_f32() * 1000.;
