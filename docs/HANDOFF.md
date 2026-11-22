@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-092). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-093). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -82,7 +82,7 @@ Source documents (in `../review-tool-handoff/`):
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
 ## 5. How to verify UI work (lessons learned)
-- **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. **For the user to test, launch `target/release/review`** (`cargo build --release -p ui`). Debug is noticeably slower.
+- **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. The app bundle comes from `./scripts/bundle.sh` (`--install` puts it in `~/Applications`). **For the user to test, launch `target/release/review`** (`cargo build --release -p ui`). Debug is noticeably slower.
 - `REVIEW_PROFILE=1` logs frame build times and intervals, plus per frame the cursor's screen y, scroll offset/target and card layout vs. model heights.
 - `REVIEW_ASK="question"` opens the Ask panel and asks the real agent about the cursor line after autostart (spends tokens).
 - `REVIEW_DRAFT="text"` holds a comment on the cursor line after autostart (local DB only). **Delete test drafts afterwards** (`sqlite3 …/review.db "delete from drafts where …"`), or they would go into the user's real review.
@@ -127,7 +127,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 8. ~~T-080 + T-082~~ done (typing/posting/submitting untested by me: outward-facing).
 9. ~~T-070–T-073~~ done: ACP client (omp), planning on open, inline notes, Ask panel. Open: clickable path:line in answers, "Ask" from the composer.
 10. ~~T-040, T-091, T-092~~ done. T-092: rows are virtualized per card, cards are built once per frame, neighbour hunks are precomputed. Steady frames take 2 ms on 1500 hunks (was 226 ms). **On-screen check still open:** the Mac was locked. Run the command in `tasks/T-092.md` and look for blank rows when scrolling fast.
-11. **Next: T-093** (release `.app` bundle), then **T-090** (settings UI: fonts, tint, agent command).
+11. ~~T-093~~ done: `scripts/bundle.sh [--install]` → `target/Review.app` (icon, ad-hoc signature, login-shell PATH inside the bundle).
+12. **Next: T-090** (settings UI: fonts, tint, agent command; `settings.json` exists since T-040). After it, section A is complete. Ask the user what comes next: the motion backlog (B) or the open items from A.
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**
