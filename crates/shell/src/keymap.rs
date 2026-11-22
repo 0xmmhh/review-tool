@@ -185,6 +185,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-/"], KeyAction::Help),
     (Mode::Normal, &["q"], KeyAction::BackToQueue),
     (Mode::Normal, &["p"], KeyAction::ReviewFirst),
+    (Mode::Normal, &["r"], KeyAction::Refresh),
     (Mode::Normal, &["enter"], KeyAction::Confirm),
     // Visual line mode.
     (Mode::VisualLine, &["j"], KeyAction::MoveDown),
@@ -264,6 +265,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::Help, "All keys"),
             (KeyAction::BackToQueue, "Back to queue / quit"),
             (KeyAction::ReviewFirst, "Review first"),
+            (KeyAction::Refresh, "Refresh from GitHub"),
             (KeyAction::Confirm, "Open / confirm"),
         ],
     ),
@@ -857,6 +859,7 @@ mod tests {
                     ("?", "All keys"),
                     ("Q", "Back to queue / quit"),
                     ("P", "Review first"),
+                    ("R", "Refresh from GitHub"),
                     ("↵", "Open / confirm"),
                 ],
             ),

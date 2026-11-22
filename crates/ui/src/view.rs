@@ -133,6 +133,8 @@ pub struct AppView {
     visual: Option<yank::Pos>,
     /// A short confirmation at the bottom ("Copied path:L1-L2") and when.
     toast: Option<(String, Instant)>,
+    /// The toast reports a failure.
+    toast_error: bool,
 }
 
 /// A planning job: the session's key, where the agent runs, what it plans.
@@ -202,6 +204,9 @@ gpui::actions!(
 
 /// Opacity of the cards after the focused one.
 const AFTER_FOCUS: f32 = 0.45;
+
+/// How long an error toast stays up.
+const TOAST_ERROR: Duration = Duration::from_millis(4000);
 
 /// How long a toast stays up.
 const TOAST: Duration = Duration::from_millis(1600);
@@ -319,6 +324,7 @@ impl AppView {
             reviewing: None,
             visual: None,
             toast: None,
+            toast_error: false,
             steps_scroll: ScrollHandle::new(),
             conversation: None,
             conversation_error: None,
@@ -511,6 +517,7 @@ impl AppView {
                         self.open_target(target, cx);
                     }
                 }
+                KeyAction::Refresh => self.refresh_queue(cx),
                 KeyAction::BackToQueue => cx.quit(),
                 _ => {}
             },
@@ -1065,10 +1072,15 @@ impl AppView {
     }
 
     /// A short message at the bottom for [`TOAST`].
+    /// Messages that report a failure ("Could not …", "… could not plan")
+    /// show as errors: red, and up longer (T-091).
     fn show_toast(&mut self, msg: String, cx: &mut Context<Self>) {
+        let error = msg.to_ascii_lowercase().contains("could not");
+        self.toast_error = error;
         self.toast = Some((msg, Instant::now()));
+        let wait = if error { TOAST_ERROR } else { TOAST };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -1654,6 +1666,17 @@ impl AppView {
                 self.nav.set_tab(Tab::Verdict);
                 self.checks_refresh = true;
             }
+            // `r` reloads what the tab shows from GitHub.
+            KeyAction::Refresh => match self.nav.screen {
+                Screen::Workspace {
+                    tab: Tab::Conversation,
+                    ..
+                } => self.conv_refresh = true,
+                Screen::Workspace {
+                    tab: Tab::Verdict, ..
+                } => self.checks_refresh = true,
+                _ => {}
+            },
             KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.sidebar = !self.sidebar,
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
@@ -2022,6 +2045,44 @@ impl AppView {
             .border_color(rgba(self.theme.colors.hairline_strong))
     }
 
+    /// What the queue body says when it has no rows (T-091): loading,
+    /// the error with what to do, or that nothing is waiting.
+    fn queue_placeholder(&self) -> Option<gpui::Div> {
+        if self.queue.count() > 0 || !self.github {
+            return None;
+        }
+        let t = &self.theme;
+        let (title, detail) = match &self.queue.status {
+            QueueStatus::Loading => (
+                "Loading pull requests…".to_string(),
+                "Asking GitHub for your PRs and the ones waiting for your review.".to_string(),
+            ),
+            QueueStatus::Failed(e) => (
+                "Could not load the queue".to_string(),
+                format!("{}. Press R to try again.", queue::friendly_error(e)),
+            ),
+            _ => (
+                "Nothing waiting for you".to_string(),
+                "No open pull requests are yours or ask for your review.".to_string(),
+            ),
+        };
+        Some(
+            div()
+                .pt(px(40.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(div().text_color(rgb(t.colors.muted)).child(detail)),
+        )
+    }
+
     /// Review queue (v1-01): a centered column under a glass header card,
     /// sections with counts, PR rows, and the key-hint bar bottom-left.
     fn render_queue(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -2033,10 +2094,7 @@ impl AppView {
             QueueStatus::Loading => ("Loading pull requests…".to_string(), t.colors.muted),
             QueueStatus::Cached(_) => ("Refreshing…".to_string(), t.colors.faint),
             QueueStatus::Fresh | QueueStatus::Offline => (String::new(), t.colors.faint),
-            QueueStatus::Failed(e) => (
-                format!("GitHub: {}", e.lines().next().unwrap_or("error")),
-                t.colors.deletion,
-            ),
+            QueueStatus::Failed(e) => (queue::friendly_error(e), t.colors.deletion),
         };
         let subtitle = match self.queue.status {
             QueueStatus::Offline => "local review".to_string(),
@@ -2181,6 +2239,7 @@ impl AppView {
                     .flex_col()
                     .pb(px(64.))
                     .child(header)
+                    .when_some(self.queue_placeholder(), |d, p| d.child(p))
                     .children(rows),
             )
             .child(
@@ -3396,10 +3455,23 @@ impl AppView {
             );
         }
         let (text, at) = self.toast.as_ref()?;
-        (now.saturating_duration_since(*at) < TOAST).then(|| {
+        let (icon, color, up) = if self.toast_error {
+            (Icon::X, t.colors.deletion, TOAST_ERROR)
+        } else {
+            (Icon::Check, t.colors.success, TOAST)
+        };
+        (now.saturating_duration_since(*at) < up).then(|| {
             bar()
-                .child(components::icon(Icon::Check, 15., t.colors.success))
-                .child(text.clone())
+                .max_w(px(720.))
+                .child(components::icon(icon, 15., color))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(text.clone()),
+                )
         })
     }
 
