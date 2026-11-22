@@ -22,6 +22,9 @@ const DIM: f32 = 0.55;
 /// The character under the block cursor (dark on the light block).
 const CURSOR_INK: u32 = 0x16161e;
 
+/// A note card's button handler: (note index, "Comment with this"?).
+pub type NoteHandler = std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>;
+
 /// View state of one hunk of the step (indexed by its step index).
 pub struct HunkState<'a> {
     /// Index into `Session::hunks`.
@@ -57,6 +60,11 @@ pub struct Ctx<'a> {
     pub composer: Option<&'a gpui::Entity<gpui_component::input::TextareaState>>,
     /// "Comment now" posts at once: only for GitHub PRs.
     pub can_post: bool,
+    /// The agent's name on note cards (`omp`).
+    pub agent: &'a str,
+    /// A note card's button: (note index, `true` = "Comment with this",
+    /// `false` = "Dismiss").
+    pub on_note: Option<NoteHandler>,
 }
 
 fn badge(s: FileStatus) -> &'static str {
@@ -387,6 +395,101 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
         )
 }
 
+/// The agent's note under its line (C.4, v1-06): name, tag, "Only you see
+/// this", the text, "Comment with this" and "Dismiss".
+fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div {
+    let tag_color = match tag {
+        "Risk" => t.colors.deletion,
+        "Question" => t.colors.note_fg,
+        _ => t.colors.success,
+    };
+    let action = |id: &'static str, label: &str, icon: Option<Icon>, comment: bool| {
+        let on = cx.on_note.clone();
+        div()
+            .id((id, idx))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .text_color(rgb(t.colors.muted))
+            .hover(|d| d.text_color(rgb(t.colors.ink)))
+            .children(icon.map(|i| components::icon(i, 14., t.colors.muted)))
+            .child(label.to_string())
+            .on_click(move |_, _, app| {
+                if let Some(on) = &on {
+                    on(idx, comment, app);
+                }
+            })
+    };
+    div()
+        .h(px(crate::rows::NOTE_H))
+        .flex_none()
+        .px(px(14.))
+        .py(px(8.))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
+                .px(px(14.))
+                .py(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(components::icon(Icon::Bot, 16., t.colors.ink))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(cx.agent.to_string()),
+                        )
+                        .child(
+                            div()
+                                .px(px(7.))
+                                .rounded(px(6.))
+                                .bg(rgba(components::with_alpha(tag_color, 0x2e)))
+                                .text_color(rgb(tag_color))
+                                .text_size(px(13.))
+                                .child(tag.to_string()),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.faint))
+                                .child("Only you see this"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .line_height(px(21.))
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(text.to_string()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(20.))
+                        .text_size(px(14.))
+                        .child(action(
+                            "note-comment",
+                            "Comment with this",
+                            Some(Icon::MessageSquare),
+                            true,
+                        ))
+                        .child(action("note-dismiss", "Dismiss", None, false)),
+                ),
+        )
+}
+
 /// A comment held for the review, under its line.
 fn draft_row(t: &Theme, text: &str) -> gpui::Div {
     div()
@@ -553,6 +656,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
             Row::Line { .. } => line_row(t, cx, row),
             Row::Composer { .. } => composer_row(t, cx),
             Row::Draft { text, .. } => draft_row(t, text),
+            Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
         }));
     match only.and_then(|s| s.body) {
         Some(f) => shell.child(
