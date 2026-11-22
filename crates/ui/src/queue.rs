@@ -379,3 +379,52 @@ mod tests {
         assert_eq!(repo_color("fff"), repo_color("fff"));
     }
 }
+
+/// A GitHub/gh failure in words a user can act on (T-091): missing CLI,
+/// not logged in, offline; anything else is its first line.
+pub fn friendly_error(err: &str) -> String {
+    let e = err.to_ascii_lowercase();
+    if (e.contains("no such file") || e.contains("not found")) && e.contains("gh") {
+        "The GitHub CLI (gh) is not installed: brew install gh, then gh auth login".into()
+    } else if e.contains("gh auth login")
+        || e.contains("not logged")
+        || e.contains("authentication")
+        || e.contains("401")
+    {
+        "Not logged in to GitHub: run gh auth login".into()
+    } else if e.contains("could not resolve")
+        || e.contains("network")
+        || e.contains("timed out")
+        || e.contains("connection")
+    {
+        "GitHub is unreachable: check the connection".into()
+    } else {
+        err.lines()
+            .next()
+            .unwrap_or("unknown error")
+            .trim()
+            .to_string()
+    }
+}
+
+#[cfg(test)]
+mod friendly_tests {
+    use super::friendly_error;
+
+    #[test]
+    fn common_gh_failures_say_what_to_do() {
+        assert!(
+            friendly_error("gh: No such file or directory (os error 2)")
+                .contains("brew install gh")
+        );
+        assert!(
+            friendly_error("To get started with GitHub CLI, please run:  gh auth login")
+                .contains("gh auth login")
+        );
+        assert!(
+            friendly_error("error connecting to api.github.com\ncould not resolve host")
+                .contains("unreachable")
+        );
+        assert_eq!(friendly_error("boom\nstack"), "boom");
+    }
+}
