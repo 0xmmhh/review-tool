@@ -4,12 +4,13 @@
 
 use crate::assets::Icon;
 use crate::components;
-use crate::rows::{CardModel, GAP_H, GapPlace, HEADER_H, LINE_H, Reveal, Row};
+use crate::rows::{self, CardModel, GAP_H, GapPlace, HEADER_H, LINE_H, Reveal, Row};
 use crate::session::Session;
 use diff::{FileStatus, LineKind};
 use gpui::{FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use shell::theme::scale;
+use std::ops::Range;
 
 pub const MONO: &str = "Menlo";
 
@@ -620,7 +621,9 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
 }
 
 /// Render one file card.
-pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
+/// `window` is the part of the card's rows (px below its header) to build;
+/// the rest is kept as empty space of the same height (T-092).
+pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> gpui::Div {
     let focus = card
         .hunks
         .iter()
@@ -647,17 +650,20 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         return shell;
     }
     let cursor_hunk = cx.cursor.map(|(h, _)| h);
+    let (shown, before, after) = rows::window(&card.rows, window.start, window.end);
     let body = div()
         .flex()
         .flex_col()
-        .children(card.rows.iter().map(|row| match row {
+        .when(before > 0., |d| d.child(div().flex_none().h(px(before))))
+        .children(card.rows[shown].iter().map(|row| match row {
             Row::Gap { .. } => gap_row(t, row, cursor_hunk),
             Row::Scope { row, .. } => scope_row(t, row),
             Row::Line { .. } => line_row(t, cx, row),
             Row::Composer { .. } => composer_row(t, cx),
             Row::Draft { text, .. } => draft_row(t, text),
             Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
-        }));
+        }))
+        .when(after > 0., |d| d.child(div().flex_none().h(px(after))));
     match only.and_then(|s| s.body) {
         Some(f) => shell.child(
             div()

@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-091). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-092). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -29,7 +29,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ## 3. Repo and conventions
 - Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`).
-- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (190 tests now).
+- Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (about 210 tests now).
 - One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Per task, write `tasks/T-xxx.md` (what was done + how it was verified), plus `T-xxx.review.md` when there are findings. Update `tasks/INDEX.md` status to `done (Opus)`. Save a screenshot `tasks/T-xxx-*.png` for UI work.
 - **Toolchain:** no Xcode, only Command Line Tools. GPUI must use `features = ["runtime_shaders"]` (already set).
@@ -106,6 +106,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   ffmpeg -i rec.mov -vf "select='between(n,A,B)',scale=480:-1,tile=6x3" -fps_mode passthrough -frames:v 1 out.png
   ```
   and compare with the video strips (`MOTION.md` §2 lists the timestamps).
+- **The bash sandbox cannot open windows.** Launch the app with the sandbox disabled. When the Mac is locked or the display is off, the window gets no frames (`ioreg -n Root -d1 -a | grep -A1 ScreenIsLocked`).
 - **Real keys** via `osascript -e 'tell application "System Events" to keystroke "j"'` only work when the app is frontmost. **Ask the user first or check they're idle.**
 - macOS reports `?` as key `"?"` with no shift; `Key::from_platform` normalizes it. Keep using it.
 - GPUI pitfalls hit so far:
@@ -125,11 +126,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 7. ~~T-041 + T-081~~ done.
 8. ~~T-080 + T-082~~ done (typing/posting/submitting untested by me: outward-facing).
 9. ~~T-070–T-073~~ done: ACP client (omp), planning on open, inline notes, Ask panel. Open: clickable path:line in answers, "Ask" from the composer.
-10. **T-040, T-090, T-091, T-092, T-093:**
-    - settings file + UI (fonts, tint, agent command);
-    - error toasts and empty/loading states;
-    - performance pass on a 10k-line diff;
-    - release `.app` bundle.
+10. ~~T-040, T-091, T-092~~ done. T-092: rows are virtualized per card, cards are built once per frame, neighbour hunks are precomputed. Steady frames take 2 ms on 1500 hunks (was 226 ms). **On-screen check still open:** the Mac was locked. Run the command in `tasks/T-092.md` and look for blank rows when scrolling fast.
+11. **Next: T-093** (release `.app` bundle), then **T-090** (settings UI: fonts, tint, agent command).
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**
@@ -144,7 +142,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 - Real blur would need a custom GPUI shader. Only if the user asks.
 
 ### C. Known gaps / tech debt
-- No row virtualization yet (T-092). No grammar for C#/others: plain text.
+- No grammar for C#/others: plain text.
+- The first frame of a huge file waits for the one-time tree-sitter highlight (~200 ms for 2×12k lines). It could move to a background thread.
 - `view.rs` is ~1900 lines. Split per screen (queue / description / workspace / verdict) when touching it heavily.
 - Steps come from the agent's plan (T-071), cached per diff. Fallback: one step per file.
 - `docs/ARCHITECTURE.md` is partly stale: it still names `ensure_checkout` and 1git chrome. The code and this file win.
