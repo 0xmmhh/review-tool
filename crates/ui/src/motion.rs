@@ -36,8 +36,8 @@ pub fn reduced_motion() -> bool {
     use std::sync::OnceLock;
     static REDUCED: OnceLock<bool> = OnceLock::new();
     *REDUCED.get_or_init(|| {
-        if let Ok(v) = std::env::var("REVIEW_REDUCED_MOTION") {
-            return v == "1" || v.eq_ignore_ascii_case("true");
+        if let Some(v) = crate::settings::reduced_motion() {
+            return v;
         }
         std::process::Command::new("defaults")
             .args(["read", "com.apple.universalaccess", "reduceMotion"])
