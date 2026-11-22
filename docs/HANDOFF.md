@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-091). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-091; T-092 in progress on branch `task/T-092`). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -125,6 +125,13 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 7. ~~T-041 + T-081~~ done.
 8. ~~T-080 + T-082~~ done (typing/posting/submitting untested by me: outward-facing).
 9. ~~T-070–T-073~~ done: ACP client (omp), planning on open, inline notes, Ask panel. Open: clickable path:line in answers, "Ask" from the composer.
+**IN PROGRESS: T-092 (branch `task/T-092`, not merged).**
+- Done so far: dev hooks after start moved to `AppView::after_start_hooks`, so `REVIEW_HOLD`, `REVIEW_ASK`… now also work with `REVIEW_START=workspace` (local reviews).
+- Test repo: `python` generates a 12k-line `big.rs` with a change every 8th line (1500 hunks, one card). It lived in the session scratchpad: regenerate it.
+- Next: measure with `REVIEW_PROFILE=1 REVIEW_AGENT_CMD=false REVIEW_START=workspace REVIEW_HOLD=j:60 target/release/review <repo>`.
+- Then virtualize. Fixed row heights allow rendering only the rows inside the viewport (± a margin) per card, with spacers above and below. Use `card_top` (bounds are unscrolled) plus the scroll offset.
+- Also cache `card_models` per frame: it is built in render, `cursor_line_top` and `track_seen`.
+
 10. **T-040, T-090, T-091, T-092, T-093:**
     - settings file + UI (fonts, tint, agent command);
     - error toasts and empty/loading states;
