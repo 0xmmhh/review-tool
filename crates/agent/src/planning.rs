@@ -53,7 +53,7 @@ Rules:
 - 3 to 12 steps; fewer for a small change. Group hunks that belong to one idea, across files if needed.
 - title: imperative, at most 60 characters. instruction: one or two sentences saying what to check.
 - Mark trivial hunks (imports, formatting, lockfiles, generated code, renames) "collapsed": true with a short "category" such as "Plumbing". Leave real changes uncollapsed without a category.
-- notes: at most 5, only for lines a reviewer should not miss; tag is "Interesting", "Risk" or "Question"; side is "new" or "old".
+- notes: at most 5, only for lines a reviewer should not miss; tag is "Interesting", "Risk" or "Question". line.number is the file line number printed before `|` in the diff; side is "old" for a `-` line, else "new".
 "#,
         title = req.pr_title,
     )

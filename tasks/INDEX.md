@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-072** (inline agent notes), then T-073 (Ask panel).
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-073** (Ask panel), then T-040/T-090–T-093.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -67,7 +67,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-062 | Conversation tab UI | M6 | T-023, T-060 | medium | done (Opus, see T-023.md) |
 | T-070 | ACP client thread (`spawn_agent`) | M7 | T-001 | high | done (Opus) |
 | T-071 | Plan prompt, validation, repair, cache | M7 | T-070 | high | done (Opus) |
-| T-072 | Inline agent notes | M7 | T-033, T-071 | low |
+| T-072 | Inline agent notes | M7 | T-033, T-071 | low | done (Opus) |
 | T-073 | Ask panel: dock, context chip, streaming answer, tool log | M7 | T-070, T-032 | medium |
 | T-080 | Inline comment composer + pending review | M8 | T-032 | medium | done (Opus, with T-082) |
 | T-081 | Verdict screen (coverage donut, CI card, verdict text) | M8 | T-041, T-061 | medium | done (Opus, see T-041.md) |

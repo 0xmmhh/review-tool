@@ -232,16 +232,18 @@ impl Session {
                 .map(|h| agent::HunkRef {
                     id: h.id.0.clone(),
                     path: h.path.clone(),
+                    // `+  128| text`: the file line number (new side, old side
+                    // for deletions) so notes can point at real lines.
                     diff: h
                         .lines
                         .iter()
                         .map(|l| {
-                            let mark = match l.kind {
-                                LineKind::Add => '+',
-                                LineKind::Del => '-',
-                                LineKind::Context => ' ',
+                            let (mark, no) = match l.kind {
+                                LineKind::Add => ('+', l.new_no),
+                                LineKind::Del => ('-', l.old_no),
+                                LineKind::Context => (' ', l.new_no),
                             };
-                            format!("{mark}{}", l.text)
+                            format!("{mark}{:>5}| {}", no.unwrap_or(0), l.text)
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -285,6 +287,35 @@ impl Session {
             .collect();
         self.notes = plan.notes.clone();
         self.planned_by_agent = by_agent;
+    }
+
+    /// Where an agent note sits: the hunk index and the line index in it.
+    /// The number is a file line on the note's side; agents that counted
+    /// lines inside the hunk instead are taken at their word (1-based).
+    pub fn note_pos(&self, n: &agent::Note) -> Option<(usize, usize)> {
+        let i = self.hunks.iter().position(|h| h.id.0 == n.hunk_id)?;
+        let lines = &self.hunks[i].lines;
+        let side = if n.line.side == "old" { "old" } else { "new" };
+        let exact = lines
+            .iter()
+            .position(|l| draft_anchor(l) == Some((side, n.line.number)));
+        let k = exact.or_else(|| {
+            let k = (n.line.number as usize).checked_sub(1)?;
+            (k < lines.len()).then_some(k)
+        })?;
+        Some((i, k))
+    }
+
+    /// Drop note `i` for good (it is removed from the cached plan too).
+    pub fn dismiss_note(&mut self, i: usize) {
+        if i >= self.notes.len() {
+            return;
+        }
+        self.notes.remove(i);
+        if let Some(mut plan) = self.cached_plan() {
+            plan.notes = self.notes.clone();
+            self.cache_plan(&plan);
+        }
     }
 
     /// The agent's plan for this exact diff, if one was cached.
@@ -819,6 +850,32 @@ mod tests {
         std::fs::write(d.path().join("a.rs"), "use std::fmt;\nuse std::io;\n\nimpl Foo {\n    fn bar() {\n        let x = 1;\n    }\n}\n").unwrap();
         let s = Session::load(d.path(), None).unwrap();
         assert_eq!(s.category(0), Some("Plumbing"));
+    }
+
+    #[test]
+    fn notes_anchor_to_file_lines_or_to_positions_in_the_hunk() {
+        let s = Session::demo();
+        let h = &s.hunks[0];
+        let k = h
+            .lines
+            .iter()
+            .position(|l| l.kind == LineKind::Add)
+            .unwrap();
+        let note = |side: &str, number: u32| agent::Note {
+            hunk_id: h.id.0.clone(),
+            line: agent::NoteLine {
+                side: side.into(),
+                number,
+            },
+            tag: "Risk".into(),
+            text: "t".into(),
+        };
+        // The added line's real new-side number.
+        let no = h.lines[k].new_no.unwrap();
+        assert_eq!(s.note_pos(&note("new", no)), Some((0, k)));
+        // A number past the file's lines is a 1-based position in the hunk.
+        assert_eq!(s.note_pos(&note("new", 2)).map(|p| p.0), Some(0));
+        assert_eq!(s.note_pos(&note("new", 99_999)), None);
     }
 
     #[test]
