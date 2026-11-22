@@ -387,6 +387,7 @@ impl AppView {
             me.open = Some(Target::Local);
             me.nav.open_pr(0);
             me.start_review();
+            me.after_start_hooks(cx);
         }
         // REVIEW_KEYS="ljl?" replays typed characters through the keymap
         // (dev; useful where real keystrokes can't be synthesised).
@@ -394,6 +395,55 @@ impl AppView {
             me.replay_keys(&keys, cx);
         }
         me
+    }
+
+    /// Dev hooks that act once a review has started (`REVIEW_ASK`,
+    /// `REVIEW_DRAFT`, `REVIEW_HOLD`, `REVIEW_KEYS_AFTER_START`): after a PR's
+    /// autostart, or at launch with `REVIEW_START=workspace`.
+    fn after_start_hooks(&mut self, cx: &mut Context<Self>) {
+        // REVIEW_ASK="question" opens the Ask panel and asks it
+        // about the cursor line (dev; runs the real agent).
+        if let Ok(q) = std::env::var("REVIEW_ASK") {
+            self.ask_open = true;
+            self.ask_question(q, cx);
+        }
+        // REVIEW_DRAFT="text" holds a comment on the cursor line
+        // (dev; local only, never posted).
+        if let Ok(text) = std::env::var("REVIEW_DRAFT")
+            && let Some(&k) = self.step_hunks().get(self.hunk_cur)
+        {
+            let line = self.s.hunks[k].lines[self.line_cur].clone();
+            let _ = self.s.add_draft(k, &line, &text);
+        }
+        // REVIEW_HOLD="j:60" presses `j` 60 times at key-repeat
+        // pace (33 ms), like a held key (dev; with REVIEW_PROFILE).
+        if let Ok(hold) = std::env::var("REVIEW_HOLD")
+            && let Some((key, n)) = hold.split_once(':')
+            && let Ok(n) = n.parse::<usize>()
+        {
+            let key = key.to_string();
+            cx.spawn(async move |this, cx| {
+                for _ in 0..n {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(33))
+                        .await;
+                    let _ = this.update(cx, |view, cx| view.replay_keys(&key, cx));
+                }
+            })
+            .detach();
+        }
+        // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
+        // (dev; `\n` is Enter).
+        if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
+            self.replay_keys(&keys.replace("\\n", "\n"), cx);
+            eprintln!(
+                "review: after keys screen={:?} step={} cursor={:?} visual={:?}",
+                self.nav.screen,
+                self.nav.step,
+                (self.hunk_cur, self.line_cur),
+                self.visual
+            );
+        }
     }
 
     /// Feed typed characters through the keymap (dev hooks).
@@ -1444,49 +1494,7 @@ impl AppView {
                     if std::mem::take(&mut view.conv_refresh) {
                         view.load_conversation(cx);
                     }
-                    // REVIEW_ASK="question" opens the Ask panel and asks it
-                    // about the cursor line (dev; runs the real agent).
-                    if let Ok(q) = std::env::var("REVIEW_ASK") {
-                        view.ask_open = true;
-                        view.ask_question(q, cx);
-                    }
-                    // REVIEW_DRAFT="text" holds a comment on the cursor line
-                    // (dev; local only, never posted).
-                    if let Ok(text) = std::env::var("REVIEW_DRAFT")
-                        && let Some(&k) = view.step_hunks().get(view.hunk_cur)
-                    {
-                        let line = view.s.hunks[k].lines[view.line_cur].clone();
-                        let _ = view.s.add_draft(k, &line, &text);
-                    }
-                    // REVIEW_HOLD="j:60" presses `j` 60 times at key-repeat
-                    // pace (33 ms), like a held key (dev; with REVIEW_PROFILE).
-                    if let Ok(hold) = std::env::var("REVIEW_HOLD")
-                        && let Some((key, n)) = hold.split_once(':')
-                        && let Ok(n) = n.parse::<usize>()
-                    {
-                        let key = key.to_string();
-                        cx.spawn(async move |this, cx| {
-                            for _ in 0..n {
-                                cx.background_executor()
-                                    .timer(Duration::from_millis(33))
-                                    .await;
-                                let _ = this.update(cx, |view, cx| view.replay_keys(&key, cx));
-                            }
-                        })
-                        .detach();
-                    }
-                    // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
-                    // (dev; `\n` is Enter).
-                    if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
-                        view.replay_keys(&keys.replace("\\n", "\n"), cx);
-                        eprintln!(
-                            "review: after keys screen={:?} step={} cursor={:?} visual={:?}",
-                            view.nav.screen,
-                            view.nav.step,
-                            (view.hunk_cur, view.line_cur),
-                            view.visual
-                        );
-                    }
+                    view.after_start_hooks(cx);
                 }
                 cx.notify();
             });
