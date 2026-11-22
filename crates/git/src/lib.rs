@@ -2,7 +2,7 @@
 //!
 //! Seams (CONTRACT.md): `ensure_pr(detail) -> path`, `pr_diff(base, head)`,
 //! `file_at(sha, path)` + [`FileCache`], `hunks(pr, sha)` (raw patch fetch +
-//! [`retain_approvals`]; Hunk parsing itself lives in M-diff),
+//! approvals follow hunks via `diff::rematch`; Hunk parsing itself lives in M-diff),
 //! `submit_review(pr, verdict, held)`, `checks(pr)`.
 //!
 //! Adapters: [`LocalGit`] shells out to the `git` CLI, [`GithubRest`] shells
@@ -16,7 +16,7 @@ pub mod files;
 pub mod github;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -397,39 +397,6 @@ impl<R: Runner> LocalGit<R> {
     pub fn fetch_patch(&self, repo_dir: &Path, base: &str, head: &str) -> Result<String, GitError> {
         self.git(&["diff", "--unified=3", base, head, "--"], Some(repo_dir))
     }
-}
-
-// ---------------------------------------------------------------------------
-// Hunk stability: approvals survive re-fetch unless the hunk changed
-// ---------------------------------------------------------------------------
-
-/// Keep stored approvals whose hunk id still exists in the fresh hunk list.
-pub fn retain_approvals(previous: &HashSet<HunkId>, current: &[HunkId]) -> HashSet<HunkId> {
-    let fresh: HashSet<&HunkId> = current.iter().collect();
-    previous
-        .iter()
-        .filter(|id| fresh.contains(id))
-        .cloned()
-        .collect()
-}
-
-/// Split the fresh hunk list into still-approved (`kept`) and new/changed (`reset`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HunkChurn {
-    pub kept: Vec<HunkId>,
-    pub reset: Vec<HunkId>,
-}
-
-pub fn classify_hunks(previous: &HashSet<HunkId>, current: &[HunkId]) -> HunkChurn {
-    let (mut kept, mut reset) = (Vec::new(), Vec::new());
-    for id in current {
-        if previous.contains(id) {
-            kept.push(id.clone());
-        } else {
-            reset.push(id.clone());
-        }
-    }
-    HunkChurn { kept, reset }
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,17 +1085,6 @@ mod tests {
             .file_at(Path::new("/repo"), "abc", "a.txt")
             .unwrap_err();
         assert!(err.to_string().contains("not a git repository"));
-    }
-
-    #[test]
-    fn approvals_survive_refetch_only_for_unchanged_hunks() {
-        let prev: HashSet<HunkId> = ["a".to_string(), "b".to_string()].into_iter().collect();
-        let current = vec!["b".to_string(), "c".to_string()];
-        let kept = retain_approvals(&prev, &current);
-        assert_eq!(kept, ["b".to_string()].into_iter().collect());
-        let churn = classify_hunks(&prev, &current);
-        assert_eq!(churn.kept, vec!["b".to_string()]);
-        assert_eq!(churn.reset, vec!["c".to_string()]);
     }
 
     #[test]

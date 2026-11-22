@@ -216,22 +216,6 @@ impl Store {
         Ok(ids)
     }
 
-    /// Drop approvals whose hunk id is gone from the fresh hunk list
-    /// (the hunk changed) and return the ids that were reset.
-    pub fn retain_approvals(&self, pr: &str, current: &[String]) -> Result<Vec<String>> {
-        let kept: HashSet<&String> = current.iter().collect();
-        let before = self.approvals(pr)?;
-        let reset: Vec<String> = before
-            .iter()
-            .filter(|id| !kept.contains(id))
-            .cloned()
-            .collect();
-        for id in &reset {
-            self.unapprove(pr, id)?;
-        }
-        Ok(reset)
-    }
-
     // -- seen lines ---------------------------------------------------------
 
     /// Record one diff line as seen on screen (Verdict "Read" coverage).
@@ -572,22 +556,6 @@ mod tests {
         // Re-opening a migrated database is a no-op.
         Store::open(&dir).unwrap();
         let _ = std::fs::remove_file(&dir);
-    }
-
-    #[test]
-    fn changed_hunks_reset_approvals() {
-        let store = Store::open_in_memory().unwrap();
-        let pr = pr_key("octo", "hunk", 9);
-        store.approve(&pr, "kept").unwrap();
-        store.approve(&pr, "stale").unwrap();
-        let reset = store
-            .retain_approvals(&pr, &["kept".to_string(), "fresh".to_string()])
-            .unwrap();
-        assert_eq!(reset, vec!["stale".to_string()]);
-        assert_eq!(
-            store.approvals(&pr).unwrap(),
-            ["kept".to_string()].into_iter().collect()
-        );
     }
 
     #[test]
