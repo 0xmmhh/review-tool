@@ -65,6 +65,8 @@ pub enum KeyAction {
     BackToQueue,
     /// `p` review first (top of WAITING FOR YOU).
     ReviewFirst,
+    /// `r` refresh from GitHub (queue, conversation, CI checks).
+    Refresh,
     /// `Enter` open / confirm / start review.
     Confirm,
     /// `gg` first row.
@@ -106,6 +108,7 @@ impl KeyAction {
             KeyAction::Help => "?",
             KeyAction::BackToQueue => "Q",
             KeyAction::ReviewFirst => "P",
+            KeyAction::Refresh => "R",
             KeyAction::Confirm => "↵",
             KeyAction::GoTop => "gg",
             KeyAction::GoBottom => "G",
@@ -167,6 +170,7 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "c" | "C" => Some(KeyAction::ConversationTab),
         "q" | "Q" => Some(KeyAction::BackToQueue),
         "p" | "P" => Some(KeyAction::ReviewFirst),
+        "r" | "R" => Some(KeyAction::Refresh),
         "?" => Some(KeyAction::Help),
         _ => None,
     }
@@ -227,6 +231,7 @@ mod tests {
             ("?", KeyAction::Help),
             ("q", KeyAction::BackToQueue),
             ("p", KeyAction::ReviewFirst),
+            ("r", KeyAction::Refresh),
             ("Enter", KeyAction::Confirm),
         ];
         for (raw, want) in cases {

@@ -194,17 +194,26 @@ impl AcpClient {
             pending,
             updates,
         };
-        client.request(
-            "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {
-                    "fs": { "readTextFile": false, "writeTextFile": false },
-                    "terminal": false
-                }
-            }),
-            Duration::from_secs(60),
-        )?;
+        // An agent that is missing or not logged in dies before answering.
+        let explain = |e: AgentError| {
+            AgentError(format!(
+                "`{cmd}` did not start as an ACP agent ({}). Is it installed? Set \"agent_cmd\" in settings.json.",
+                e.0
+            ))
+        };
+        client
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {
+                        "fs": { "readTextFile": false, "writeTextFile": false },
+                        "terminal": false
+                    }
+                }),
+                Duration::from_secs(60),
+            )
+            .map_err(explain)?;
         Ok(client)
     }
 
