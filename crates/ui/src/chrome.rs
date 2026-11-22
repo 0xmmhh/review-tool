@@ -34,10 +34,12 @@ pub enum Backdrop {
 }
 
 impl Backdrop {
+    /// From the settings (`REVIEW_BACKDROP` or `backdrop` in the file).
     pub fn from_env() -> Self {
-        match std::env::var("REVIEW_BACKDROP").as_deref() {
-            Ok("aurora") => Backdrop::Aurora,
-            _ => Backdrop::Glass,
+        if crate::settings::aurora() {
+            Backdrop::Aurora
+        } else {
+            Backdrop::Glass
         }
     }
 }
@@ -55,10 +57,7 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
     let root = div().size_full().relative();
     let root = match Backdrop::from_env() {
         Backdrop::Glass => {
-            let tint = std::env::var("REVIEW_GLASS_TINT")
-                .ok()
-                .and_then(|v| u8::from_str_radix(v.trim_start_matches("0x"), 16).ok())
-                .unwrap_or(GLASS_TINT);
+            let tint = crate::settings::glass_tint();
             root.bg(rgba(with_alpha(GLASS_TINT_COLOR, tint)))
         }
         Backdrop::Aurora => {
