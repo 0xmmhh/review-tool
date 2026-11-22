@@ -48,6 +48,47 @@ pub struct Session {
     words: RefCell<HashMap<usize, Rc<WordSpans>>>,
     /// Changed lines that were on screen (T-041), loaded on first use.
     seen: RefCell<Option<HashSet<(String, u32)>>>,
+    /// Per hunk, the nearest other hunks of its file (computed once).
+    neighbors: Vec<Neighbors>,
+    /// `context` per hunk and `scope` per line, computed once (T-092).
+    contexts: RefCell<HashMap<usize, Option<HunkContext>>>,
+    scopes: RefCell<HashMap<(String, u32), String>>,
+}
+
+/// The nearest other hunks of a hunk's file, in new-side lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Neighbors {
+    /// Last line of the closest hunk above, if any.
+    pub above: Option<u32>,
+    /// First line of the closest hunk below, if any.
+    pub below: Option<u32>,
+}
+
+/// [`Neighbors`] for every hunk; quadratic only within one file.
+fn neighbors(hunks: &[Hunk]) -> Vec<Neighbors> {
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, h) in hunks.iter().enumerate() {
+        by_path.entry(h.path.as_str()).or_default().push(i);
+    }
+    let mut out = vec![Neighbors::default(); hunks.len()];
+    for ids in by_path.values() {
+        for &i in ids {
+            let h = &hunks[i];
+            let others = ids.iter().filter(|&&o| o != i).map(|&o| &hunks[o]);
+            out[i] = Neighbors {
+                above: others
+                    .clone()
+                    .filter(|o| o.new.end <= h.new.start)
+                    .map(|o| o.new.end.saturating_sub(1))
+                    .max(),
+                below: others
+                    .filter(|o| o.new.start >= h.new.end)
+                    .map(|o| o.new.start)
+                    .min(),
+            };
+        }
+    }
+    out
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -193,6 +234,9 @@ impl Session {
         key: String,
     ) -> Self {
         let mut s = Self {
+            neighbors: neighbors(&hunks),
+            contexts: Default::default(),
+            scopes: Default::default(),
             repo,
             repo_name,
             branch,
@@ -523,15 +567,35 @@ impl Session {
     /// Function context of hunk `i` (C.3a): extend to a near signature, or
     /// show a scope row for a far one. Deleted files use the old side.
     pub fn context(&self, i: usize) -> Option<HunkContext> {
+        if let Some(c) = self.contexts.borrow().get(&i) {
+            return c.clone();
+        }
         let h = &self.hunks[i];
         let file = self.parsed(&h.path);
         let old = file.is_none().then(|| self.old_parsed(&h.path)).flatten();
-        diff::hunk_context(h, file.as_deref(), old.as_deref())
+        let c = diff::hunk_context(h, file.as_deref(), old.as_deref());
+        self.contexts.borrow_mut().insert(i, c.clone());
+        c
+    }
+
+    /// The nearest other hunks of hunk `i`'s file.
+    pub fn neighbors(&self, i: usize) -> Neighbors {
+        self.neighbors[i]
     }
 
     /// Signature of the innermost scope around `line` (1-based), trimmed.
     /// Uses tree-sitter when the language is supported, else a text heuristic.
     pub fn scope(&self, path: &str, line: u32) -> String {
+        let key = (path.to_string(), line);
+        if let Some(s) = self.scopes.borrow().get(&key) {
+            return s.clone();
+        }
+        let s = self.scope_uncached(path, line);
+        self.scopes.borrow_mut().insert(key, s.clone());
+        s
+    }
+
+    fn scope_uncached(&self, path: &str, line: u32) -> String {
         if let Some(file) = self.parsed(path) {
             return diff::enclosing_scope(&file, line)
                 .map(|s| s.signature)
@@ -682,6 +746,39 @@ fn is_scope_header(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neighbors_are_the_closest_hunks_of_the_same_file() {
+        let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+                    @@ -1,1 +1,1 @@\n-a\n+b\n\
+                    @@ -10,1 +10,1 @@\n-a\n+b\n\
+                    @@ -20,1 +20,1 @@\n-a\n+b\n\
+                    diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n\
+                    @@ -5,1 +5,1 @@\n-a\n+b\n";
+        let n = neighbors(&diff::parse_unified_diff(diff));
+        assert_eq!(
+            n[0],
+            Neighbors {
+                above: None,
+                below: Some(10)
+            }
+        );
+        assert_eq!(
+            n[1],
+            Neighbors {
+                above: Some(1),
+                below: Some(20)
+            }
+        );
+        assert_eq!(
+            n[2],
+            Neighbors {
+                above: Some(10),
+                below: None
+            }
+        );
+        assert_eq!(n[3], Neighbors::default());
+    }
 
     fn sh(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")

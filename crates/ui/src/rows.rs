@@ -278,6 +278,29 @@ pub fn cursor_offset(cards: &[CardModel], hunk: usize, line: usize) -> Option<(u
     Some((c, 0.))
 }
 
+/// The rows that overlap `top..bottom` (px from the first row) and the
+/// heights of the rows before and after them, which are drawn as spacers:
+/// only what is near the viewport is built (T-092).
+pub fn window(rows: &[Row], top: f32, bottom: f32) -> (Range<usize>, f32, f32) {
+    let (mut y, mut before, mut after) = (0., 0., 0.);
+    let mut skipped = 0;
+    let mut end = 0;
+    for row in rows {
+        let h = row.height();
+        if y + h <= top {
+            before += h;
+            skipped += 1;
+            end = skipped;
+        } else if y >= bottom {
+            after += h;
+        } else {
+            end += 1;
+        }
+        y += h;
+    }
+    (skipped..end, before, after)
+}
+
 /// Hunk lines (step-local hunk, index into `hunk.lines`) that lie fully
 /// inside `top..bottom` (content px), given each card's top (`None` = not
 /// laid out). Only a card's own rows count: collapsed cards pass `false` in
@@ -605,5 +628,52 @@ mod tests {
         assert_eq!(block_cursor("  "), Some(0..1));
         assert_eq!(block_cursor("é"), Some(0..2));
         assert_eq!(block_cursor(""), None);
+    }
+
+    fn plain_rows(n: usize) -> Vec<Row> {
+        (0..n)
+            .map(|k| Row::Line {
+                hunk: 0,
+                line: Line {
+                    kind: LineKind::Context,
+                    old_no: None,
+                    new_no: None,
+                    text: String::new(),
+                    dim: false,
+                },
+                body: Some(k),
+                reveal: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn window_keeps_only_overlapping_rows_and_their_spacers() {
+        let rows = plain_rows(100);
+        let (r, before, after) = window(&rows, 205., 410.);
+        assert_eq!(r, 10..21);
+        assert_eq!(before, 200.);
+        assert_eq!(after, 79. * LINE_H);
+        assert_eq!(before + after + r.len() as f32 * LINE_H, 100. * LINE_H);
+    }
+
+    #[test]
+    fn window_everything_and_nothing() {
+        let rows = plain_rows(10);
+        assert_eq!(
+            window(&rows, f32::NEG_INFINITY, f32::INFINITY),
+            (0..10, 0., 0.)
+        );
+        assert_eq!(window(&rows, 1000., 2000.), (10..10, 200., 0.));
+        assert_eq!(window(&rows, -500., -1.), (0..0, 0., 200.));
+        assert_eq!(window(&[], 0., 100.), (0..0, 0., 0.));
+    }
+
+    #[test]
+    fn window_with_mixed_heights() {
+        let mut rows = plain_rows(3);
+        rows.insert(1, Row::Composer { hunk: 0, body: 0 });
+        // 0..20 line, 20..170 composer, 170..190, 190..210.
+        assert_eq!(window(&rows, 100., 175.), (1..3, 20., 20.));
     }
 }
