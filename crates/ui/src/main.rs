@@ -11,6 +11,7 @@ mod queue;
 mod rows;
 mod sandbox;
 mod session;
+mod settings;
 mod view;
 mod yank;
 

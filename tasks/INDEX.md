@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-040** (settings + store cleanup), then T-090–T-093.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-091** (error toasts, empty/loading states), then T-090, T-092, T-093.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -58,7 +58,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-031 | Diff row renderer over `model::Row` with `list()` virtualization | M3 | T-030, T-004, T-005 | high | done (Opus; virtualization moved to T-092) |
 | T-032 | Cursor, visual line mode, yank in UI | M3 | T-031, T-006 | medium | done (Opus) |
 | T-033 | Hunk states: collapsed category, approved row, focus border, dim after focus | M3 | T-031 | medium | done (Opus) |
-| T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low |
+| T-040 | Store: settings file, DB location, approvals re-match persistence | M4 | T-013 | low | done (Opus) |
 | T-041 | Seen-line tracking + coverage | M4 | T-031 | medium | done (Opus, with T-081) |
 | T-050 | Review queue screen with real GitHub PRs | M5 | T-005, T-020, T-022 | low | done (Opus) |
 | T-051 | PR description screen + markdown + "Start the review" bar | M5 | T-005, T-021 | medium | done (Opus; bar wired in T-030) |

@@ -161,7 +161,7 @@ fn plan_job(s: &mut Session) -> Option<PlanJob> {
 
 /// The agent's display name: the command's first word (`omp`).
 fn agent_name() -> String {
-    agent::acp::agent_cmd()
+    crate::settings::agent_cmd()
         .split_whitespace()
         .next()
         .and_then(|w| w.rsplit('/').next())
@@ -216,9 +216,7 @@ enum Prepare {
 
 /// Clone/fetch/worktree and diff a PR; runs on the background executor.
 fn prepare_pr(detail: &PrDetail) -> Result<(std::path::PathBuf, Vec<Hunk>), String> {
-    let root = crate::session::app_support_dir()
-        .ok_or("no home directory")?
-        .join("workspace");
+    let root = crate::settings::workspace().ok_or("no home directory")?;
     let git = git::LocalGit::new(SystemRunner);
     let worktree = git.ensure_pr(&root, detail).map_err(|e| e.to_string())?;
     let repo = git.repo_dir(&root, &detail.pr);
@@ -800,7 +798,7 @@ impl AppView {
                         _ => {
                             let c = Arc::new(
                                 agent::acp::AcpClient::spawn(
-                                    &agent::acp::agent_cmd(),
+                                    &crate::settings::agent_cmd(),
                                     &cwd,
                                     login_path(),
                                 )
@@ -1297,10 +1295,13 @@ impl AppView {
     /// Ask the agent for a plan in the background (T-071).
     fn spawn_planning(&mut self, job: PlanJob, cx: &mut Context<Self>) {
         let PlanJob { key, cwd, req } = job;
-        eprintln!("review: planning {key} with `{}`", agent::acp::agent_cmd());
+        eprintln!(
+            "review: planning {key} with `{}`",
+            crate::settings::agent_cmd()
+        );
         self.planning = Some((key.clone(), Instant::now()));
         let task = cx.background_executor().spawn(async move {
-            agent::planning::run(&agent::acp::agent_cmd(), &cwd, login_path(), &req)
+            agent::planning::run(&crate::settings::agent_cmd(), &cwd, login_path(), &req)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
