@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-093** (release `.app` bundle), then T-090.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-090** (settings UI).
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -75,7 +75,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-090 | Settings UI | M9 | T-040, T-005 | low |
 | T-091 | Error toasts, empty and loading states | M9 | T-050 | low | done (Opus) |
 | T-092 | Performance pass on a 10k-line diff | M9 | T-031 | medium | done (Opus; on-screen check open) |
-| T-093 | Release build + app bundle | M9 | all | medium |
+| T-093 | Release build + app bundle | M9 | all | medium | done (Opus) |
 
 ## Coverage of `PROMPT.md` §7 acceptance checklist
 
