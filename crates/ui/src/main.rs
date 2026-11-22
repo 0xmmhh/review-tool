@@ -20,7 +20,23 @@ use gpui::{
     WindowOptions, point, prelude::*, px, size,
 };
 
+/// Launched from Finder or the Dock, the app gets launchd's bare PATH
+/// (`/usr/bin:/bin:…`), so `gh` (Homebrew) and the agent (`~/.local/bin`)
+/// are not found. Inside an `.app` bundle, take the login shell's PATH.
+fn use_login_path() {
+    let in_bundle = std::env::current_exe()
+        .is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
+    if !in_bundle {
+        return;
+    }
+    if let Some(path) = agent::acp::login_path() {
+        // SAFETY: first thing in `main`, before any other thread exists.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 fn main() {
+    use_login_path();
     let app = Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {
@@ -77,7 +93,11 @@ fn load_session() -> (session::Session, view::Options) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let github = !flag("--offline") && !flag("--demo");
-    let positional: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    // Old macOS passes `-psn_…` (process serial number) to bundled apps.
+    let positional: Vec<&String> = args
+        .iter()
+        .filter(|a| !a.starts_with("--") && !a.starts_with("-psn_"))
+        .collect();
     let local = |s: session::Session| {
         let has_local = !s.hunks.is_empty();
         (s, view::Options { github, has_local })
