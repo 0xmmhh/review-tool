@@ -237,6 +237,26 @@ pub fn avatar(_t: &Theme, label: &str, size: f32, color: u32) -> Div {
         .child(split_mnemonic(label).0)
 }
 
+/// The agent's logo by its command name: Claude's or omp's mark, else a
+/// robot outline.
+pub fn agent_icon(t: &Theme, agent: &str, size: f32) -> gpui::AnyElement {
+    let name = agent.to_ascii_lowercase();
+    let logo = if name.contains("claude") {
+        Some("logos/claude.svg")
+    } else if name == "omp" || name.contains("oh-my-pi") {
+        Some("logos/omp.svg")
+    } else {
+        None
+    };
+    match logo {
+        Some(path) => gpui::img(path)
+            .flex_none()
+            .size(px(size))
+            .into_any_element(),
+        None => icon(crate::assets::Icon::Bot, size, t.colors.ink).into_any_element(),
+    }
+}
+
 /// A thin horizontal progress bar, `done` in success green.
 pub fn progress_bar(t: &Theme, fraction: f32) -> Div {
     let fraction = fraction.clamp(0., 1.);
