@@ -245,6 +245,12 @@ enum Field {
     Agent,
 }
 
+// Tab and shift-tab: gpui-component's Root binds them to focus cycling, so
+// the view binds them itself in its own (deeper) key context.
+gpui::actions!(review, [NextTabKey, PrevTabKey]);
+/// The view's key context, deeper than Root's.
+pub const KEY_CONTEXT: &str = "ReviewApp";
+
 // The Ask panel's buttons (T-073).
 gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk]);
 
@@ -579,7 +585,7 @@ impl AppView {
         // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
         // (dev; `\n` is Enter).
         if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
-            self.replay_keys(&keys.replace("\\n", "\n"), cx);
+            self.replay_keys(&keys.replace("\\n", "\n").replace("\\t", "\t"), cx);
             eprintln!(
                 "review: after keys screen={:?} step={} cursor={:?} visual={:?}",
                 self.nav.screen,
@@ -611,6 +617,7 @@ impl AppView {
             .to_string();
             let name = match c {
                 '\n' => "enter",
+                '\t' => "tab",
                 ' ' => "space",
                 _ => ch.as_str(),
             };
@@ -659,6 +666,14 @@ impl AppView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if std::env::var_os("REVIEW_PROFILE").is_some() {
+            eprintln!(
+                "review: key {:?} char {:?} mode {:?}",
+                ev.keystroke.key,
+                ev.keystroke.key_char,
+                self.mode()
+            );
+        }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
         }
@@ -5349,6 +5364,17 @@ impl Render for AppView {
         }
         div()
             .id("root")
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &NextTabKey, _w, cx| {
+                if this.composing.is_none() {
+                    this.dispatch(KeyAction::NextTab, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevTabKey, _w, cx| {
+                if this.composing.is_none() {
+                    this.dispatch(KeyAction::PrevTab, cx);
+                }
+            }))
             .when_some(crate::settings::ui_font(), |d, f| d.font_family(f))
             .track_focus(&self.focus)
             // The composer's text field handles keys itself, so ⌘↵ and esc
