@@ -161,6 +161,8 @@ pub struct AppView {
     last_frame: Option<Instant>,
     /// `card_models` per step, built once per frame (T-092).
     frame_cards: RefCell<HashMap<usize, Rc<Vec<rows::CardModel>>>>,
+    /// GitHub profile pictures (downloaded in the background).
+    avatars: crate::avatars::Avatars,
     /// Step, scroll offset, viewport height and focused hunk at the last
     /// seen-lines pass (T-041).
     seen_sig: Option<(usize, i32, i32, usize)>,
@@ -380,6 +382,7 @@ impl AppView {
             conv_refresh: false,
             last_frame: None,
             frame_cards: Default::default(),
+            avatars: Default::default(),
             planning: None,
             plan_error: None,
             note_handler: None,
@@ -2225,8 +2228,7 @@ impl AppView {
                 self.queue_row(
                     "queue-local",
                     self.queue.is_selected(&row),
-                    &l.repo_name,
-                    t.colors.brand,
+                    components::avatar(t, &l.repo_name, 30., t.colors.brand),
                     l.branch.clone(),
                     if l.hunks.is_empty() {
                         "no changes to review".to_string()
@@ -2252,8 +2254,8 @@ impl AppView {
                 self.queue_row(
                     gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
                     self.queue.is_selected(&row),
-                    &it.pr.repo,
-                    queue::repo_color(&it.pr.repo),
+                    // The author's GitHub picture.
+                    self.user_avatar(&it.author, 30.),
                     it.title.clone(),
                     format!(
                         "{}/{} #{} · {}{}",
@@ -2309,7 +2311,9 @@ impl AppView {
                         .gap(px(16.))
                         .child(self.hint("J K", "move"))
                         .child(self.hint("↵", "review"))
-                        .when(self.github, |d| d.child(self.hint("P", "review first")))
+                        .when(self.queue.has_waiting(), |d| {
+                            d.child(self.hint("P", "review first"))
+                        })
                         .child(self.hint("?", "all keys"))
                         .child(self.hint("Q", "quit")),
                 ),
@@ -2322,8 +2326,7 @@ impl AppView {
         &self,
         id: impl Into<gpui::ElementId>,
         selected: bool,
-        repo: &str,
-        color: u32,
+        avatar: gpui::Div,
         title: String,
         meta: String,
         right: String,
@@ -2342,7 +2345,7 @@ impl AppView {
                     d.bg(rgba(t.colors.glass_hover))
                         .border_color(rgba(t.colors.hairline_strong))
                 })
-                .child(components::avatar(t, repo, 30., color))
+                .child(avatar)
                 .child(
                     div()
                         .flex_1()
@@ -2598,12 +2601,7 @@ impl AppView {
                             .text_size(px(15.))
                             .text_color(rgb(t.colors.muted))
                             .child(pill(state, state_color))
-                            .child(components::avatar(
-                                t,
-                                &author,
-                                20.,
-                                queue::repo_color(&author),
-                            ))
+                            .child(self.user_avatar(&author, 20.))
                             .child(div().text_color(rgb(t.colors.ink)).child(author.clone()))
                             .when_some(detail.filter(|d| !d.created_at.is_empty()), |row, d| {
                                 row.child(format!(
@@ -2710,6 +2708,44 @@ impl AppView {
     }
 
     /// Markdown blocks in the description's style.
+    /// `login`'s GitHub picture, or the letter avatar until it is downloaded.
+    fn user_avatar(&self, login: &str, size: f32) -> gpui::Div {
+        match self.avatars.path(login) {
+            Some(path) => div()
+                .flex_none()
+                .size(px(size))
+                .child(gpui::img(path).size(px(size)).rounded_full()),
+            None => components::avatar(&self.theme, login, size, queue::repo_color(login)),
+        }
+    }
+
+    /// Download the pictures asked for while rendering, then redraw.
+    fn fetch_avatars(&self, cx: &mut Context<Self>) {
+        let wanted = self.avatars.take_wanted();
+        if wanted.is_empty() {
+            return;
+        }
+        let job = cx.background_executor().spawn(async move {
+            wanted
+                .into_iter()
+                .map(|login| {
+                    let path = crate::avatars::fetch(&login);
+                    (login, path)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await;
+            let _ = this.update(cx, |view, cx| {
+                for (login, path) in got {
+                    view.avatars.loaded(&login, path);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
         use markdown::Block;
         let t = &self.theme;
@@ -3182,12 +3218,7 @@ impl AppView {
                             .child(format!("#{}", d.pr.number)),
                     )
                     .child(pill(state, color))
-                    .child(components::avatar(
-                        t,
-                        &d.author,
-                        18.,
-                        queue::repo_color(&d.author),
-                    ))
+                    .child(self.user_avatar(&d.author, 18.))
                     .child(
                         div()
                             .min_w_0()
@@ -3765,12 +3796,7 @@ impl AppView {
                     div()
                         .flex()
                         .gap(px(12.))
-                        .child(components::avatar(
-                            t,
-                            &e.author,
-                            26.,
-                            queue::repo_color(&e.author),
-                        ))
+                        .child(self.user_avatar(&e.author, 26.))
                         .child(
                             div()
                                 .flex_1()
@@ -4787,6 +4813,7 @@ impl Render for AppView {
         };
         // ... and dropped after it, so code between frames never sees stale ones.
         self.frame_cards.get_mut().clear();
+        self.fetch_avatars(cx);
         // REVIEW_PROFILE=1 logs slow frames (building the element tree).
         if std::env::var_os("REVIEW_PROFILE").is_some() {
             let ms = frame_start.elapsed().as_secs_f32() * 1000.;
