@@ -184,17 +184,21 @@ impl QueueModel {
             .and_then(|r| self.row_target(r))
     }
 
-    /// `p`: the first PR waiting for your review, else the first PR at all
-    /// (with only your own PRs, `p` used to do nothing).
+    /// `p`: the first PR waiting for your review.
     pub fn select_first_waiting(&mut self) -> Option<Target> {
-        let rows = self.selectable();
-        let waiting = |r: &Row| matches!(r, Row::Item(i) if self.items[*i].section == QueueSection::WaitingForYou);
-        let pos = rows
-            .iter()
-            .position(waiting)
-            .or_else(|| rows.iter().position(|r| matches!(r, Row::Item(_))))?;
+        let pos = self.selectable().iter().position(
+            |r| matches!(r, Row::Item(i) if self.items[*i].section == QueueSection::WaitingForYou),
+        )?;
         self.selected = pos;
         self.target()
+    }
+
+    /// Someone is waiting for your review (`P` is only offered then; with
+    /// none it would just be `Enter` again).
+    pub fn has_waiting(&self) -> bool {
+        self.items
+            .iter()
+            .any(|it| it.section == QueueSection::WaitingForYou)
     }
 
     /// "Show N older" for `section`.
@@ -357,13 +361,12 @@ mod tests {
             q.select_first_waiting(),
             Some(Target::Pr(PrRef::new("octo", "repo", 9)))
         );
-        // Nothing waiting: the first PR, not the local row.
+        assert!(q.has_waiting());
+        // Only your own PRs: nothing to jump to, and `P` is not offered.
         let mut own = QueueModel::new(true, QueueStatus::Fresh);
         own.set_items(vec![item(4, QueueSection::Yours)]);
-        assert_eq!(
-            own.select_first_waiting(),
-            Some(Target::Pr(PrRef::new("octo", "repo", 4)))
-        );
+        assert!(!own.has_waiting());
+        assert_eq!(own.select_first_waiting(), None);
         let mut empty = QueueModel::new(false, QueueStatus::Fresh);
         assert_eq!(empty.select_first_waiting(), None);
     }

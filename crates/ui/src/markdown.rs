@@ -65,6 +65,10 @@ pub fn excerpt(src: &str) -> String {
 /// Parse GitHub-flavored markdown into blocks. HTML is dropped (GitHub PR
 /// bodies often carry `<!-- -->` comments and bot `<details>` tags).
 pub fn parse(src: &str) -> Vec<Block> {
+    // Bodies written through a shell (`gh pr create --body "…"`) often carry
+    // escaped backticks; GitHub shows them literally, but they were meant as
+    // code, so read them as code.
+    let src = &src.replace("\\`", "`");
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
@@ -264,6 +268,16 @@ mod tests {
         let src = "<!-- bot -->\n## Summary\n\nUpdate the **pinned**\ncompiler.\n\n```sh\nmake\n```\n\n- keep `x`\n";
         assert_eq!(excerpt(src), "Summary Update the pinned compiler. keep x");
         assert_eq!(excerpt("   "), "");
+    }
+
+    #[test]
+    fn escaped_backticks_are_code() {
+        let blocks = parse("In the new look (\\`--new-ui\\`) it plays.");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(runs.iter().any(|r| r.style.code && r.text == "--new-ui"));
+        assert!(!plain(runs).contains('`'));
     }
 
     #[test]
