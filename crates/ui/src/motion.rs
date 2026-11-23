@@ -30,15 +30,16 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// `true` when motion should be replaced by short cross-fades: the macOS
-/// "Reduce motion" setting, or `REVIEW_REDUCED_MOTION=1`. Read once.
+/// `true` when motion should be replaced by short cross-fades: the
+/// setting (or `REVIEW_REDUCED_MOTION`) if set, else the macOS "Reduce
+/// motion" setting (read once).
 pub fn reduced_motion() -> bool {
     use std::sync::OnceLock;
-    static REDUCED: OnceLock<bool> = OnceLock::new();
-    *REDUCED.get_or_init(|| {
-        if let Some(v) = crate::settings::reduced_motion() {
-            return v;
-        }
+    static SYSTEM: OnceLock<bool> = OnceLock::new();
+    if let Some(v) = crate::settings::reduced_motion() {
+        return v;
+    }
+    *SYSTEM.get_or_init(|| {
         std::process::Command::new("defaults")
             .args(["read", "com.apple.universalaccess", "reduceMotion"])
             .output()

@@ -12,7 +12,35 @@ use shell::Theme;
 use shell::theme::scale;
 use std::ops::Range;
 
-pub const MONO: &str = "Menlo";
+thread_local! {
+    /// The diff font and size from the settings, refreshed once per frame
+    /// by [`load_fonts`] (rows ask for them many times per frame).
+    static CODE_FONT: std::cell::RefCell<(gpui::SharedString, f32)> =
+        std::cell::RefCell::new((crate::settings::CODE_FONT.into(), crate::settings::CODE_SIZE as f32));
+}
+
+/// Take the code font and size from the settings (start of each frame).
+pub fn load_fonts() {
+    let font = crate::settings::code_font();
+    let size = f32::from(crate::settings::code_size());
+    CODE_FONT.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.0 != font.as_str() {
+            f.0 = font.into();
+        }
+        f.1 = size;
+    });
+}
+
+/// The monospace font of the diff and code blocks.
+pub fn mono() -> gpui::SharedString {
+    CODE_FONT.with(|f| f.borrow().0.clone())
+}
+
+/// The diff's text size.
+pub fn code_px() -> gpui::Pixels {
+    px(CODE_FONT.with(|f| f.borrow().1))
+}
 
 // The comment composer's buttons (handled by the view, T-080).
 gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
@@ -95,8 +123,8 @@ fn dots_gutter(t: &Theme) -> [gpui::Div; 2] {
             .w(px(GUTTER_W))
             .flex_none()
             .text_right()
-            .font_family(MONO)
-            .text_sm()
+            .font_family(mono())
+            .text_size(code_px())
             .text_color(rgb(t.diff.faint))
             .child("..")
     })
@@ -160,8 +188,8 @@ fn scope_row(t: &Theme, row: &diff::ScopeRow) -> gpui::Div {
         .gap_2()
         .pr_3()
         .bg(rgb(t.diff.hunk_bg))
-        .font_family(MONO)
-        .text_sm()
+        .font_family(mono())
+        .text_size(code_px())
         .children(dots_gutter(t))
         .child(div().w(px(13.)).flex_none())
         .child(div().text_color(rgb(t.diff.faint)).child("⌃"))
@@ -271,8 +299,8 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         .flex_none()
         .flex()
         .items_center()
-        .font_family(MONO)
-        .text_sm()
+        .font_family(mono())
+        .text_size(code_px())
         .gap_2()
         .pr_3()
         .when_some(line_bg, |d, c| d.bg(rgb(c)))
@@ -568,7 +596,7 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         )
         .child(
             div()
-                .font_family(MONO)
+                .font_family(mono())
                 .text_sm()
                 .flex()
                 .child(div().text_color(rgb(t.colors.muted)).child(dir))
