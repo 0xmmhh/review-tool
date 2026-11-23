@@ -907,6 +907,10 @@ mod tests {
             viewer_is_author: false,
             comments: 0,
             url: "https://github.com/octo/hunk/pull/1013".to_string(),
+            created_at: String::new(),
+            additions: 0,
+            deletions: 0,
+            changed_files: 0,
         }
     }
 
