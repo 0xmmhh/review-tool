@@ -116,6 +116,16 @@ fn mix_rgba(a: u32, b: u32, t: f32) -> u32 {
     (m(24) << 24) | (m(16) << 16) | (m(8) << 8) | m(0)
 }
 
+/// What a collapsed hunk's category reads as. Plans made before the
+/// rename say "Plumbing"; the user chose "Low risk" (2026-11-27).
+pub fn category_label(cat: &str) -> String {
+    if cat.eq_ignore_ascii_case("plumbing") {
+        "Low risk".into()
+    } else {
+        cat.to_string()
+    }
+}
+
 /// The `..  ..` gutters of gap and scope rows.
 fn dots_gutter(t: &Theme) -> [gpui::Div; 2] {
     [0, 1].map(|_| {
@@ -624,13 +634,13 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     .gap_2()
                     .text_xs()
                     .text_color(rgb(t.colors.muted))
-                    .child(cat.to_string())
+                    .child(category_label(cat))
                     .child(components::keycap(t, "space"))
-                    .child("unfold"),
+                    .child("expand"),
             )
         })
         .when(approved, |d| {
-            d.child(div().text_color(rgb(t.colors.success)).child("Looks good"))
+            d.child(div().text_color(rgb(t.colors.success)).child("Approved"))
                 .child(action(t, Icon::Undo2, t.colors.muted, "U", focused, false))
         })
         .when(!approved, |d| {

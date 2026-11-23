@@ -46,13 +46,13 @@ The diff, as hunks with stable ids:
 {hunks}
 Split these hunks into an ordered list of review steps so a reviewer understands the foundations first, then what builds on them. Reply with ONLY one JSON object, no prose and no code fence, in English:
 
-{{"steps":[{{"title":"Understand cache initialization and eviction","instruction":"Review the move to standard-library APIs. Check that eviction removes the same number of entries.","hunks":[{{"id":"<hunk id>","category":"Plumbing","collapsed":true}}]}}],"notes":[{{"hunk_id":"<hunk id>","line":{{"side":"new","number":60}},"tag":"Interesting","text":"Eviction now happens before the insert."}}]}}
+{{"steps":[{{"title":"Understand cache initialization and eviction","instruction":"Review the move to standard-library APIs. Check that eviction removes the same number of entries.","hunks":[{{"id":"<hunk id>","category":"Low risk","collapsed":true}}]}}],"notes":[{{"hunk_id":"<hunk id>","line":{{"side":"new","number":60}},"tag":"Interesting","text":"Eviction now happens before the insert."}}]}}
 
 Rules:
 - Every hunk id above appears in exactly one step. Use the ids exactly as given.
 - 3 to 12 steps; fewer for a small change. Group hunks that belong to one idea, across files if needed.
 - title: imperative, at most 60 characters. instruction: one or two sentences saying what to check.
-- Mark trivial hunks (imports, formatting, lockfiles, generated code, renames) "collapsed": true with a short "category" such as "Plumbing". Leave real changes uncollapsed without a category.
+- Mark trivial hunks (imports, formatting, lockfiles, generated code, renames) "collapsed": true with the "category" "Low risk". Leave real changes uncollapsed without a category.
 - notes: at most 5, only for lines a reviewer should not miss; tag is "Interesting", "Risk" or "Question". line.number is the file line number printed before `|` in the diff; side is "old" for a `-` line, else "new".
 "#,
         title = req.pr_title,
