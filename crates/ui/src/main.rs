@@ -15,6 +15,7 @@ mod sandbox;
 mod session;
 mod settings;
 mod settings_panel;
+mod transitions;
 mod view;
 mod yank;
 
