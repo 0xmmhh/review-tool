@@ -41,7 +41,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-101 | Motion engine: eased values, cross-fades, animated anchored scroll | done (Opus) |
 | T-102 | Cursor/scroll, expand, approve, step-change motions (M4–M7) | done (Opus), polish items listed in T-102.md |
 | T-103 | Screen transitions incl. hero title (M2, M3) | done (Opus) |
-| T-104 | Agent panel morph (M8) with the agent panel | todo |
+| T-104 | Agent panel morph (M8) with the agent panel | done (Opus) |
 
 ## Later waves: cards written after the previous wave is reviewed
 

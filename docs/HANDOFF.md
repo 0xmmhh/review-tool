@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-102b). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-104). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -137,7 +137,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 16. ~~FIX-005~~ the user's label decisions (see §2).
 17. ~~T-103~~ done: M2 sheet drop, M3 hero title + sidebar stagger (`transitions.rs`); fine-tuning notes in `tasks/T-103.md`.
 18. ~~FIX-006~~ tab (Root's binding swallowed it; now bound in the view's `ReviewApp` key context). ~~T-102b~~ motion polish (dots, all good/Next step, bar fill, sidebar highlight, key chips).
-19. **Next: T-104** (agent panel morph), then M9–M12. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
+19. ~~T-104~~ M8 Ask morph (pill ↔ panel, the diff narrows live).
+20. **Next:** M9–M12 (streaming shimmer, composer push-down, visual pill, verdict donut/tab slide). The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**
