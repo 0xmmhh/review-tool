@@ -188,6 +188,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["r"], KeyAction::Refresh),
     (Mode::Normal, &["o"], KeyAction::OpenOnGithub),
     (Mode::Normal, &["cmd-,"], KeyAction::Settings),
+    (Mode::Normal, &["tab"], KeyAction::NextTab),
+    (Mode::Normal, &["shift-tab"], KeyAction::PrevTab),
     (Mode::Normal, &["enter"], KeyAction::Confirm),
     // Visual line mode.
     (Mode::VisualLine, &["j"], KeyAction::MoveDown),
@@ -236,14 +238,14 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::ExpandGapAlt, "Expand this gap"),
             (KeyAction::LoadFunction, "Load whole function"),
             (KeyAction::CollapseContext, "Collapse context"),
-            (KeyAction::ToggleFold, "Fold / unfold hunk"),
+            (KeyAction::ToggleFold, "Collapse / expand hunk"),
         ],
     ),
     (
         "Review",
         &[
-            (KeyAction::Approve, "Looks good"),
-            (KeyAction::UndoApprove, "Undo looks good"),
+            (KeyAction::Approve, "Approve hunk"),
+            (KeyAction::UndoApprove, "Undo approval"),
             (KeyAction::Comment, "Comment on line"),
             (KeyAction::VisualLine, "Visual line select"),
             (KeyAction::Yank, "Copy selection"),
@@ -255,6 +257,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::AskAgent, "Ask the agent"),
             (KeyAction::ReadDescription, "Read the description"),
+            (KeyAction::NextTab, "Next tab"),
+            (KeyAction::PrevTab, "Previous tab"),
             (KeyAction::ConversationTab, "Conversation"),
             (KeyAction::VerdictTab, "Verdict"),
             (KeyAction::ToggleSidebar, "Toggle sidebar"),
@@ -832,14 +836,14 @@ mod tests {
                     ("\\", "Expand this gap"),
                     ("{", "Load whole function"),
                     ("zc", "Collapse context"),
-                    ("space", "Fold / unfold hunk"),
+                    ("space", "Collapse / expand hunk"),
                 ],
             ),
             (
                 "Review",
                 &[
-                    ("L", "Looks good"),
-                    ("U", "Undo looks good"),
+                    ("L", "Approve hunk"),
+                    ("U", "Undo approval"),
                     ("M", "Comment on line"),
                     ("V", "Visual line select"),
                     ("y", "Copy selection"),
@@ -851,6 +855,8 @@ mod tests {
                 &[
                     ("A", "Ask the agent"),
                     ("D", "Read the description"),
+                    ("⇥", "Next tab"),
+                    ("⇧⇥", "Previous tab"),
                     ("C", "Conversation"),
                     ("V", "Verdict"),
                     ("⌘B", "Toggle sidebar"),
