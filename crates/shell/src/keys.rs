@@ -35,9 +35,9 @@ pub enum KeyAction {
     VisualLine,
     /// `y` yank selection / copy path:line.
     Yank,
-    /// `^J` next step.
+    /// `⌘J` next step (the video uses `^J`; the user chose ⌘).
     NextStep,
-    /// `^K` previous step.
+    /// `⌘K` previous step.
     PrevStep,
     /// `a` Ask agent panel.
     AskAgent,
@@ -67,6 +67,8 @@ pub enum KeyAction {
     ReviewFirst,
     /// `r` refresh from GitHub (queue, conversation, CI checks).
     Refresh,
+    /// `o` open the PR on github.com.
+    OpenOnGithub,
     /// `Enter` open / confirm / start review.
     Confirm,
     /// `gg` first row.
@@ -93,8 +95,8 @@ impl KeyAction {
             KeyAction::Comment => "M",
             KeyAction::VisualLine => "V",
             KeyAction::Yank => "y",
-            KeyAction::NextStep => "^J",
-            KeyAction::PrevStep => "^K",
+            KeyAction::NextStep => "⌘J",
+            KeyAction::PrevStep => "⌘K",
             KeyAction::AskAgent => "A",
             KeyAction::ReadDescription => "D",
             KeyAction::ConversationTab => "C",
@@ -109,6 +111,7 @@ impl KeyAction {
             KeyAction::BackToQueue => "Q",
             KeyAction::ReviewFirst => "P",
             KeyAction::Refresh => "R",
+            KeyAction::OpenOnGithub => "O",
             KeyAction::Confirm => "↵",
             KeyAction::GoTop => "gg",
             KeyAction::GoBottom => "G",
@@ -133,6 +136,8 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "esc" | "escape" => return Some(KeyAction::Cancel),
         "enter" | "return" | "↵" => return Some(KeyAction::Confirm),
         "cmdb" | "⌘b" => return Some(KeyAction::ToggleSidebar),
+        "cmdj" | "⌘j" => return Some(KeyAction::NextStep),
+        "cmdk" | "⌘k" => return Some(KeyAction::PrevStep),
         "]c" => return Some(KeyAction::NextChange),
         "[c" => return Some(KeyAction::PrevChange),
         "zc" => return Some(KeyAction::CollapseContext),
@@ -171,6 +176,7 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "q" | "Q" => Some(KeyAction::BackToQueue),
         "p" | "P" => Some(KeyAction::ReviewFirst),
         "r" | "R" => Some(KeyAction::Refresh),
+        "o" | "O" => Some(KeyAction::OpenOnGithub),
         "?" => Some(KeyAction::Help),
         _ => None,
     }
@@ -220,7 +226,7 @@ mod tests {
             ("\\", KeyAction::ExpandGapAlt),
             ("{", KeyAction::LoadFunction),
             ("m", KeyAction::Comment),
-            ("^K", KeyAction::PrevStep),
+            ("⌘K", KeyAction::PrevStep),
             ("a", KeyAction::AskAgent),
             ("d", KeyAction::ReadDescription),
             ("c", KeyAction::ConversationTab),
@@ -232,6 +238,7 @@ mod tests {
             ("q", KeyAction::BackToQueue),
             ("p", KeyAction::ReviewFirst),
             ("r", KeyAction::Refresh),
+            ("o", KeyAction::OpenOnGithub),
             ("Enter", KeyAction::Confirm),
         ];
         for (raw, want) in cases {
