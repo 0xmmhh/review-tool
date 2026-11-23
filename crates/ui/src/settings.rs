@@ -30,6 +30,8 @@ pub struct Settings {
     pub code_font: Option<String>,
     /// The diff's text size in px (rows stay 20 px tall).
     pub code_size: Option<u8>,
+    /// "unified" (default) or "split" (T-106).
+    pub diff_view: Option<String>,
 }
 
 /// The diff font and size when nothing is set.
@@ -50,6 +52,7 @@ impl Settings {
             ui_font: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
+            diff_view: Some("unified".into()),
         }
     }
 
@@ -159,6 +162,11 @@ pub fn code_font() -> String {
 
 pub fn code_size() -> u8 {
     get().code_size.unwrap_or(CODE_SIZE).clamp(10, 16)
+}
+
+/// Old and new side by side instead of one column.
+pub fn split_view() -> bool {
+    get().diff_view.as_deref() == Some("split")
 }
 
 pub fn workspace() -> Option<PathBuf> {

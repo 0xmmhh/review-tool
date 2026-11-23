@@ -87,8 +87,6 @@ pub struct Ctx<'a> {
     pub selection: Option<(crate::yank::Pos, crate::yank::Pos)>,
     /// The inline comment composer's text field, when open (T-080).
     pub composer: Option<&'a gpui::Entity<gpui_component::input::TextareaState>>,
-    /// "Comment now" posts at once: only for GitHub PRs.
-    pub can_post: bool,
     /// The agent's name on note cards (`omp`).
     pub agent: &'a str,
     /// A note card's button: (note index, `true` = "Comment with this",
@@ -224,6 +222,14 @@ fn scope_row(t: &Theme, row: &diff::ScopeRow) -> gpui::Div {
 }
 
 /// One code line: gutters, change bar, marker, highlighted text.
+/// Which line numbers a line shows: both (unified) or one side (split).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gutter {
+    Both,
+    Old,
+    New,
+}
+
 fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
     let Row::Line {
         hunk,
@@ -234,6 +240,51 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
     else {
         return div();
     };
+    line_cell(t, cx, *hunk, line, *body, *reveal, Gutter::Both)
+}
+
+/// Split view (T-106): the old side and the new side next to each other;
+/// a missing side is a blank, faintly hatched cell.
+fn split_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
+    let Row::Split {
+        hunk,
+        left,
+        right,
+        reveal,
+    } = row
+    else {
+        return div();
+    };
+    let half = |side: &Option<(diff::Line, Option<usize>)>, gutter: Gutter| match side {
+        Some((line, body)) => line_cell(t, cx, *hunk, line, *body, *reveal, gutter)
+            .flex_1()
+            .min_w_0(),
+        None => div()
+            .flex_1()
+            .min_w_0()
+            .h(px(LINE_H))
+            .bg(rgba(t.colors.glass_subtle)),
+    };
+    div()
+        .h(px(LINE_H))
+        .flex_none()
+        .flex()
+        .child(half(left, Gutter::Old))
+        .child(div().w(px(1.)).h_full().bg(rgba(t.colors.hairline_strong)))
+        .child(half(right, Gutter::New))
+}
+
+/// One code line: gutters, change bar, marker and the highlighted text.
+fn line_cell(
+    t: &Theme,
+    cx: &Ctx,
+    hunk: usize,
+    line: &diff::Line,
+    body: Option<usize>,
+    reveal: Option<Reveal>,
+    gutter: Gutter,
+) -> gpui::Div {
+    let (hunk, body, reveal) = (&hunk, &body, &reveal);
     let st = &cx.hunks[*hunk];
     let h = &cx.s.hunks[st.k];
     let (line_bg, word_bg, bar, marker) = match line.kind {
@@ -266,7 +317,8 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         .map(|k| cx.s.word_spans(st.k)[k].clone())
         .unwrap_or_default();
     let syntax = cx.s.line_syntax(&h.path, line);
-    let block = at_cursor
+    // In split view a context line shows twice: the block sits on the right.
+    let block = (at_cursor && !(gutter == Gutter::Old && line.kind == LineKind::Context))
         .then(|| crate::rows::block_cursor(&text))
         .flatten();
     let highlights: Vec<_> = crate::rows::runs(&text, &syntax, &words, block)
@@ -329,8 +381,8 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
                 .h_full()
                 .items_center()
                 .opacity(opacity)
-                .child(num(line.old_no))
-                .child(num(line.new_no)),
+                .when(gutter != Gutter::New, |d| d.child(num(line.old_no)))
+                .when(gutter != Gutter::Old, |d| d.child(num(line.new_no))),
         )
         .child(
             div()
@@ -401,13 +453,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(13.))
-                                .text_color(rgb(t.colors.faint))
-                                .child("Held until you give the verdict"),
-                        )
+                        .justify_end()
                         .child(
                             button(
                                 "comment-cancel",
@@ -417,17 +463,6 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                             )
                             .on_click(|_, w, cx| w.dispatch_action(Box::new(CancelComment), cx)),
                         )
-                        .when(cx.can_post, |d| {
-                            d.child(
-                                button(
-                                    "comment-now",
-                                    components::ButtonKind::Ghost,
-                                    "Comment now",
-                                    None,
-                                )
-                                .on_click(|_, w, cx| w.dispatch_action(Box::new(CommentNow), cx)),
-                            )
-                        })
                         .child(
                             button(
                                 "comment-add",
@@ -489,7 +524,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(components::icon(Icon::Bot, 16., t.colors.ink))
+                        .child(components::agent_icon(t, cx.agent, 16.))
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -538,6 +573,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
 
 /// A comment held for the review, under its line.
 fn draft_row(t: &Theme, text: &str) -> gpui::Div {
+    // A card like the agent's notes: no side bar, two lines of the text.
     div()
         .h(px(crate::rows::DRAFT_H))
         .flex_none()
@@ -546,30 +582,35 @@ fn draft_row(t: &Theme, text: &str) -> gpui::Div {
         .child(
             div()
                 .size_full()
-                .rounded(px(10.))
-                .bg(rgba(components::with_alpha(t.colors.brand, 0x1c)))
-                .border_l_2()
-                .border_color(rgb(t.colors.brand))
-                .px(px(12.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
+                .px(px(14.))
+                .py(px(8.))
                 .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(components::icon(Icon::MessageSquare, 15., t.colors.brand))
+                .flex_col()
+                .gap(px(4.))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(15.))
-                        .child(text.to_string()),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.colors.faint))
+                        .child(components::icon(Icon::MessageSquare, 13., t.colors.faint))
+                        .child("Pending comment")
+                        .child(div().flex_1())
+                        .child("sent with your verdict"),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .text_color(rgb(t.colors.faint))
-                        .child("in your review"),
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .text_color(rgb(t.colors.ink))
+                        .child(text.to_string()),
                 ),
         )
 }
@@ -709,6 +750,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
             Row::Gap { .. } => gap_row(t, row, cursor_hunk),
             Row::Scope { row, .. } => scope_row(t, row),
             Row::Line { .. } => line_row(t, cx, row),
+            Row::Split { .. } => split_row(t, cx, row),
             Row::Composer { .. } => composer_row(t, cx),
             Row::Draft { text, .. } => draft_row(t, text),
             Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
