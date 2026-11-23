@@ -106,7 +106,7 @@ fn badge(s: FileStatus) -> &'static str {
 }
 
 /// Blend two RGBA colors (`0xRRGGBBAA`) by `t`.
-fn mix_rgba(a: u32, b: u32, t: f32) -> u32 {
+pub(crate) fn mix_rgba(a: u32, b: u32, t: f32) -> u32 {
     let ch = |c: u32, s: u32| ((c >> s) & 0xff) as f32;
     let m = |s: u32| {
         (ch(a, s) + (ch(b, s) - ch(a, s)) * t)
@@ -351,7 +351,8 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
 }
 
 /// A key chip next to its icon; unfocused hunks show the icon only (C.3).
-fn action(t: &Theme, icon: Icon, color: u32, key: &str, focused: bool, tint: bool) -> gpui::Div {
+/// `focus` (0…1) fades the key chip in and out as focus moves (M4).
+fn action(t: &Theme, icon: Icon, color: u32, key: &str, focus: f32, tint: bool) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -361,7 +362,9 @@ fn action(t: &Theme, icon: Icon, color: u32, key: &str, focused: bool, tint: boo
         .rounded(px(8.))
         .when(tint, |d| d.bg(rgba(components::with_alpha(color, 0x40))))
         .child(components::icon(icon, 13., color))
-        .when(focused, |d| d.child(components::keycap(t, key.to_string())))
+        .when(focus > 0.01, |d| {
+            d.child(components::keycap(t, key.to_string()).opacity(focus))
+        })
 }
 
 /// The inline comment composer under the cursor line (C.5, v1-05).
@@ -577,7 +580,12 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .map(|(d, f)| (format!("{d}/"), f.to_string()))
         .unwrap_or((String::new(), card.path.clone()));
     let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
-    let focused = cx.cursor.is_some_and(|(h, _)| card.hunks.contains(&h));
+    // The card's focus, eased (M4): its key chips fade with it.
+    let focused = card
+        .hunks
+        .iter()
+        .map(|&i| cx.hunks[i].focus_mix)
+        .fold(0., f32::max);
     let approved = only.is_some_and(|s| s.approved);
     let collapsed = only.is_some_and(|s| s.collapsed);
     let category = only
