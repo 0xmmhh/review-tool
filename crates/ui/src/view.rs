@@ -1884,6 +1884,19 @@ impl AppView {
                 self.nav.set_tab(Tab::Verdict);
                 self.checks_refresh = true;
             }
+            // `tab` / `⇧tab` cycle the sidebar's three tabs (user, 2026-11-27).
+            KeyAction::NextTab | KeyAction::PrevTab => {
+                let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict];
+                if let Screen::Workspace { tab, .. } = self.nav.screen {
+                    let i = tabs.iter().position(|&x| x == tab).unwrap_or(0);
+                    let d = if a == KeyAction::NextTab { 1 } else { 2 };
+                    match tabs[(i + d) % 3] {
+                        Tab::Changes => self.nav.set_tab(Tab::Changes),
+                        Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
+                        Tab::Verdict => self.workspace_key(KeyAction::VerdictTab),
+                    }
+                }
+            }
             // `r` reloads what the tab shows from GitHub.
             KeyAction::Refresh => match self.nav.screen {
                 Screen::Workspace {
@@ -3197,7 +3210,7 @@ impl AppView {
                 .text_size(px(14.))
                 .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
                 .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
-                .child(components::mnemonic(t, x.label(), x.keycap().is_some()))
+                .child(x.label())
                 .when(x == Tab::Verdict && prog.approved > 0, |d| {
                     d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
                 })
@@ -3334,7 +3347,7 @@ impl AppView {
                                 .on_click(chrome::back_to_queue),
                         )
                         .child(components::icon(Icon::ChevronLeft, 14., t.colors.faint))
-                        .child(components::mnemonic(t, "Queue", true))
+                        .child("Queue")
                         .child(
                             div()
                                 .text_color(rgb(t.colors.muted))
@@ -3953,11 +3966,7 @@ impl AppView {
                                     .py(px(6.))
                                     .text_size(px(15.))
                                     .child(components::icon(Icon::Bot, 18., t.colors.ink))
-                                    .child(components::mnemonic(
-                                        t,
-                                        &format!("Ask {}", agent_name()),
-                                        true,
-                                    ))
+                                    .child(format!("Ask {}", agent_name()))
                                     .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
                             ),
                         )

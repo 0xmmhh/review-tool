@@ -23,7 +23,7 @@ pub struct StepInfo {
 pub struct Session {
     /// Whether `steps` come from the agent (else one step per file).
     pub planned_by_agent: bool,
-    /// Hunks the plan collapsed under a category ("Plumbing").
+    /// Hunks the plan collapsed under a category ("Low risk").
     categories: HashMap<usize, String>,
     /// The agent's inline notes (shown by T-072).
     pub notes: Vec<agent::Note>,
@@ -326,7 +326,7 @@ impl Session {
             .filter(|h| h.collapsed)
             .filter_map(|h| {
                 let i = *index.get(h.id.as_str())?;
-                Some((i, h.category.clone().unwrap_or_else(|| "Plumbing".into())))
+                Some((i, h.category.clone().unwrap_or_else(|| "Low risk".into())))
             })
             .collect();
         self.notes = plan.notes.clone();
@@ -611,9 +611,9 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Hunks that touch nothing but imports/blank lines are "Plumbing" (collapsed by default).
+    /// Hunks that touch nothing but imports/blank lines are "Low risk" (collapsed by default).
     /// The category a hunk is folded under: the agent's, or for the
-    /// fallback plan "Plumbing" when it only touches imports.
+    /// fallback plan "Low risk" when it only touches imports.
     pub fn category(&self, hunk: usize) -> Option<&str> {
         if self.planned_by_agent {
             return self.categories.get(&hunk).map(String::as_str);
@@ -634,7 +634,7 @@ impl Session {
                     || t.starts_with("mod ")
                     || t.starts_with("#include")
             });
-        plumbing.then_some("Plumbing")
+        plumbing.then_some("Low risk")
     }
 
     pub fn approvals(&self) -> std::collections::HashSet<HunkId> {
@@ -950,7 +950,7 @@ mod tests {
         let d = repo();
         std::fs::write(d.path().join("a.rs"), "use std::fmt;\nuse std::io;\n\nimpl Foo {\n    fn bar() {\n        let x = 1;\n    }\n}\n").unwrap();
         let s = Session::load(d.path(), None).unwrap();
-        assert_eq!(s.category(0), Some("Plumbing"));
+        assert_eq!(s.category(0), Some("Low risk"));
     }
 
     #[test]

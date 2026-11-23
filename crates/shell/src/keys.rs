@@ -71,6 +71,9 @@ pub enum KeyAction {
     OpenOnGithub,
     /// `⌘,` the settings panel.
     Settings,
+    /// `tab` / `⇧tab` cycle Changes → Conversation → Verdict.
+    NextTab,
+    PrevTab,
     /// `Enter` open / confirm / start review.
     Confirm,
     /// `gg` first row.
@@ -115,6 +118,8 @@ impl KeyAction {
             KeyAction::Refresh => "R",
             KeyAction::OpenOnGithub => "O",
             KeyAction::Settings => "⌘,",
+            KeyAction::NextTab => "⇥",
+            KeyAction::PrevTab => "⇧⇥",
             KeyAction::Confirm => "↵",
             KeyAction::GoTop => "gg",
             KeyAction::GoBottom => "G",
@@ -140,6 +145,8 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "enter" | "return" | "↵" => return Some(KeyAction::Confirm),
         "cmdb" | "⌘b" => return Some(KeyAction::ToggleSidebar),
         "cmd," | "⌘," => return Some(KeyAction::Settings),
+        "tab" | "⇥" => return Some(KeyAction::NextTab),
+        "shift-tab" | "⇧⇥" => return Some(KeyAction::PrevTab),
         "cmdj" | "⌘j" => return Some(KeyAction::NextStep),
         "cmdk" | "⌘k" => return Some(KeyAction::PrevStep),
         "]c" => return Some(KeyAction::NextChange),

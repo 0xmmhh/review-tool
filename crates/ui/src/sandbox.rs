@@ -201,7 +201,7 @@ mod tests {
             .iter()
             .position(|h| h.path == "src/prelude.rs")
             .unwrap();
-        assert_eq!(s.category(i), Some("Plumbing"));
+        assert_eq!(s.category(i), Some("Low risk"));
     }
 
     #[test]
