@@ -571,6 +571,11 @@ mod tests {
             press(&mut km, Mode::Normal, "cmd-b", 0),
             acts(&[KeyAction::ToggleSidebar])
         );
+        // macOS sends tab as key "tab" with the char "\t".
+        let tab = Key::from_platform("tab", Some("\t"), false, false, false, false);
+        assert_eq!(km.feed(Mode::Normal, &tab, 0), acts(&[KeyAction::NextTab]));
+        let back = Key::from_platform("tab", Some("\t"), false, false, true, false);
+        assert_eq!(km.feed(Mode::Normal, &back, 0), acts(&[KeyAction::PrevTab]));
         assert_eq!(
             press(&mut km, Mode::Normal, "down", 0),
             acts(&[KeyAction::MoveDown])
