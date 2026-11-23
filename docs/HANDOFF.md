@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-093 + FIX-003 user feedback). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after FIX-004 user feedback). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -22,7 +22,7 @@ Source documents (in `../review-tool-handoff/`):
 - **Liked the translucent "liquid glass" window. Disliked the painted purple gradient.**
   - Default = blurred window + neutral tint. `REVIEW_GLASS_TINT=00..ff` tunes it; `REVIEW_BACKDROP=aurora` paints the video gradient.
   - Resolved 2026-11-27 (T-023): the desktop never showed through. gpui-component's `Root` painted an opaque theme background. It is now transparent (`main.rs`), so the blur shows. **The user likes the real glass** (2026-11-27). Keep it.
-- **Agent: omp** uses omp's default model (`opencode-go/kimi-k3.1-pro` in `~/.omp/agent/config.yml`); to pin one, set `agent_cmd` to `omp --mode acp --model …`.
+- **Agent model (2026-11-27): `opencode-go/muse-spark-1.3-contributor`**, set in the user's `settings.json` `agent_cmd` (`omp --mode acp --model …`). omp's own default would be kimi-k3.1-pro.
 - **Agent: omp** (`omp --mode acp`, user's choice 2026-11-27; opencode is installed but fails here). Override with `REVIEW_AGENT_CMD`. Planning runs automatically on PR open (user's choice); cache it per commit.
 - Uses **AeroSpace** (tiling WM): windows are resized/moved, often off-screen on another workspace. GitHub account: `0xmmhh` (PRs graftui#72, lazypihole#18).
 - **Never send synthetic keystrokes (osascript) while the user is using the Mac.** Keys go to the frontmost app (it happened once with YouTube in front). Prefer dev hooks + stderr logs (§5).
@@ -63,7 +63,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ### Runtime paths
 `~/Library/Application Support/review/`:
-- `cache/` (queue + PR detail JSON);
+- `cache/` (queue + PR detail JSON); `avatars/` (GitHub pictures, 7-day refresh);
 - `workspace/<owner>-<repo>` (blobless clones) + `<owner>-<repo>-pr<N>` (worktrees);
 - `review.db` (PR progress).
 
@@ -130,7 +130,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 10. ~~T-040, T-091, T-092~~ done. T-092: rows are virtualized per card, cards are built once per frame, neighbour hunks are precomputed. Steady frames take 2 ms on 1500 hunks (was 226 ms). **On-screen check still open:** the Mac was locked. Run the command in `tasks/T-092.md` and look for blank rows when scrolling fast.
 11. ~~T-093~~ done: `scripts/bundle.sh [--install]` → `target/Review.app` (icon, ad-hoc signature, login-shell PATH inside the bundle).
 12. ~~FIX-003~~ user feedback: ⌘J/⌘K, `P` fallback, `O` opens on GitHub, translucent queue header, tabs spacing, richer PR description. Later items are in `tasks/FIX-003-user-feedback.md`.
-13. **Next: T-090** (settings UI: fonts, tint, agent command; `settings.json` exists since T-040). After it, section A is complete. Ask the user what comes next: the motion backlog (B) or the open items from A.
+13. ~~FIX-004~~: `P` only when someone waits for you, escaped backticks read as code, GitHub avatars (`avatars.rs`), agent model muse-spark. Open question from the user: keep the "[Q]ueue" mnemonic labels?
+14. **Next: T-090** (settings UI: fonts, tint, agent command; `settings.json` exists since T-040). After it, section A is complete. Ask the user what comes next: the motion backlog (B) or the open items from A.
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**

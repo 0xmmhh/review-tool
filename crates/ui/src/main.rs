@@ -1,5 +1,6 @@
 mod ask;
 mod assets;
+mod avatars;
 mod chrome;
 mod components;
 mod demo;
