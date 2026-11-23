@@ -44,7 +44,7 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
         .px(px(7.))
         .rounded(px(6.))
         .bg(rgba(t.colors.glass_hover))
-        .font_family(diffview::MONO)
+        .font_family(diffview::mono())
         .text_size(px(13.))
         .text_color(rgb(t.colors.muted))
         .child(name.to_string())
@@ -163,6 +163,12 @@ pub struct AppView {
     frame_cards: RefCell<HashMap<usize, Rc<Vec<rows::CardModel>>>>,
     /// GitHub profile pictures (downloaded in the background).
     avatars: crate::avatars::Avatars,
+    /// The settings panel while open (T-090), its click handler, and the
+    /// agent command field (filled from the settings when `fill_agent`).
+    settings: Option<crate::settings_panel::Panel>,
+    settings_handler: Option<crate::settings_panel::Handler>,
+    agent_field: Option<gpui::Entity<TextareaState>>,
+    fill_agent: bool,
     /// Step, scroll offset, viewport height and focused hunk at the last
     /// seen-lines pass (T-041).
     seen_sig: Option<(usize, i32, i32, usize)>,
@@ -225,6 +231,8 @@ enum Field {
     Comment,
     /// The Ask panel's question (T-073).
     Ask,
+    /// The agent command in the settings panel (T-090).
+    Agent,
 }
 
 // The Ask panel's buttons (T-073).
@@ -383,6 +391,10 @@ impl AppView {
             last_frame: None,
             frame_cards: Default::default(),
             avatars: Default::default(),
+            settings: None,
+            settings_handler: None,
+            agent_field: None,
+            fill_agent: false,
             planning: None,
             plan_error: None,
             note_handler: None,
@@ -406,6 +418,12 @@ impl AppView {
             me.refresh_queue(cx);
         }
         let view = cx.entity().downgrade();
+        me.settings_handler = Some(Rc::new({
+            let view = view.clone();
+            move |ev, app: &mut gpui::App| {
+                let _ = view.update(app, |v, cx| v.settings_event(ev, cx));
+            }
+        }));
         me.note_handler = Some(std::rc::Rc::new(
             move |idx, comment, app: &mut gpui::App| {
                 let _ = view.update(app, |v, cx| v.note_action(idx, comment, cx));
@@ -563,6 +581,9 @@ impl AppView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
+            return;
+        }
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = Key::from_platform(
@@ -608,6 +629,10 @@ impl AppView {
         }
         if action == KeyAction::Help {
             self.help = true;
+            return cx.notify();
+        }
+        if action == KeyAction::Settings {
+            self.open_settings(cx);
             return cx.notify();
         }
         // `o`: the selected (queue) or open PR in the browser.
@@ -789,10 +814,13 @@ impl AppView {
             "enter" if self.composing == Some(Field::Ask) && !k.modifiers.shift => {
                 self.submit_ask(cx)
             }
+            // The agent command is one line: ↵ saves it.
+            "enter" if self.composing == Some(Field::Agent) => self.save_agent_cmd(cx),
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
                 Some(Field::Comment) => self.add_to_review(cx),
                 Some(Field::Ask) => self.submit_ask(cx),
+                Some(Field::Agent) => self.save_agent_cmd(cx),
                 // The primary verdict: approve, or comment on your own PR.
                 Some(Field::Verdict) => {
                     let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
@@ -1326,6 +1354,17 @@ impl AppView {
         {
             a.update(cx, |r, cx| r.set_value("", window, cx));
         }
+        if self.agent_field.is_none() {
+            self.agent_field = Some(cx.new(|cx| {
+                TextareaState::new(window, cx).placeholder(agent::acp::DEFAULT_AGENT_CMD)
+            }));
+        }
+        if let Some(a) = self.agent_field.clone()
+            && std::mem::take(&mut self.fill_agent)
+        {
+            let cmd = crate::settings::agent_cmd();
+            a.update(cx, |r, cx| r.set_value(cmd, window, cx));
+        }
         if self.comment_field.is_none() {
             self.comment_field = Some(cx.new(|cx| {
                 TextareaState::new(window, cx).placeholder("Leave a comment on this line")
@@ -1357,12 +1396,102 @@ impl AppView {
         }
     }
 
+    /// `⌘,` or the gear: open the settings panel (T-090).
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            let fonts = cx.text_system().all_font_names();
+            self.settings = Some(crate::settings_panel::Panel::new(&fonts));
+        }
+    }
+
+    fn close_settings(&mut self) {
+        self.settings = None;
+        if self.composing == Some(Field::Agent) {
+            self.composing = None;
+            self.focus_field = Some(None);
+        }
+    }
+
+    /// Keys while the settings panel is open; `true` when handled.
+    fn settings_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        use crate::settings_panel::Event;
+        let k = &ev.keystroke;
+        let Some(panel) = self.settings.as_ref() else {
+            return false;
+        };
+        let sel = panel.sel;
+        let ev = match (k.key.as_str(), k.modifiers.platform) {
+            ("j" | "down", false) => Event::Select(sel + 1),
+            ("k" | "up", false) => Event::Select(sel.saturating_sub(1)),
+            ("h" | "left", false) => Event::Change(sel, -1),
+            ("l" | "right", false) => Event::Change(sel, 1),
+            ("enter", false) if panel.item() == crate::settings_panel::Item::Agent => {
+                Event::EditAgent
+            }
+            ("enter", false) => Event::Change(sel, 1),
+            ("e", false) => Event::OpenFile,
+            ("escape", _) | ("q", false) | (",", true) => Event::Close,
+            _ => return false,
+        };
+        self.settings_event(ev, cx);
+        true
+    }
+
+    fn settings_event(&mut self, ev: crate::settings_panel::Event, cx: &mut Context<Self>) {
+        use crate::settings_panel::Event;
+        let Some(panel) = self.settings.as_mut() else {
+            return;
+        };
+        match ev {
+            Event::Select(i) => panel.sel = i.min(crate::settings_panel::ITEMS.len() - 1),
+            Event::Change(i, d) => {
+                panel.sel = i;
+                let item = panel.item();
+                let mut s = crate::settings::get();
+                if panel.change(&mut s, item, d) {
+                    panel.error = crate::settings::set(s).err().map(|e| e.to_string());
+                }
+            }
+            Event::EditAgent => {
+                panel.sel = 0;
+                self.fill_agent = true;
+                self.composing = Some(Field::Agent);
+                self.focus_field = Some(Some(Field::Agent));
+            }
+            Event::OpenFile => {
+                if let Some(p) = crate::settings::path() {
+                    cx.open_url(&format!("file://{}", p.display()));
+                }
+            }
+            Event::Close => self.close_settings(),
+        }
+        cx.notify();
+    }
+
+    /// ↵ in the agent field: keep the new command (empty = the default).
+    fn save_agent_cmd(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .agent_field
+            .as_ref()
+            .map(|f| f.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        let mut s = crate::settings::get();
+        s.agent_cmd = (!text.is_empty()).then_some(text);
+        let err = crate::settings::set(s).err().map(|e| e.to_string());
+        if let Some(p) = self.settings.as_mut() {
+            p.error = err;
+        }
+        self.composing = None;
+        self.focus_field = Some(None);
+    }
+
     fn field(&self, f: Field) -> Option<&gpui::Entity<TextareaState>> {
         match f {
             Field::Reply => self.reply.as_ref(),
             Field::Verdict => self.verdict_text.as_ref(),
             Field::Comment => self.comment_field.as_ref(),
             Field::Ask => self.ask_field.as_ref(),
+            Field::Agent => self.agent_field.as_ref(),
         }
     }
 
@@ -2195,19 +2324,39 @@ impl AppView {
                             }),
                     ),
             )
-            .when(self.github, |d| {
-                d.child(chrome::no_drag(
-                    components::button(
-                        t,
-                        "queue-refresh",
-                        ButtonKind::Secondary,
-                        Some(Icon::RefreshCw),
-                        "Refresh",
-                        None,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
-                ))
-            });
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(chrome::no_drag(
+                        components::button(
+                            t,
+                            "queue-settings",
+                            ButtonKind::Secondary,
+                            Some(Icon::Settings),
+                            "Settings",
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(cx);
+                            cx.notify();
+                        })),
+                    ))
+                    .when(self.github, |d| {
+                        d.child(chrome::no_drag(
+                            components::button(
+                                t,
+                                "queue-refresh",
+                                ButtonKind::Secondary,
+                                Some(Icon::RefreshCw),
+                                "Refresh",
+                                None,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                        ))
+                    }),
+            );
         let rows = self.queue.rows().into_iter().map(|row| match &row {
             QueueRow::Section { section, count } => div()
                 .flex()
@@ -2856,7 +3005,7 @@ impl AppView {
                     .border_color(rgba(t.colors.hairline))
                     .px(px(14.))
                     .py(px(10.))
-                    .font_family(diffview::MONO)
+                    .font_family(diffview::mono())
                     .text_size(px(14.))
                     .line_height(px(20.))
                     .text_color(rgb(t.diff.text))
@@ -3213,7 +3362,7 @@ impl AppView {
                 [
                     meta.child(
                         div()
-                            .font_family(diffview::MONO)
+                            .font_family(diffview::mono())
                             .text_color(rgb(t.colors.faint))
                             .child(format!("#{}", d.pr.number)),
                     )
@@ -4369,7 +4518,7 @@ impl AppView {
                         .gap(px(4.))
                         .child(
                             div()
-                                .font_family(diffview::MONO)
+                                .font_family(diffview::mono())
                                 .text_size(px(13.))
                                 .text_color(rgb(t.colors.brand))
                                 .child(anchor.clone()),
@@ -4398,7 +4547,7 @@ impl AppView {
                                     .py(px(4.))
                                     .rounded(px(8.))
                                     .bg(rgba(t.colors.glass_subtle))
-                                    .font_family(diffview::MONO)
+                                    .font_family(diffview::mono())
                                     .text_size(px(13.))
                                     .child(div().text_color(rgb(color)).child(icon))
                                     .child(
@@ -4518,7 +4667,7 @@ impl AppView {
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .font_family(diffview::MONO)
+                                        .font_family(diffview::mono())
                                         .text_size(px(13.))
                                         .text_color(rgb(t.colors.brand))
                                         .child(label),
@@ -4801,6 +4950,7 @@ impl Focusable for AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = Instant::now();
+        diffview::load_fonts();
         // State only changes between frames: the cards are rebuilt once per frame.
         self.frame_cards.get_mut().clear();
         self.tick_motion(window);
@@ -4825,6 +4975,7 @@ impl Render for AppView {
         }
         div()
             .id("root")
+            .when_some(crate::settings::ui_font(), |d, f| d.font_family(f))
             .track_focus(&self.focus)
             // The composer's text field handles keys itself, so ⌘↵ and esc
             // are taken in the capture phase, before it sees them.
@@ -4871,6 +5022,20 @@ impl Render for AppView {
             .text_color(rgb(t.colors.ink))
             .child(chrome::chrome(t, body.into_any_element()))
             .when(self.help, |d| d.child(self.render_help()))
+            .when_some(self.settings.as_ref(), |d, panel| {
+                let field = self
+                    .agent_field
+                    .as_ref()
+                    .filter(|_| self.composing == Some(Field::Agent))
+                    .map(|f| Textarea::new(f).into_any_element());
+                d.child(crate::settings_panel::render(
+                    t,
+                    panel,
+                    &crate::settings::get(),
+                    field,
+                    self.settings_handler.as_ref().expect("set in new"),
+                ))
+            })
     }
 }
 
