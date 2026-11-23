@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next: section B (look notes, then T-103, T-104); C# highlighting later (see HANDOFF §6).
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next: T-102 polish or T-104 (ask the user); C# highlighting later (see HANDOFF §6).
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -40,7 +40,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-100 | Look of the reference videos (theme, chrome, queue, description, workspace) | done (Opus) |
 | T-101 | Motion engine: eased values, cross-fades, animated anchored scroll | done (Opus) |
 | T-102 | Cursor/scroll, expand, approve, step-change motions (M4–M7) | done (Opus), polish items listed in T-102.md |
-| T-103 | Screen transitions incl. hero title (M2, M3) | todo |
+| T-103 | Screen transitions incl. hero title (M2, M3) | done (Opus) |
 | T-104 | Agent panel morph (M8) with the agent panel | todo |
 
 ## Later waves: cards written after the previous wave is reviewed
