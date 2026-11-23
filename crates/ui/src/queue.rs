@@ -184,11 +184,15 @@ impl QueueModel {
             .and_then(|r| self.row_target(r))
     }
 
-    /// `p`: the first PR waiting for your review.
+    /// `p`: the first PR waiting for your review, else the first PR at all
+    /// (with only your own PRs, `p` used to do nothing).
     pub fn select_first_waiting(&mut self) -> Option<Target> {
-        let pos = self.selectable().iter().position(
-            |r| matches!(r, Row::Item(i) if self.items[*i].section == QueueSection::WaitingForYou),
-        )?;
+        let rows = self.selectable();
+        let waiting = |r: &Row| matches!(r, Row::Item(i) if self.items[*i].section == QueueSection::WaitingForYou);
+        let pos = rows
+            .iter()
+            .position(waiting)
+            .or_else(|| rows.iter().position(|r| matches!(r, Row::Item(_))))?;
         self.selected = pos;
         self.target()
     }
@@ -236,6 +240,18 @@ pub fn relative_time(rfc3339: &str, now_unix: i64) -> String {
         86_400..604_800 => format!("{}d ago", s / 86_400),
         604_800..2_592_000 => format!("{}w ago", s / 604_800),
         _ => format!("{}mo ago", s / 2_592_000),
+    }
+}
+
+/// `24 Nov 2026` from an RFC 3339 timestamp (UTC date); empty if malformed.
+pub fn short_date(rfc3339: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let part = |r: std::ops::Range<usize>| rfc3339.get(r).and_then(|x| x.parse::<usize>().ok());
+    match (part(0..4), part(5..7), part(8..10)) {
+        (Some(y), Some(m @ 1..=12), Some(d)) => format!("{d} {} {y}", MONTHS[m - 1]),
+        _ => String::new(),
     }
 }
 
@@ -341,8 +357,21 @@ mod tests {
             q.select_first_waiting(),
             Some(Target::Pr(PrRef::new("octo", "repo", 9)))
         );
+        // Nothing waiting: the first PR, not the local row.
+        let mut own = QueueModel::new(true, QueueStatus::Fresh);
+        own.set_items(vec![item(4, QueueSection::Yours)]);
+        assert_eq!(
+            own.select_first_waiting(),
+            Some(Target::Pr(PrRef::new("octo", "repo", 4)))
+        );
         let mut empty = QueueModel::new(false, QueueStatus::Fresh);
         assert_eq!(empty.select_first_waiting(), None);
+    }
+
+    #[test]
+    fn short_dates() {
+        assert_eq!(short_date("2026-11-04T10:00:00Z"), "4 Nov 2026");
+        assert_eq!(short_date("garbage"), "");
     }
 
     #[test]
