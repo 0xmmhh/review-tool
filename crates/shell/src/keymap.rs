@@ -187,6 +187,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["p"], KeyAction::ReviewFirst),
     (Mode::Normal, &["r"], KeyAction::Refresh),
     (Mode::Normal, &["o"], KeyAction::OpenOnGithub),
+    (Mode::Normal, &["cmd-,"], KeyAction::Settings),
     (Mode::Normal, &["enter"], KeyAction::Confirm),
     // Visual line mode.
     (Mode::VisualLine, &["j"], KeyAction::MoveDown),
@@ -268,6 +269,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::ReviewFirst, "Review first"),
             (KeyAction::Refresh, "Refresh from GitHub"),
             (KeyAction::OpenOnGithub, "Open on GitHub"),
+            (KeyAction::Settings, "Settings"),
             (KeyAction::Confirm, "Open / confirm"),
         ],
     ),
@@ -863,6 +865,7 @@ mod tests {
                     ("P", "Review first"),
                     ("R", "Refresh from GitHub"),
                     ("O", "Open on GitHub"),
+                    ("⌘,", "Settings"),
                     ("↵", "Open / confirm"),
                 ],
             ),
