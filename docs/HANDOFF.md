@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-074). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after FIX-005; T-103 next). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -16,6 +16,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ## 2. The user (important)
 - Writes in **Polish**; answer in Polish. Code, docs, commits and task files are in English.
+- **User decisions that override the videos (2026-11-27):** no keycaps inside words ("Queue", not "[Q]ueue"); `tab` cycles the sidebar tabs; "Low risk" instead of "Plumbing"; "Approved" instead of "Looks good"; "expand" instead of "unfold"; ⌘J/⌘K for steps; GitHub avatars of PR authors; fonts Helvetica Neue + JetBrains Mono 13 (settings).
 - **Wants it 1:1 like the videos.** The 1git look was dropped on 2026-11-26 (D16).
 - **The feel (animations, transitions, smoothness) is the selling point.** Every UI change should eventually get its motion from MOTION.md.
 - **Current priority (2026-11-27): functionality first, look and motion later** (user: "Na razie najważniejsza jest funkcjonalność, potem skupimy się na wyglądzie"). Go task by task, in the order of §6.
@@ -133,7 +134,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 13. ~~FIX-004~~: `P` only when someone waits for you, escaped backticks read as code, GitHub avatars (`avatars.rs`), agent model muse-spark. Open question from the user: keep the "[Q]ueue" mnemonic labels?
 14. ~~T-090~~ done: settings panel (`⌘,`, gear in the queue), live settings, UI/code font and code size.
 15. ~~T-074~~ done: `path:line` in any markdown text (Ask, comments, description) is a link into the diff (`refs.rs`).
-16. **Next (user-approved order, 2026-11-27):** section B, starting with the user's look notes (labels "Plumbing / unfold / Looks good", "[Q]ueue" mnemonics; fonts are now chosen in settings: Helvetica Neue + JetBrains Mono 13), then T-103 and T-104. **C# highlighting: later (user, 2026-11-27).**
+16. ~~FIX-005~~ the user's label decisions (see §2).
+17. **Next: T-103** (screen transitions, user's pick), then T-102 polish / T-104. **C# highlighting: later (user, 2026-11-27).**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**
