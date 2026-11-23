@@ -45,6 +45,10 @@ fn main() {
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
+        cx.bind_keys([
+            gpui::KeyBinding::new("tab", view::NextTabKey, Some(view::KEY_CONTEXT)),
+            gpui::KeyBinding::new("shift-tab", view::PrevTabKey, Some(view::KEY_CONTEXT)),
+        ]);
         // Text fields (the reply composer) in the dark variant, like the app.
         gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
         // gpui-component's Root paints the theme background under the whole
