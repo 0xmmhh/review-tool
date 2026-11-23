@@ -96,6 +96,11 @@ pub struct AppView {
     follow: bool,
     /// In-flight transitions (MOTION.md M4–M7).
     fx: Fx,
+    /// Where the hero title takes off and lands, and the root's origin
+    /// (T-103).
+    desc_title_spot: crate::transitions::Spot,
+    side_title_spot: crate::transitions::Spot,
+    root_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
     /// Whether the queue is fetched from GitHub (off for `--demo`).
@@ -294,6 +299,12 @@ struct Fx {
     step_enter: Option<Instant>,
     /// M7: the previous step's cards fading out.
     step_exit: Option<(usize, Instant)>,
+    /// M2: queue → description (the queue fades, the sheet drops in).
+    sheet: Option<Instant>,
+    /// M3: description → workspace (the sidebar builds in) and the title
+    /// flying into the sidebar.
+    ws_enter: Option<Instant>,
+    hero: Option<crate::transitions::Hero>,
 }
 
 /// Eased progress of a transition that started at `start`.
@@ -302,6 +313,15 @@ fn eased(start: Instant, dur: Duration, now: Instant) -> f32 {
         return 1.;
     }
     motion::ease_out_quint(now.saturating_duration_since(start).as_secs_f32() / dur.as_secs_f32())
+}
+
+/// Eased progress of a screen transition piece (T-103): it starts `delay`
+/// after `start` and takes `dur`.
+fn eased_after(start: Instant, delay: Duration, dur: Duration, now: Instant) -> f32 {
+    if motion::reduced_motion() {
+        return 1.;
+    }
+    motion::ease_out_quint(crate::transitions::progress(start, delay, dur, now))
 }
 
 /// M6 and M7 timings measured from the videos.
@@ -330,7 +350,30 @@ impl Fx {
         {
             self.step_exit = None;
         }
+        {
+            use crate::transitions as tr;
+            if self
+                .sheet
+                .is_some_and(|s| !live(s, tr::BAR_DELAY + motion::dur::CONTENT + tr::SHEET_IN))
+            {
+                self.sheet = None;
+            }
+            let stagger_end = tr::STAGGER * 8 + tr::BLOCK_IN;
+            if self.ws_enter.is_some_and(|s| !live(s, stagger_end)) {
+                self.ws_enter = None;
+            }
+            if self
+                .hero
+                .as_ref()
+                .is_some_and(|h| h.start.is_some_and(|s| !live(s, tr::HERO)))
+            {
+                self.hero = None;
+            }
+        }
         self.focus.is_some()
+            || self.sheet.is_some()
+            || self.ws_enter.is_some()
+            || self.hero.is_some()
             || self.step_enter.is_some()
             || self.step_exit.is_some()
             || !self.reveal.is_empty()
@@ -364,6 +407,9 @@ impl AppView {
             smooth: motion::SmoothScroll::default(),
             follow: false,
             fx: Fx::default(),
+            desc_title_spot: Default::default(),
+            side_title_spot: Default::default(),
+            root_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
             open: None,
@@ -449,7 +495,27 @@ impl AppView {
             && let Some((owner, name)) = repo.split_once('/')
             && let Ok(number) = number.parse()
         {
-            me.open_target(Target::Pr(PrRef::new(owner, name, number)), cx);
+            let target = Target::Pr(PrRef::new(owner, name, number));
+            // REVIEW_DELAY_MS waits before opening (dev: time to start a
+            // screen recording of the transitions).
+            match std::env::var("REVIEW_DELAY_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                Some(ms) => {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(ms))
+                            .await;
+                        let _ = this.update(cx, |view, cx| {
+                            view.open_target(target, cx);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                None => me.open_target(target, cx),
+            }
         }
         // REVIEW_START=workspace skips straight to the workspace (dev).
         if std::env::var("REVIEW_START").as_deref() == Ok("workspace") {
@@ -1543,6 +1609,10 @@ impl AppView {
     /// and the rail's Queue icon do (`q`'s destination).
     /// Open what the queue row points at: the local review or a GitHub PR.
     fn open_target(&mut self, target: Target, cx: &mut Context<Self>) {
+        // M2: from the queue, the description sheet drops in.
+        if self.nav.screen == Screen::Queue {
+            self.fx.sheet = Some(Instant::now());
+        }
         let number = match &target {
             Target::Local => 0,
             Target::Pr(pr) => pr.number,
@@ -1700,11 +1770,25 @@ impl AppView {
                 if std::env::var("REVIEW_AUTOSTART").as_deref() == Ok("1")
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
-                    view.start_pr_review();
-                    if std::mem::take(&mut view.conv_refresh) {
-                        view.load_conversation(cx);
-                    }
-                    view.after_start_hooks(cx);
+                    // With REVIEW_DELAY_MS the description stays up a moment,
+                    // so a recording shows both transitions (T-103).
+                    let pause = std::env::var_os("REVIEW_DELAY_MS")
+                        .map_or(Duration::ZERO, |_| Duration::from_millis(1500));
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(pause).await;
+                        let _ = this.update(cx, |view, cx| {
+                            if !matches!(view.nav.screen, Screen::Description { .. }) {
+                                return;
+                            }
+                            view.confirm_description();
+                            if std::mem::take(&mut view.conv_refresh) {
+                                view.load_conversation(cx);
+                            }
+                            view.after_start_hooks(cx);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                 }
                 cx.notify();
             });
@@ -1715,12 +1799,69 @@ impl AppView {
     /// `Enter` on the description: a freshly prepared PR starts its review,
     /// the one already under review resumes at its step (T-060).
     fn confirm_description(&mut self) {
+        let title = self.description_title();
+        let from = self.desc_title_spot.get();
         match (&self.prepare, &self.open) {
             (Prepare::Ready(p, _), Some(Target::Pr(open))) if p == open => self.start_pr_review(),
             _ if self.can_resume() => self.nav.resume_review(),
             (_, Some(Target::Local)) => self.start_review(),
             _ => {}
         }
+        // M3: the title flies into the sidebar while the workspace builds in.
+        if matches!(self.nav.screen, Screen::Workspace { .. }) {
+            let now = Instant::now();
+            self.side_title_spot.set(None);
+            self.fx.hero = from.map(|from| crate::transitions::Hero {
+                text: title,
+                from,
+                start: None,
+            });
+            self.fx.ws_enter = Some(now);
+            self.fx.step_enter = Some(now + crate::transitions::MAIN_DELAY);
+            self.fx.step_exit = None;
+        }
+    }
+
+    /// The big title of the description screen.
+    fn description_title(&self) -> String {
+        match &self.open {
+            Some(Target::Pr(pr)) => self
+                .detail
+                .as_ref()
+                .filter(|d| &d.pr == pr)
+                .map(|d| d.title.clone())
+                .or_else(|| self.queue.item(pr).map(|it| it.title.clone()))
+                .unwrap_or_else(|| pr.key()),
+            _ => self.s.branch.clone(),
+        }
+    }
+
+    /// M3: sidebar block `i` fading and rising in, one after another.
+    fn ws_block(&self, i: usize, now: Instant) -> (f32, f32) {
+        let Some(start) = self.fx.ws_enter else {
+            return (1., 0.);
+        };
+        let p = eased_after(
+            start,
+            crate::transitions::STAGGER * i as u32,
+            crate::transitions::BLOCK_IN,
+            now,
+        );
+        (p, 6. * (1. - p))
+    }
+
+    /// M2: the start bar, after the sheet landed: (opacity, rise left).
+    fn bar_in(&self, now: Instant) -> (f32, f32) {
+        let Some(start) = self.fx.sheet else {
+            return (1., 0.);
+        };
+        let p = eased_after(
+            start,
+            crate::transitions::BAR_DELAY,
+            motion::dur::CONTENT,
+            now,
+        );
+        (p, crate::transitions::BAR_RISE * (1. - p))
     }
 
     /// Whether the open description belongs to the review in the workspace.
@@ -2604,10 +2745,12 @@ impl AppView {
                     .line_height(px(24.))
                     .child(
                         div()
+                            .relative()
                             .text_size(px(30.))
-                            .line_height(px(36.))
+                            .line_height(px(38.))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child(s.branch.clone()),
+                            .child(s.branch.clone())
+                            .child(crate::transitions::probe(&self.desc_title_spot)),
                     )
                     .child(div().text_color(rgb(t.colors.muted)).child(format!(
                         "{} · {}",
@@ -2637,7 +2780,8 @@ impl AppView {
             .child(
                 div()
                     .absolute()
-                    .bottom(px(16.))
+                    .bottom(px(16. - self.bar_in(Instant::now()).1))
+                    .opacity(self.bar_in(Instant::now()).0)
                     .left_0()
                     .w_full()
                     .flex()
@@ -2760,10 +2904,12 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .relative()
                             .text_size(px(30.))
                             .line_height(px(38.))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child(title),
+                            .child(title)
+                            .child(crate::transitions::probe(&self.desc_title_spot)),
                     )
                     // State, author, when it was opened, branches, size.
                     .child(
@@ -2822,7 +2968,8 @@ impl AppView {
             .child(
                 div()
                     .absolute()
-                    .bottom(px(16.))
+                    .bottom(px(16. - self.bar_in(Instant::now()).1))
+                    .opacity(self.bar_in(Instant::now()).0)
                     .left_0()
                     .w_full()
                     .flex()
@@ -2882,6 +3029,37 @@ impl AppView {
     }
 
     /// Markdown blocks in the description's style.
+    /// M3: the PR title on its way from the description into the sidebar.
+    fn render_hero(&self, now: Instant) -> Option<gpui::Div> {
+        use crate::transitions as tr;
+        let h = self.fx.hero.as_ref()?;
+        let to = self.side_title_spot.get().map(|b| gpui::Bounds {
+            // The sidebar title's text sits inside 6 px of padding.
+            origin: gpui::point(b.origin.x + px(6.), b.origin.y),
+            size: gpui::size(b.size.width - px(12.), b.size.height),
+        });
+        let p = h
+            .start
+            .map_or(0., |s| eased_after(s, Duration::ZERO, tr::HERO, now));
+        let b = to.map_or(h.from, |to| tr::lerp_bounds(h.from, to, p));
+        let root = self
+            .root_spot
+            .get()
+            .map_or(gpui::point(px(0.), px(0.)), |r| r.origin);
+        Some(
+            div()
+                .absolute()
+                .left(b.origin.x - root.x)
+                .top(b.origin.y - root.y)
+                .w(b.size.width)
+                .text_size(px(tr::lerp(tr::FROM_TEXT.0, tr::TO_TEXT.0, p)))
+                .line_height(px(tr::lerp(tr::FROM_TEXT.1, tr::TO_TEXT.1, p)))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(self.theme.colors.ink))
+                .child(h.text.clone()),
+        )
+    }
+
     /// `login`'s GitHub picture, or the letter avatar until it is downloaded.
     fn user_avatar(&self, login: &str, size: f32) -> gpui::Div {
         match self.avatars.path(login) {
@@ -3187,6 +3365,7 @@ impl AppView {
     /// tabs, step count, the step list and the "From" footer.
     fn render_sidebar(&self, tab: Tab, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
+        let now = Instant::now();
         let prog = self.progress();
         let comments = match (&self.conversation, &self.s.pr) {
             (Some((p, entries)), Some(d)) if *p == d.pr => entries.len() as u32,
@@ -3373,9 +3552,23 @@ impl AppView {
                     .px(px(6.))
                     .pt(px(4.))
                     .pb(px(8.))
-                    .children(self.sidebar_intro())
+                    .children(self.sidebar_intro().into_iter().enumerate().map(|(i, d)| {
+                        let (o, dy) = self.ws_block(i, now);
+                        let d = d.relative().top(px(dy)).opacity(o);
+                        // The title: the hero lands here (M3) and stands
+                        // in for it until then.
+                        if i == 1 {
+                            d.when(self.fx.hero.is_some(), |d| d.opacity(0.))
+                                .child(crate::transitions::probe(&self.side_title_spot))
+                        } else {
+                            d
+                        }
+                    }))
                     .child(
                         div()
+                            .relative()
+                            .top(px(self.ws_block(3, now).1))
+                            .opacity(self.ws_block(3, now).0)
                             .flex()
                             .gap(px(4.))
                             .p(px(3.))
@@ -3385,6 +3578,9 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .relative()
+                            .top(px(self.ws_block(4, now).1))
+                            .opacity(self.ws_block(4, now).0)
                             .px(px(6.))
                             .flex()
                             .items_center()
@@ -3412,6 +3608,9 @@ impl AppView {
                     .child(
                         div()
                             .id("steps")
+                            .relative()
+                            .top(px(self.ws_block(5, now).1))
+                            .opacity(self.ws_block(5, now).0)
                             .track_scroll(&self.steps_scroll)
                             .flex_1()
                             .min_h_0()
@@ -5090,11 +5289,52 @@ impl Render for AppView {
         self.tick_motion(window);
         self.sync_reply(window, cx);
         let t = &self.theme;
+        let now = Instant::now();
+        // M3: the hero takes off once its landing spot has been laid out.
+        if let Some(h) = self.fx.hero.as_mut()
+            && h.start.is_none()
+            && self.side_title_spot.get().is_some()
+        {
+            h.start = Some(now);
+        }
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(cx),
-            Screen::Description { .. } => self.render_description(),
+            Screen::Description { .. } => match self.fx.sheet {
+                // M2: the queue fades out under the sheet dropping in.
+                Some(start) => {
+                    use crate::transitions as tr;
+                    let queue_out = eased_after(start, Duration::ZERO, tr::QUEUE_OUT, now);
+                    let drop = eased_after(start, Duration::ZERO, tr::SHEET_IN, now);
+                    let fade = if motion::reduced_motion() {
+                        1.
+                    } else {
+                        (tr::progress(start, Duration::ZERO, tr::SHEET_IN, now) * 2.).min(1.)
+                    };
+                    div()
+                        .size_full()
+                        .relative()
+                        .when(queue_out < 1., |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .opacity(1. - queue_out)
+                                    .child(self.render_queue(cx)),
+                            )
+                        })
+                        .child(
+                            self.render_description()
+                                .top(px(-tr::SHEET_DROP * (1. - drop)))
+                                .opacity(fade),
+                        )
+                }
+                None => self.render_description(),
+            },
             Screen::Workspace { tab, .. } => self.render_workspace(tab, cx),
         };
+        let hero = self.render_hero(now);
         // ... and dropped after it, so code between frames never sees stale ones.
         self.frame_cards.get_mut().clear();
         self.fetch_avatars(cx);
@@ -5155,6 +5395,8 @@ impl Render for AppView {
             .relative()
             .text_color(rgb(t.colors.ink))
             .child(chrome::chrome(t, body.into_any_element()))
+            .child(crate::transitions::probe(&self.root_spot))
+            .children(hero)
             .when(self.help, |d| d.child(self.render_help()))
             .when_some(self.settings.as_ref(), |d, panel| {
                 let field = self
