@@ -305,6 +305,14 @@ struct Fx {
     step_enter: Option<Instant>,
     /// M7: the previous step's cards fading out.
     step_exit: Option<(usize, Instant)>,
+    /// M6: when each hunk was approved (its header dot turns green).
+    approved_at: HashMap<HunkId, Instant>,
+    /// M6: the step that just became complete ("all good" slides in).
+    all_good: Option<(usize, Instant)>,
+    /// M6: a sidebar step bar animating from this fraction.
+    bar_from: HashMap<usize, (f32, Instant)>,
+    /// M7: the sidebar highlight leaving this step.
+    step_change: Option<(usize, Instant)>,
     /// M2: queue → description (the queue fades, the sheet drops in).
     sheet: Option<Instant>,
     /// M3: description → workspace (the sidebar builds in) and the title
@@ -329,6 +337,11 @@ fn eased_after(start: Instant, delay: Duration, dur: Duration, now: Instant) -> 
     }
     motion::ease_out_quint(crate::transitions::progress(start, delay, dur, now))
 }
+
+/// M6: the sidebar step bar fills; "all good" then "Next step" slide in.
+const BAR_FILL: Duration = Duration::from_millis(300);
+const NEXT_STEP_DELAY: Duration = Duration::from_millis(80);
+const ALL_GOOD_IN: Duration = Duration::from_millis(330);
 
 /// M6 and M7 timings measured from the videos.
 const COLLAPSE: Duration = Duration::from_millis(300);
@@ -356,6 +369,17 @@ impl Fx {
         {
             self.step_exit = None;
         }
+        self.approved_at.retain(|_, s| live(*s, motion::dur::MICRO));
+        self.bar_from.retain(|_, v| live(v.1, BAR_FILL));
+        if self.all_good.is_some_and(|(_, s)| !live(s, ALL_GOOD_IN)) {
+            self.all_good = None;
+        }
+        if self
+            .step_change
+            .is_some_and(|(_, s)| !live(s, motion::dur::CONTENT))
+        {
+            self.step_change = None;
+        }
         {
             use crate::transitions as tr;
             if self
@@ -377,6 +401,10 @@ impl Fx {
             }
         }
         self.focus.is_some()
+            || !self.approved_at.is_empty()
+            || !self.bar_from.is_empty()
+            || self.all_good.is_some()
+            || self.step_change.is_some()
             || self.sheet.is_some()
             || self.ws_enter.is_some()
             || self.hero.is_some()
@@ -585,7 +613,29 @@ impl AppView {
         // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
         // (dev; `\n` is Enter).
         if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
-            self.replay_keys(&keys.replace("\\n", "\n").replace("\\t", "\t"), cx);
+            let keys = keys.replace("\\n", "\n").replace("\\t", "\t");
+            // With REVIEW_DELAY_MS, `|`-separated groups play 700 ms apart
+            // after a 1 s pause, so a recording shows each motion.
+            if std::env::var_os("REVIEW_DELAY_MS").is_some() {
+                let groups: Vec<String> = keys.split('|').map(str::to_string).collect();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1000))
+                        .await;
+                    for g in groups {
+                        let _ = this.update(cx, |view, cx| {
+                            view.replay_keys(&g, cx);
+                            cx.notify();
+                        });
+                        cx.background_executor()
+                            .timer(Duration::from_millis(700))
+                            .await;
+                    }
+                })
+                .detach();
+                return;
+            }
+            self.replay_keys(&keys, cx);
             eprintln!(
                 "review: after keys screen={:?} step={} cursor={:?} visual={:?}",
                 self.nav.screen,
@@ -2121,9 +2171,13 @@ impl AppView {
             KeyAction::Comment => self.open_composer(),
             KeyAction::UndoApprove => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
+                    let step = self.nav.step;
+                    let before = self.step_fraction(step);
                     self.s.set_approved(&id, false);
                     if self.approved.remove(&id) {
-                        self.fx.collapse.insert(id, (false, Instant::now()));
+                        let now = Instant::now();
+                        self.fx.collapse.insert(id, (false, now));
+                        self.fx.bar_from.insert(step, (before, now));
                     }
                 }
             }
@@ -2140,6 +2194,7 @@ impl AppView {
         let before = self.nav.step;
         self.nav.go_step(d);
         if self.nav.step != before {
+            self.fx.step_change = Some((before, Instant::now()));
             self.fx.step_enter = Some(Instant::now());
             self.fx.step_exit = Some((before, Instant::now()));
             self.fx.focus = None;
@@ -2290,10 +2345,19 @@ impl AppView {
         };
         // Already "Looks good": no second collapse (it replayed the M6
         // animation, so the card flashed open and shut).
+        let step = self.nav.step;
+        let before = self.step_fraction(step);
         if self.approved.insert(id.clone()) {
+            let now = Instant::now();
             self.unfolded.remove(&id);
             self.s.set_approved(&id, true);
-            self.fx.collapse.insert(id, (true, Instant::now()));
+            self.fx.collapse.insert(id.clone(), (true, now));
+            self.fx.approved_at.insert(id, now);
+            self.fx.bar_from.insert(step, (before, now));
+            let (done, total) = self.step_done(step);
+            if done == total && total > 0 {
+                self.fx.all_good = Some((step, now));
+            }
         }
         let next = self
             .step_hunks()
@@ -2302,6 +2366,16 @@ impl AppView {
         if let Some(i) = next {
             self.hunk_cur = i;
             self.line_cur = 0;
+        }
+    }
+
+    /// Share of step `i`'s hunks approved.
+    fn step_fraction(&self, i: usize) -> f32 {
+        let (done, total) = self.step_done(i);
+        if total == 0 {
+            0.
+        } else {
+            done as f32 / total as f32
         }
     }
 
@@ -3422,6 +3496,28 @@ impl AppView {
             let complete = done == total && total > 0;
             let file = step_files(&self.s, i);
             let notes = self.step_notes(i);
+            // M7: the highlight cross-fades from the old step to the new one.
+            let hl = match self.fx.step_change {
+                Some((prev, start)) => {
+                    let p = eased(start, motion::dur::CONTENT, now);
+                    if cur {
+                        p
+                    } else if i == prev {
+                        1. - p
+                    } else {
+                        0.
+                    }
+                }
+                None => f32::from(u8::from(cur)),
+            };
+            let fade = |c: u32, a: f32| (c & 0xffff_ff00) | ((c & 0xff) as f32 * a).round() as u32;
+            // M6: the bar fills from where it was.
+            let frac = match self.fx.bar_from.get(&i) {
+                Some(&(from, start)) => {
+                    motion::lerp(from, self.step_fraction(i), eased(start, BAR_FILL, now))
+                }
+                None => self.step_fraction(i),
+            };
             div()
                 .id(("step", i))
                 .cursor_pointer()
@@ -3436,11 +3532,8 @@ impl AppView {
                 .pb(px(8.))
                 .rounded(px(10.))
                 .border_1()
-                .border_color(rgba(0))
-                .when(cur, |d| {
-                    d.bg(rgba(t.colors.glass_subtle))
-                        .border_color(rgba(t.colors.hairline_strong))
-                })
+                .bg(rgba(fade(t.colors.glass_subtle, hl)))
+                .border_color(rgba(fade(t.colors.hairline_strong, hl)))
                 .child(
                     div()
                         .mt(px(6.))
@@ -3451,11 +3544,22 @@ impl AppView {
                         .items_center()
                         .justify_center()
                         .text_size(px(13.))
-                        .text_color(rgb(t.colors.muted))
-                        .when(cur, |d| {
-                            d.bg(rgb(t.colors.accent)).text_color(rgb(0xffffff))
-                        })
-                        .when(complete && !cur, |d| d.text_color(rgb(t.colors.success)))
+                        .bg(rgba(components::with_alpha(
+                            t.colors.accent,
+                            (255. * hl).round() as u8,
+                        )))
+                        .text_color(rgba(diffview::mix_rgba(
+                            components::with_alpha(
+                                if complete {
+                                    t.colors.success
+                                } else {
+                                    t.colors.muted
+                                },
+                                0xff,
+                            ),
+                            0xffffffff,
+                            hl,
+                        )))
                         .child(if complete {
                             "✓".to_string()
                         } else {
@@ -3501,14 +3605,7 @@ impl AppView {
                                 .text_color(rgb(t.colors.faint))
                                 .child(format!("{file} · {done}/{total}")),
                         )
-                        .child(div().mt(px(6.)).child(components::progress_bar(
-                            t,
-                            if total == 0 {
-                                0.
-                            } else {
-                                done as f32 / total as f32
-                            },
-                        ))),
+                        .child(div().mt(px(6.)).child(components::progress_bar(t, frac))),
                 )
         });
         div()
@@ -4027,15 +4124,36 @@ impl AppView {
                 _ if cur => 18.,
                 _ => 6.,
             };
-            div().h(px(6.)).w(px(wide)).rounded_full().bg(if approved {
-                rgb(t.colors.success)
-            } else if cur {
-                rgb(t.colors.ink)
+            // M6: a newly approved dot turns green (cross-fade).
+            let id = &self.s.hunks[k].id;
+            let green = match self.fx.approved_at.get(id) {
+                Some(&start) if approved => eased(start, motion::dur::MICRO, now),
+                _ => f32::from(u8::from(approved)),
+            };
+            let base = if cur {
+                (t.colors.ink << 8) | 0xff
             } else {
-                rgba(0xffffff40)
-            })
+                0xffffff40
+            };
+            div()
+                .h(px(6.))
+                .w(px(wide))
+                .rounded_full()
+                .bg(rgba(diffview::mix_rgba(
+                    base,
+                    (t.colors.success << 8) | 0xff,
+                    green,
+                )))
         });
         let all_good = done == total && total > 0;
+        // M6: "all good" slides in from the right, then "Next step".
+        let (good_in, next_in) = match self.fx.all_good {
+            Some((s, start)) if s == step => (
+                eased(start, motion::dur::CONTENT, now),
+                eased_after(start, NEXT_STEP_DELAY, motion::dur::CONTENT, now),
+            ),
+            _ => (1., 1.),
+        };
         div()
             .flex()
             .flex_col()
@@ -4101,6 +4219,11 @@ impl AppView {
                                     .child(
                                         div()
                                             .ml(px(6.))
+                                            .when(all_good, |d| {
+                                                d.relative()
+                                                    .left(px(12. * (1. - good_in)))
+                                                    .opacity(good_in.max(0.3))
+                                            })
                                             .text_size(px(14.))
                                             .text_color(rgb(if all_good {
                                                 t.colors.success
@@ -4116,20 +4239,26 @@ impl AppView {
                             )
                             .when(all_good && step + 1 < self.nav.total_steps, |d| {
                                 d.child(
-                                    components::button(
-                                        t,
-                                        "next-step",
-                                        ButtonKind::Primary,
-                                        Some(Icon::ArrowRight),
-                                        "Next step",
-                                        Some("⌘J"),
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.go_step(1);
-                                            cx.notify();
-                                        },
-                                    )),
+                                    div()
+                                        .relative()
+                                        .left(px(12. * (1. - next_in)))
+                                        .opacity(next_in)
+                                        .child(
+                                            components::button(
+                                                t,
+                                                "next-step",
+                                                ButtonKind::Primary,
+                                                Some(Icon::ArrowRight),
+                                                "Next step",
+                                                Some("⌘J"),
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.go_step(1);
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        ),
                                 )
                             }),
                     ),
