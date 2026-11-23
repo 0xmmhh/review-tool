@@ -53,6 +53,9 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
         .child(name.to_string())
 }
 
+/// Width of the docked Ask panel, its padding included.
+const ASK_W: f32 = 440.;
+
 /// Space between the file cards of a step.
 const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
@@ -101,6 +104,9 @@ pub struct AppView {
     desc_title_spot: crate::transitions::Spot,
     side_title_spot: crate::transitions::Spot,
     root_spot: crate::transitions::Spot,
+    /// The workspace and the Ask pill, for the M8 morph (T-104).
+    ws_spot: crate::transitions::Spot,
+    pill_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
     /// Whether the queue is fetched from GitHub (off for `--demo`).
@@ -313,6 +319,8 @@ struct Fx {
     bar_from: HashMap<usize, (f32, Instant)>,
     /// M7: the sidebar highlight leaving this step.
     step_change: Option<(usize, Instant)>,
+    /// M8: the Ask pill morphing into the docked panel (`true`) or back.
+    ask_dock: Option<(bool, Instant)>,
     /// M2: queue → description (the queue fades, the sheet drops in).
     sheet: Option<Instant>,
     /// M3: description → workspace (the sidebar builds in) and the title
@@ -370,6 +378,12 @@ impl Fx {
             self.step_exit = None;
         }
         self.approved_at.retain(|_, s| live(*s, motion::dur::MICRO));
+        if self
+            .ask_dock
+            .is_some_and(|(_, s)| !live(s, motion::dur::LAYOUT))
+        {
+            self.ask_dock = None;
+        }
         self.bar_from.retain(|_, v| live(v.1, BAR_FILL));
         if self.all_good.is_some_and(|(_, s)| !live(s, ALL_GOOD_IN)) {
             self.all_good = None;
@@ -401,6 +415,7 @@ impl Fx {
             }
         }
         self.focus.is_some()
+            || self.ask_dock.is_some()
             || !self.approved_at.is_empty()
             || !self.bar_from.is_empty()
             || self.all_good.is_some()
@@ -444,6 +459,8 @@ impl AppView {
             desc_title_spot: Default::default(),
             side_title_spot: Default::default(),
             root_spot: Default::default(),
+            ws_spot: Default::default(),
+            pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
             open: None,
@@ -613,7 +630,10 @@ impl AppView {
         // REVIEW_KEYS_AFTER_START="d\n" replays keys in the review
         // (dev; `\n` is Enter).
         if let Ok(keys) = std::env::var("REVIEW_KEYS_AFTER_START") {
-            let keys = keys.replace("\\n", "\n").replace("\\t", "\t");
+            let keys = keys
+                .replace("\\n", "\n")
+                .replace("\\t", "\t")
+                .replace("\\e", "\u{1b}");
             // With REVIEW_DELAY_MS, `|`-separated groups play 700 ms apart
             // after a 1 s pause, so a recording shows each motion.
             if std::env::var_os("REVIEW_DELAY_MS").is_some() {
@@ -668,6 +688,7 @@ impl AppView {
             let name = match c {
                 '\n' => "enter",
                 '\t' => "tab",
+                '\u{1b}' => "escape",
                 ' ' => "space",
                 _ => ch.as_str(),
             };
@@ -1006,6 +1027,9 @@ impl AppView {
 
     /// `a`: dock the Ask panel and put the cursor in its field.
     fn open_ask(&mut self) {
+        if !self.ask_open {
+            self.fx.ask_dock = Some((true, Instant::now()));
+        }
         self.ask_open = true;
         self.composing = Some(Field::Ask);
         self.focus_field = Some(Some(Field::Ask));
@@ -2183,7 +2207,10 @@ impl AppView {
             }
             KeyAction::AskAgent => self.open_ask(),
             // esc closes the Ask panel first.
-            KeyAction::Cancel if self.ask_open => self.ask_open = false,
+            KeyAction::Cancel if self.ask_open => {
+                self.ask_open = false;
+                self.fx.ask_dock = Some((false, Instant::now()));
+            }
             KeyAction::Cancel | KeyAction::BackToQueue => self.nav.back(),
             _ => {}
         }
@@ -4300,10 +4327,12 @@ impl AppView {
                                 .children(self.step_cards(prev, None, 1., now)),
                         )
                     })
-                    .when(!self.ask_open, |d| {
+                    .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
                         d.child(
                             div().absolute().bottom(px(16.)).right(px(16.)).child(
                                 components::glass_bar(t)
+                                    .relative()
+                                    .child(crate::transitions::probe(&self.pill_spot))
                                     .id("ask-pill")
                                     .cursor_pointer()
                                     .py(px(6.))
@@ -4970,7 +4999,68 @@ impl AppView {
                     .child(main),
             )
             // The Ask panel docks on the right; the diff narrows (D).
-            .when(self.ask_open, |d| d.child(self.render_ask()))
+            .map(|d| match self.ask_morph(Instant::now()) {
+                // M8: the column makes room while the pill grows into the
+                // panel above it.
+                Some(p) => d.child(div().flex_none().w(px(ASK_W * p))),
+                None => d.when(self.ask_open, |d| d.child(self.render_ask())),
+            })
+            .relative()
+            .child(crate::transitions::probe(&self.ws_spot))
+            .children(self.render_ask_morph(Instant::now()))
+    }
+
+    /// M8 progress, 0 = the pill, 1 = the docked panel; `None` when still.
+    fn ask_morph(&self, now: Instant) -> Option<f32> {
+        let (opening, start) = self.fx.ask_dock?;
+        let p = eased(start, motion::dur::LAYOUT, now);
+        if p >= 1. {
+            return None;
+        }
+        Some(if opening { p } else { 1. - p })
+    }
+
+    /// M8: the glass box between the pill and the panel, and the panel's
+    /// contents fading in over the last 40 %.
+    fn render_ask_morph(&self, now: Instant) -> Option<gpui::Div> {
+        let p = self.ask_morph(now)?;
+        let ws = self.ws_spot.get()?;
+        let t = &self.theme;
+        let pill = self.pill_spot.get().unwrap_or(gpui::Bounds {
+            origin: gpui::point(ws.right() - px(166.), ws.bottom() - px(60.)),
+            size: gpui::size(px(150.), px(44.)),
+        });
+        // The docked card sits inside 12 px of padding (top, right, bottom).
+        let card = gpui::Bounds {
+            origin: gpui::point(ws.right() - px(ASK_W), ws.top() + px(12.)),
+            size: gpui::size(px(ASK_W - 12.), ws.size.height - px(24.)),
+        };
+        let b = crate::transitions::lerp_bounds(pill, card, p);
+        let content = ((p - 0.6) / 0.4).clamp(0., 1.);
+        Some(
+            div()
+                .absolute()
+                .left(b.origin.x - ws.origin.x)
+                .top(b.origin.y - ws.origin.y)
+                .w(b.size.width)
+                .h(b.size.height)
+                .overflow_hidden()
+                .rounded(px(motion::lerp(22., CARD_RADIUS, p)))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_strong))
+                .shadow_lg()
+                .child(
+                    // The panel as it will be, pinned to the box's top right.
+                    div()
+                        .absolute()
+                        .top(px(-12.))
+                        .right(px(-12.))
+                        .h(ws.size.height)
+                        .opacity(content)
+                        .child(self.render_ask()),
+                ),
+        )
     }
 
     /// The Ask panel (T-073, v1-10…13).
