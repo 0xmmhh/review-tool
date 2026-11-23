@@ -9,6 +9,7 @@ mod gallery;
 mod markdown;
 mod motion;
 mod queue;
+mod refs;
 mod rows;
 mod sandbox;
 mod session;

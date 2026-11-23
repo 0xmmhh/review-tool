@@ -21,6 +21,9 @@ use shell::theme::scale;
 
 /// Card corner radius in the videos.
 const CARD_RADIUS: f32 = 14.;
+/// A click on a `path:line` link: (path, line).
+type RefHandler = Rc<dyn Fn(String, u32, &mut gpui::App)>;
+
 /// The PR's page on github.com.
 fn pr_url(pr: &PrRef) -> String {
     format!(
@@ -167,6 +170,8 @@ pub struct AppView {
     /// agent command field (filled from the settings when `fill_agent`).
     settings: Option<crate::settings_panel::Panel>,
     settings_handler: Option<crate::settings_panel::Handler>,
+    /// Clicks on `path:line` links in text (T-074).
+    ref_handler: Option<RefHandler>,
     agent_field: Option<gpui::Entity<TextareaState>>,
     fill_agent: bool,
     /// Step, scroll offset, viewport height and focused hunk at the last
@@ -393,6 +398,7 @@ impl AppView {
             avatars: Default::default(),
             settings: None,
             settings_handler: None,
+            ref_handler: None,
             agent_field: None,
             fill_agent: false,
             planning: None,
@@ -418,6 +424,12 @@ impl AppView {
             me.refresh_queue(cx);
         }
         let view = cx.entity().downgrade();
+        me.ref_handler = Some(Rc::new({
+            let view = view.clone();
+            move |path: String, line, app: &mut gpui::App| {
+                let _ = view.update(app, |v, cx| v.goto_ref(&path, line, cx));
+            }
+        }));
         me.settings_handler = Some(Rc::new({
             let view = view.clone();
             move |ev, app: &mut gpui::App| {
@@ -2895,6 +2907,119 @@ impl AppView {
         .detach();
     }
 
+    /// `text` with its highlights, and every `path:line` into a file of the
+    /// diff underlined and clickable (T-074).
+    fn linked_text(
+        &self,
+        text: String,
+        hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+    ) -> gpui::AnyElement {
+        let t = &self.theme;
+        let links: Vec<crate::refs::Ref> = crate::refs::find(&text)
+            .into_iter()
+            .filter(|r| {
+                self.s
+                    .hunks
+                    .iter()
+                    .any(|h| crate::refs::same_file(&h.path, &r.path))
+            })
+            .collect();
+        let (Some(on_ref), false) = (self.ref_handler.clone(), links.is_empty()) else {
+            return gpui::StyledText::new(text)
+                .with_highlights(hl)
+                .into_any_element();
+        };
+        let link_style = gpui::HighlightStyle {
+            color: Some(rgb(t.colors.brand).into()),
+            underline: Some(gpui::UnderlineStyle {
+                thickness: px(1.),
+                color: Some(rgba(components::with_alpha(t.colors.brand, 0x80)).into()),
+                wavy: false,
+            }),
+            ..Default::default()
+        };
+        // Cut the text where a run or a link starts or ends, then style
+        // each piece with its run and, inside a link, the link on top.
+        let mut cuts: Vec<usize> = vec![0, text.len()];
+        cuts.extend(hl.iter().flat_map(|(r, _)| [r.start, r.end]));
+        cuts.extend(links.iter().flat_map(|l| [l.range.start, l.range.end]));
+        cuts.sort_unstable();
+        cuts.dedup();
+        let pieces: Vec<_> = cuts
+            .windows(2)
+            .filter_map(|w| {
+                let piece = w[0]..w[1];
+                let run = hl
+                    .iter()
+                    .find(|(r, _)| r.start <= piece.start && piece.end <= r.end)
+                    .map(|(_, st)| *st);
+                let linked = links
+                    .iter()
+                    .any(|l| l.range.start <= piece.start && piece.end <= l.range.end);
+                match (run, linked) {
+                    (None, false) => None,
+                    (Some(st), false) => Some((piece, st)),
+                    (run, true) => Some((piece, run.unwrap_or_default().highlight(link_style))),
+                }
+            })
+            .collect();
+        let id = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            gpui::ElementId::Name(format!("md-links-{:x}", h.finish()).into())
+        };
+        let ranges = links.iter().map(|l| l.range.clone()).collect();
+        gpui::InteractiveText::new(id, gpui::StyledText::new(text).with_highlights(pieces))
+            .on_click(ranges, move |i, _window, cx| {
+                let l = &links[i];
+                on_ref(l.path.clone(), l.line, cx);
+            })
+            .into_any_element()
+    }
+
+    /// Follow a `path:line` reference: its line in the diff, or the nearest
+    /// change of that file (T-074).
+    fn goto_ref(&mut self, path: &str, line: u32, cx: &mut Context<Self>) {
+        let Some(target) = crate::refs::resolve(&self.s.hunks, path, line) else {
+            return self.show_toast(format!("{path} is not part of this diff"), cx);
+        };
+        let Some(step) = self
+            .s
+            .steps
+            .iter()
+            .position(|s| s.hunks.contains(&target.hunk))
+        else {
+            return;
+        };
+        if !matches!(self.nav.screen, Screen::Workspace { .. }) {
+            return;
+        }
+        self.nav.set_tab(Tab::Changes);
+        if step != self.nav.step {
+            self.go_step(step as isize - self.nav.step as isize);
+        }
+        let id = self.s.hunks[target.hunk].id.clone();
+        if self.collapsed(target.hunk) {
+            self.unfolded.insert(id);
+        }
+        self.visual = None;
+        self.hunk_cur = self
+            .step_hunks()
+            .iter()
+            .position(|&k| k == target.hunk)
+            .unwrap_or(0);
+        self.line_cur = target.line;
+        self.follow = true;
+        if !target.exact {
+            self.show_toast(
+                format!("Line {line} is outside the diff: the nearest change of {path}"),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
         use markdown::Block;
         let t = &self.theme;
@@ -2924,7 +3049,7 @@ impl AppView {
                     ));
                 }
             }
-            gpui::StyledText::new(text).with_highlights(hl)
+            self.linked_text(text, hl)
         };
         let block = |b: &Block| -> gpui::Div {
             match b {
