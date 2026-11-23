@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after FIX-005; T-103 next). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-103). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -94,7 +94,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 - **Dev hooks:**
   - `REVIEW_START=workspace`: skip to the local review.
   - `REVIEW_KEYS="jjl?"`: replay keys at start.
-  - `REVIEW_OPEN=owner/repo#N` + `REVIEW_AUTOSTART=1`: open a PR and start its review.
+  - `REVIEW_OPEN=owner/repo#N` + `REVIEW_AUTOSTART=1`: open a PR and start its review. Add `REVIEW_DELAY_MS=2500` to record the M2/M3 transitions (opens after the delay, waits 1.5 s on the description).
   - `REVIEW_KEYS_AFTER_START='⌘J⌘Jd\n'`: replay keys once the autostarted review began (`^d` = ctrl-d, `⌘j` = cmd-j, `\n` = Enter); logs `review: after keys screen=… step=…`.
   - stderr logs `review: prepared …` / `review: reviewing …`.
   - **`./scripts/check.sh` does not rebuild `target/debug/review`.** Run `cargo build -p ui` before launching the binary.
@@ -135,7 +135,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 14. ~~T-090~~ done: settings panel (`⌘,`, gear in the queue), live settings, UI/code font and code size.
 15. ~~T-074~~ done: `path:line` in any markdown text (Ask, comments, description) is a link into the diff (`refs.rs`).
 16. ~~FIX-005~~ the user's label decisions (see §2).
-17. **Next: T-103** (screen transitions, user's pick), then T-102 polish / T-104. **C# highlighting: later (user, 2026-11-27).**
+17. ~~T-103~~ done: M2 sheet drop, M3 hero title + sidebar stagger (`transitions.rs`); fine-tuning notes in `tasks/T-103.md`.
+18. **Next:** T-102 polish or T-104 (ask the user). **C# highlighting: later (user, 2026-11-27).**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**
