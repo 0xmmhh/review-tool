@@ -13,6 +13,7 @@ mod rows;
 mod sandbox;
 mod session;
 mod settings;
+mod settings_panel;
 mod view;
 mod yank;
 

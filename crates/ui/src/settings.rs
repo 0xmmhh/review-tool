@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,7 +24,19 @@ pub struct Settings {
     pub reduced_motion: Option<bool>,
     /// Where PR repositories are cloned (`REVIEW_WORKSPACE`).
     pub workspace: Option<PathBuf>,
+    /// The interface font; unset = the system font.
+    pub ui_font: Option<String>,
+    /// The diff's monospace font (default Menlo).
+    pub code_font: Option<String>,
+    /// The diff's text size in px (rows stay 20 px tall).
+    pub code_size: Option<u8>,
 }
+
+/// The diff font and size when nothing is set.
+pub const CODE_FONT: &str = "Menlo";
+pub const CODE_SIZE: u8 = 14;
+/// Code sizes that fit the fixed 20 px rows.
+pub const CODE_SIZES: [u8; 4] = [12, 13, 14, 15];
 
 impl Settings {
     /// What a fresh settings file holds: the current defaults.
@@ -35,6 +47,9 @@ impl Settings {
             backdrop: Some("glass".into()),
             reduced_motion: None,
             workspace: None,
+            ui_font: None,
+            code_font: Some(CODE_FONT.into()),
+            code_size: Some(CODE_SIZE),
         }
     }
 
@@ -65,22 +80,39 @@ pub fn path() -> Option<PathBuf> {
     crate::session::app_support_dir().map(|d| d.join("settings.json"))
 }
 
-/// The settings, read once. Creates the file with the defaults if missing.
-pub fn get() -> &'static Settings {
-    static SETTINGS: OnceLock<Settings> = OnceLock::new();
+fn store() -> &'static RwLock<Settings> {
+    static SETTINGS: OnceLock<RwLock<Settings>> = OnceLock::new();
     SETTINGS.get_or_init(|| {
         // Tests never read or write the user's real file.
         if cfg!(test) {
-            return Settings::default();
+            return RwLock::new(Settings::default());
         }
         let Some(p) = path() else {
-            return Settings::defaults();
+            return RwLock::new(Settings::defaults());
         };
         if !p.exists() {
             let _ = Settings::defaults().save(&p);
         }
-        Settings::load(&p)
+        RwLock::new(Settings::load(&p))
     })
+}
+
+/// The current settings (read from the file once, then kept in memory).
+/// Creates the file with the defaults if missing.
+pub fn get() -> Settings {
+    store().read().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// Replace the settings and write the file (T-090: the settings panel
+/// applies each change at once).
+pub fn set(new: Settings) -> std::io::Result<()> {
+    if let Ok(mut s) = store().write() {
+        *s = new.clone();
+    }
+    match path() {
+        Some(p) if !cfg!(test) => new.save(&p),
+        _ => Ok(()),
+    }
 }
 
 /// Environment first, then the file, then the default.
@@ -95,7 +127,7 @@ fn env(key: &str) -> Option<String> {
 pub fn agent_cmd() -> String {
     resolve(
         env("REVIEW_AGENT_CMD"),
-        get().agent_cmd.clone(),
+        get().agent_cmd,
         agent::acp::DEFAULT_AGENT_CMD.to_string(),
     )
 }
@@ -107,11 +139,7 @@ pub fn glass_tint() -> u8 {
 }
 
 pub fn aurora() -> bool {
-    resolve(
-        env("REVIEW_BACKDROP"),
-        get().backdrop.clone(),
-        "glass".into(),
-    ) == "aurora"
+    resolve(env("REVIEW_BACKDROP"), get().backdrop, "glass".into()) == "aurora"
 }
 
 /// `None` = follow the system.
@@ -121,10 +149,22 @@ pub fn reduced_motion() -> Option<bool> {
         .or(get().reduced_motion)
 }
 
+pub fn ui_font() -> Option<String> {
+    env("REVIEW_UI_FONT").or(get().ui_font)
+}
+
+pub fn code_font() -> String {
+    resolve(env("REVIEW_CODE_FONT"), get().code_font, CODE_FONT.into())
+}
+
+pub fn code_size() -> u8 {
+    get().code_size.unwrap_or(CODE_SIZE).clamp(10, 16)
+}
+
 pub fn workspace() -> Option<PathBuf> {
     env("REVIEW_WORKSPACE")
         .map(PathBuf::from)
-        .or_else(|| get().workspace.clone())
+        .or_else(|| get().workspace)
         .or_else(|| crate::session::app_support_dir().map(|d| d.join("workspace")))
 }
 

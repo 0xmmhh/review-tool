@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after FIX-004 user feedback). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-090). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -68,7 +68,7 @@ Source documents (in `../review-tool-handoff/`):
 - `review.db` (PR progress).
 
 `$REVIEW_HOME` overrides the base; `$REVIEW_CACHE_DIR` overrides the cache.
-- `settings.json` (T-040): agent_cmd, glass_tint, backdrop, reduced_motion, workspace. Precedence: env var > file > default. Local reviews store progress in `<repo>/.git/review.sqlite`.
+- `settings.json` (T-040, panel T-090): agent_cmd, glass_tint, backdrop, reduced_motion, workspace, ui_font, code_font, code_size. Precedence: env var > file > default. Local reviews store progress in `<repo>/.git/review.sqlite`.
 
 ## 4. Done (see INDEX.md for all)
 **Engine:**
@@ -131,7 +131,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 11. ~~T-093~~ done: `scripts/bundle.sh [--install]` → `target/Review.app` (icon, ad-hoc signature, login-shell PATH inside the bundle).
 12. ~~FIX-003~~ user feedback: ⌘J/⌘K, `P` fallback, `O` opens on GitHub, translucent queue header, tabs spacing, richer PR description. Later items are in `tasks/FIX-003-user-feedback.md`.
 13. ~~FIX-004~~: `P` only when someone waits for you, escaped backticks read as code, GitHub avatars (`avatars.rs`), agent model muse-spark. Open question from the user: keep the "[Q]ueue" mnemonic labels?
-14. **Next: T-090** (settings UI: fonts, tint, agent command; `settings.json` exists since T-040). After it, section A is complete. Ask the user what comes next: the motion backlog (B) or the open items from A.
+14. ~~T-090~~ done: settings panel (`⌘,`, gear in the queue), live settings, UI/code font and code size.
+15. **Next (user-approved order, 2026-11-27):** C# (and other) syntax highlighting → clickable `path:line` in Ask answers → then section B, starting with the user's look notes (fonts, labels, "[Q]ueue"), then T-103 and T-104.
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**

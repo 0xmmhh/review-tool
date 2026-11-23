@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next task: **T-090** (settings UI).
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next: C# syntax highlighting, then clickable path:line in Ask (see HANDOFF §6 A).
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -72,7 +72,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-080 | Inline comment composer + pending review | M8 | T-032 | medium | done (Opus, with T-082) |
 | T-081 | Verdict screen (coverage donut, CI card, verdict text) | M8 | T-041, T-061 | medium | done (Opus, see T-041.md) |
 | T-082 | Submit review + "Copy for an agent" | M8 | T-080, T-081 | medium | done (Opus, see T-080.md) |
-| T-090 | Settings UI | M9 | T-040, T-005 | low |
+| T-090 | Settings UI | M9 | T-040, T-005 | low | done (Opus) |
 | T-091 | Error toasts, empty and loading states | M9 | T-050 | low | done (Opus) |
 | T-092 | Performance pass on a 10k-line diff | M9 | T-031 | medium | done (Opus; on-screen check open) |
 | T-093 | Release build + app bundle | M9 | all | medium | done (Opus) |
