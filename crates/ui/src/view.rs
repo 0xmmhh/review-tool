@@ -21,6 +21,35 @@ use shell::theme::scale;
 
 /// Card corner radius in the videos.
 const CARD_RADIUS: f32 = 14.;
+/// The PR's page on github.com.
+fn pr_url(pr: &PrRef) -> String {
+    format!(
+        "https://github.com/{}/{}/pull/{}",
+        pr.owner, pr.repo, pr.number
+    )
+}
+
+/// "opened 3d ago", "opened just now".
+fn opened_ago(rel: &str) -> String {
+    if rel == "now" {
+        "just now".into()
+    } else {
+        rel.to_string()
+    }
+}
+
+/// A branch name in a small monospace chip.
+fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
+    div()
+        .px(px(7.))
+        .rounded(px(6.))
+        .bg(rgba(t.colors.glass_hover))
+        .font_family(diffview::MONO)
+        .text_size(px(13.))
+        .text_color(rgb(t.colors.muted))
+        .child(name.to_string())
+}
+
 /// Space between the file cards of a step.
 const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
@@ -464,21 +493,30 @@ impl AppView {
 
     /// Feed typed characters through the keymap (dev hooks).
     fn replay_keys(&mut self, keys: &str, cx: &mut Context<Self>) {
-        let mut ctrl = false;
+        let (mut ctrl, mut cmd) = (false, false);
         for (i, c) in keys.chars().enumerate() {
-            // `^j` is ctrl-j.
+            // `^j` is ctrl-j, `⌘j` is cmd-j.
             if c == '^' && !ctrl {
                 ctrl = true;
                 continue;
             }
-            let ch = if ctrl { c.to_ascii_lowercase() } else { c }.to_string();
+            if c == '⌘' && !cmd {
+                cmd = true;
+                continue;
+            }
+            let ch = if ctrl || cmd {
+                c.to_ascii_lowercase()
+            } else {
+                c
+            }
+            .to_string();
             let name = match c {
                 '\n' => "enter",
                 ' ' => "space",
                 _ => ch.as_str(),
             };
-            let key = Key::from_platform(name, Some(&ch), ctrl, false, false, false);
-            ctrl = false;
+            let key = Key::from_platform(name, Some(&ch), ctrl, false, false, cmd);
+            (ctrl, cmd) = (false, false);
             if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
                 for action in actions {
                     self.dispatch(action, cx);
@@ -567,6 +605,18 @@ impl AppView {
         }
         if action == KeyAction::Help {
             self.help = true;
+            return cx.notify();
+        }
+        // `o`: the selected (queue) or open PR in the browser.
+        if action == KeyAction::OpenOnGithub {
+            let target = match self.nav.screen {
+                Screen::Queue => self.queue.target(),
+                _ => self.open.clone(),
+            };
+            match target {
+                Some(Target::Pr(pr)) => cx.open_url(&pr_url(&pr)),
+                _ => self.show_toast("A local review has no GitHub page".into(), cx),
+            }
             return cx.notify();
         }
         match self.nav.screen.clone() {
@@ -2110,9 +2160,10 @@ impl AppView {
             QueueStatus::Offline => "local review".to_string(),
             _ => format!("{} open pull requests", self.queue.count()),
         };
+        // Translucent like the rest of the queue (it looked solid at 88%).
         let header = self
             .card()
-            .bg(rgba(t.colors.glass_strong))
+            .bg(rgba(t.colors.glass_surface))
             .shadow_lg()
             .px(px(20.))
             .py(px(12.))
@@ -2338,7 +2389,8 @@ impl AppView {
                     div()
                         .flex_none()
                         .text_size(px(13.))
-                        .text_color(rgb(t.colors.faint))
+                        .text_color(rgb(t.colors.muted))
+                        .opacity(0.75)
                         .child(right),
                 ),
         )
@@ -2437,6 +2489,9 @@ impl AppView {
     /// markdown body in one tall glass sheet, and the floating start bar.
     fn render_pr_description(&self, pr: &PrRef) -> gpui::Div {
         let t = &self.theme;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
         let item = self.queue.item(pr);
         let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
         let title = detail
@@ -2484,17 +2539,64 @@ impl AppView {
                     .gap(px(14.))
                     .text_size(px(17.))
                     .line_height(px(24.))
+                    // Repo and number, with the way out to GitHub.
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .text_size(px(15.))
+                            .justify_between()
+                            .gap(px(12.))
                             .child(
                                 div()
-                                    .text_color(rgb(t.colors.faint))
-                                    .child(format!("#{}", pr.number)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(px(15.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(components::avatar(
+                                        t,
+                                        &pr.repo,
+                                        20.,
+                                        queue::repo_color(&pr.repo),
+                                    ))
+                                    .child(format!("{}/{}", pr.owner, pr.repo))
+                                    .child(
+                                        div()
+                                            .text_color(rgb(t.colors.faint))
+                                            .child(format!("#{}", pr.number)),
+                                    ),
                             )
+                            .child(chrome::no_drag(
+                                components::button(
+                                    t,
+                                    "open-on-github",
+                                    ButtonKind::Secondary,
+                                    Some(Icon::Github),
+                                    "Open on GitHub",
+                                    Some("O"),
+                                )
+                                .on_click({
+                                    let url = pr_url(pr);
+                                    move |_, _, cx| cx.open_url(&url)
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .line_height(px(38.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(title),
+                    )
+                    // State, author, when it was opened, branches, size.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(15.))
+                            .text_color(rgb(t.colors.muted))
                             .child(pill(state, state_color))
                             .child(components::avatar(
                                 t,
@@ -2502,20 +2604,47 @@ impl AppView {
                                 20.,
                                 queue::repo_color(&author),
                             ))
-                            .child(div().text_color(rgb(t.colors.muted)).child(author.clone()))
-                            .child(
-                                div()
-                                    .text_color(rgb(t.colors.faint))
-                                    .child(format!("{}/{}", pr.owner, pr.repo)),
-                            ),
+                            .child(div().text_color(rgb(t.colors.ink)).child(author.clone()))
+                            .when_some(detail.filter(|d| !d.created_at.is_empty()), |row, d| {
+                                row.child(format!(
+                                    "opened {} · {}",
+                                    opened_ago(&queue::relative_time(&d.created_at, now)),
+                                    queue::short_date(&d.created_at)
+                                ))
+                            })
+                            .when_some(detail, |row, d| {
+                                row.child(div().text_color(rgb(t.colors.faint)).child("·"))
+                                    .child(branch_chip(t, &d.head_ref))
+                                    .child(div().text_color(rgb(t.colors.faint)).child("→"))
+                                    .child(branch_chip(t, &d.base_ref))
+                            })
+                            .when_some(detail.filter(|d| d.changed_files > 0), |row, d| {
+                                row.child(div().text_color(rgb(t.colors.faint)).child("·"))
+                                    .child(
+                                        // One piece, so a wrap never splits it.
+                                        div()
+                                            .flex()
+                                            .gap(px(6.))
+                                            .whitespace_nowrap()
+                                            .child(
+                                                div()
+                                                    .text_color(rgb(t.colors.success))
+                                                    .child(format!("+{}", d.additions)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(rgb(t.colors.deletion))
+                                                    .child(format!("−{}", d.deletions)),
+                                            )
+                                            .child(format!(
+                                                "in {} file{}",
+                                                d.changed_files,
+                                                if d.changed_files == 1 { "" } else { "s" }
+                                            )),
+                                    )
+                            }),
                     )
-                    .child(
-                        div()
-                            .text_size(px(30.))
-                            .line_height(px(36.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(title),
-                    )
+                    .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
                     .child(body),
             )
             .child(
@@ -2612,58 +2741,123 @@ impl AppView {
             }
             gpui::StyledText::new(text).with_highlights(hl)
         };
+        let block = |b: &Block| -> gpui::Div {
+            match b {
+                // H1/H2 get a hairline under them, as on GitHub.
+                Block::Heading { level, runs } => div()
+                    .pt(px(if *level <= 2 { 12. } else { 6. }))
+                    .when(*level <= 2, |d| {
+                        d.pb(px(6.))
+                            .border_b_1()
+                            .border_color(rgba(t.colors.hairline_strong))
+                    })
+                    .text_size(px(match level {
+                        1 => 24.,
+                        2 => 20.,
+                        _ => 17.,
+                    }))
+                    .line_height(px(match level {
+                        1 => 30.,
+                        2 => 26.,
+                        _ => 23.,
+                    }))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(t.colors.ink))
+                    .child(styled(runs)),
+                Block::Paragraph(runs) => div().child(styled(runs)),
+                Block::Item {
+                    depth,
+                    ordinal,
+                    runs,
+                } => {
+                    // `- [ ] task` / `- [x] done` (the parser leads with
+                    // ☐/☑): the checkbox replaces the bullet.
+                    let text = markdown::plain(runs);
+                    let task = ["☐ ", "☑ "]
+                        .iter()
+                        .find(|p| text.starts_with(**p))
+                        .map(|p| p.len());
+                    let (marker, color, runs) = match task {
+                        Some(n) => {
+                            let done = text.starts_with('☑');
+                            let mut rest = runs.clone();
+                            if let Some(first) = rest.first_mut() {
+                                first.text = first.text.get(n..).unwrap_or("").to_string();
+                            }
+                            (
+                                if done { "☑" } else { "☐" }.to_string(),
+                                if done {
+                                    t.colors.success
+                                } else {
+                                    t.colors.faint
+                                },
+                                rest,
+                            )
+                        }
+                        None => (
+                            ordinal.map_or("•".to_string(), |n| format!("{n}.")),
+                            t.colors.faint,
+                            runs.clone(),
+                        ),
+                    };
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .pl(px(6. + *depth as f32 * 22.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .min_w(px(14.))
+                                .text_color(rgb(color))
+                                .child(marker),
+                        )
+                        .child(div().flex_1().min_w_0().child(styled(&runs)))
+                }
+                Block::Code(code) => div()
+                    .rounded(px(10.))
+                    .bg(rgba(t.colors.glass_subtle))
+                    .border_1()
+                    .border_color(rgba(t.colors.hairline))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .font_family(diffview::MONO)
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .text_color(rgb(t.diff.text))
+                    .children(code.lines().map(|l| div().child(l.to_string()))),
+                Block::Quote(runs) => div()
+                    .pl(px(14.))
+                    .border_l_2()
+                    .border_color(rgba(t.colors.accent_border))
+                    .text_color(rgb(t.colors.muted))
+                    .child(styled(runs)),
+                Block::Rule => div()
+                    .my(px(4.))
+                    .h(px(1.))
+                    .bg(rgba(t.colors.hairline_strong)),
+            }
+        };
+        // Consecutive list items form one tight list.
+        let mut groups: Vec<gpui::Div> = Vec::new();
+        let mut list: Option<gpui::Div> = None;
+        for b in blocks {
+            if matches!(b, Block::Item { .. }) {
+                let l = list
+                    .take()
+                    .unwrap_or_else(|| div().flex().flex_col().gap(px(4.)));
+                list = Some(l.child(block(b)));
+            } else {
+                groups.extend(list.take());
+                groups.push(block(b));
+            }
+        }
+        groups.extend(list);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .children(blocks.iter().map(|b| {
-                match b {
-                    Block::Heading { level, runs } => div()
-                        .pt(px(6.))
-                        .text_size(px(match level {
-                            1 => 24.,
-                            2 => 21.,
-                            _ => 18.,
-                        }))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .child(styled(runs)),
-                    Block::Paragraph(runs) => div().child(styled(runs)),
-                    Block::Item {
-                        depth,
-                        ordinal,
-                        runs,
-                    } => div()
-                        .flex()
-                        .gap(px(10.))
-                        .pl(px(14. + *depth as f32 * 22.))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(t.colors.faint))
-                                .child(ordinal.map_or("•".to_string(), |n| format!("{n}."))),
-                        )
-                        .child(div().flex_1().min_w_0().child(styled(runs))),
-                    Block::Code(code) => div()
-                        .rounded(px(8.))
-                        .bg(rgba(t.colors.glass_subtle))
-                        .border_1()
-                        .border_color(rgba(t.colors.hairline))
-                        .px(px(12.))
-                        .py(px(8.))
-                        .font_family(diffview::MONO)
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .text_color(rgb(t.diff.text))
-                        .children(code.lines().map(|l| div().child(l.to_string()))),
-                    Block::Quote(runs) => div()
-                        .pl(px(12.))
-                        .border_l_2()
-                        .border_color(rgba(t.colors.hairline_strong))
-                        .text_color(rgb(t.colors.muted))
-                        .child(styled(runs)),
-                    Block::Rule => div().h(px(1.)).bg(rgba(t.colors.hairline_strong)),
-                }
-            }))
+            .text_color(rgb(t.colors.muted))
+            .children(groups)
     }
 
     /// Workspace sidebar (v1-03): back row, PR meta, title, description card,
@@ -2678,15 +2872,19 @@ impl AppView {
         };
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
             let active = x == tab;
+            // Sized by content (a long "Conversation 12" squeezed its
+            // neighbours when all three were a third wide).
             div()
-                .flex_1()
+                .flex_auto()
                 .flex()
-                .gap_1()
+                .gap(px(6.))
                 .justify_center()
                 .items_center()
+                .px(px(10.))
                 .py(px(5.))
                 .rounded(px(8.))
-                .text_size(px(15.))
+                .whitespace_nowrap()
+                .text_size(px(14.))
                 .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
                 .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
                 .child(components::mnemonic(t, x.label(), x.keycap().is_some()))
@@ -2856,6 +3054,7 @@ impl AppView {
                     .child(
                         div()
                             .flex()
+                            .gap(px(4.))
                             .p(px(3.))
                             .rounded(px(10.))
                             .bg(rgba(t.colors.glass_subtle))
@@ -3391,7 +3590,7 @@ impl AppView {
                                         ButtonKind::Primary,
                                         Some(Icon::ArrowRight),
                                         "Next step",
-                                        Some("^J"),
+                                        Some("⌘J"),
                                     )
                                     .on_click(cx.listener(
                                         |this, _, _, cx| {

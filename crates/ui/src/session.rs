@@ -926,6 +926,10 @@ mod tests {
             viewer_is_author: false,
             comments: 0,
             url: String::new(),
+            created_at: String::new(),
+            additions: 0,
+            deletions: 0,
+            changed_files: 0,
         };
         let s = Session::from_pr(wt.path().to_path_buf(), &detail, hunks.clone());
         assert_eq!(s.key, "octo/hunk#7");

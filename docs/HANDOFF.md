@@ -1,10 +1,10 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-093). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-093 + FIX-003 user feedback). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
-- `j/k` move, `l` approves a hunk ("Looks good"), `m` comments, `a` asks an agent, `^J` goes to the next step, `v` shows the verdict.
+- `j/k` move, `l` approves a hunk ("Looks good"), `m` comments, `a` asks an agent, `⌘J`/`⌘K` go to the next/previous step (the video has `^J`; the user chose ⌘ on 2026-11-27), `v` shows the verdict.
 - The three pillars named in the video: **structural diff · function context · instant file loads**. Never show raw `@@` headers.
 
 Source documents (in `../review-tool-handoff/`):
@@ -22,6 +22,7 @@ Source documents (in `../review-tool-handoff/`):
 - **Liked the translucent "liquid glass" window. Disliked the painted purple gradient.**
   - Default = blurred window + neutral tint. `REVIEW_GLASS_TINT=00..ff` tunes it; `REVIEW_BACKDROP=aurora` paints the video gradient.
   - Resolved 2026-11-27 (T-023): the desktop never showed through. gpui-component's `Root` painted an opaque theme background. It is now transparent (`main.rs`), so the blur shows. **The user likes the real glass** (2026-11-27). Keep it.
+- **Agent: omp** uses omp's default model (`opencode-go/kimi-k3.1-pro` in `~/.omp/agent/config.yml`); to pin one, set `agent_cmd` to `omp --mode acp --model …`.
 - **Agent: omp** (`omp --mode acp`, user's choice 2026-11-27; opencode is installed but fails here). Override with `REVIEW_AGENT_CMD`. Planning runs automatically on PR open (user's choice); cache it per commit.
 - Uses **AeroSpace** (tiling WM): windows are resized/moved, often off-screen on another workspace. GitHub account: `0xmmhh` (PRs graftui#72, lazypihole#18).
 - **Never send synthetic keystrokes (osascript) while the user is using the Mac.** Keys go to the frontmost app (it happened once with YouTube in front). Prefer dev hooks + stderr logs (§5).
@@ -93,7 +94,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   - `REVIEW_START=workspace`: skip to the local review.
   - `REVIEW_KEYS="jjl?"`: replay keys at start.
   - `REVIEW_OPEN=owner/repo#N` + `REVIEW_AUTOSTART=1`: open a PR and start its review.
-  - `REVIEW_KEYS_AFTER_START='^J^Jd\n'`: replay keys once the autostarted review began (`^j` = ctrl-j, `\n` = Enter); logs `review: after keys screen=… step=…`.
+  - `REVIEW_KEYS_AFTER_START='⌘J⌘Jd\n'`: replay keys once the autostarted review began (`^d` = ctrl-d, `⌘j` = cmd-j, `\n` = Enter); logs `review: after keys screen=… step=…`.
   - stderr logs `review: prepared …` / `review: reviewing …`.
   - **`./scripts/check.sh` does not rebuild `target/debug/review`.** Run `cargo build -p ui` before launching the binary.
 - **Screenshot of the window:**
@@ -128,7 +129,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 9. ~~T-070–T-073~~ done: ACP client (omp), planning on open, inline notes, Ask panel. Open: clickable path:line in answers, "Ask" from the composer.
 10. ~~T-040, T-091, T-092~~ done. T-092: rows are virtualized per card, cards are built once per frame, neighbour hunks are precomputed. Steady frames take 2 ms on 1500 hunks (was 226 ms). **On-screen check still open:** the Mac was locked. Run the command in `tasks/T-092.md` and look for blank rows when scrolling fast.
 11. ~~T-093~~ done: `scripts/bundle.sh [--install]` → `target/Review.app` (icon, ad-hoc signature, login-shell PATH inside the bundle).
-12. **Next: T-090** (settings UI: fonts, tint, agent command; `settings.json` exists since T-040). After it, section A is complete. Ask the user what comes next: the motion backlog (B) or the open items from A.
+12. ~~FIX-003~~ user feedback: ⌘J/⌘K, `P` fallback, `O` opens on GitHub, translucent queue header, tabs spacing, richer PR description. Later items are in `tasks/FIX-003-user-feedback.md`.
+13. **Next: T-090** (settings UI: fonts, tint, agent command; `settings.json` exists since T-040). After it, section A is complete. Ask the user what comes next: the motion backlog (B) or the open items from A.
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**

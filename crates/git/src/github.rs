@@ -58,6 +58,16 @@ pub struct PrDetail {
     pub viewer_is_author: bool,
     pub comments: u32,
     pub url: String,
+    /// When the PR was opened (RFC 3339); empty in caches from before.
+    #[serde(default)]
+    pub created_at: String,
+    /// Diff size as GitHub counts it.
+    #[serde(default)]
+    pub additions: u32,
+    #[serde(default)]
+    pub deletions: u32,
+    #[serde(default)]
+    pub changed_files: u32,
 }
 
 const SEARCH_QUERY: &str = r#"query($searchQuery: String!) {
@@ -74,7 +84,8 @@ const SEARCH_QUERY: &str = r#"query($searchQuery: String!) {
 const DETAIL_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number title body state isDraft url
+      number title body state isDraft url createdAt
+      additions deletions changedFiles
       baseRefName headRefName baseRefOid headRefOid
       author { login }
       comments { totalCount }
@@ -221,6 +232,10 @@ fn parse_detail(json: &str, viewer: &str, pr_hint: Option<&PrRef>) -> Result<PrD
         viewer_is_author: author == viewer,
         comments: comments + review_threads,
         url,
+        created_at: string_at(pull, &["createdAt"]).unwrap_or_default(),
+        additions: optional_u32(pull, &["additions"]),
+        deletions: optional_u32(pull, &["deletions"]),
+        changed_files: optional_u32(pull, &["changedFiles"]),
     })
 }
 
@@ -284,6 +299,12 @@ pub(crate) fn required_string(
     what: &str,
 ) -> Result<String, GitError> {
     string_at(value, path).ok_or_else(|| GitError::Parse(format!("missing {what}")))
+}
+
+fn optional_u32(value: &serde_json::Value, path: &[&str]) -> u32 {
+    lookup(value, path)
+        .and_then(serde_json::Value::as_u64)
+        .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 fn required_u64(value: &serde_json::Value, path: &[&str], what: &str) -> Result<u64, GitError> {
@@ -551,6 +572,31 @@ mod tests {
         assert_eq!(detail.author, "ghost");
         assert!(!detail.viewer_is_author);
         assert_eq!(detail.comments, 3);
+        // Fields missing from the response (and from old caches) default.
+        assert_eq!((detail.created_at.as_str(), detail.additions), ("", 0));
+    }
+
+    #[test]
+    fn detail_reads_opened_date_and_diff_size() {
+        let json = r#"{
+            "data": { "repository": {
+                "name": "hunk", "owner": { "login": "octo" },
+                "pullRequest": {
+                    "number": 7, "title": "t", "body": "", "state": "OPEN",
+                    "isDraft": false, "url": "https://github.com/octo/hunk/pull/7",
+                    "createdAt": "2026-11-20T09:00:00Z",
+                    "additions": 120, "deletions": 4, "changedFiles": 3,
+                    "baseRefName": "main", "headRefName": "x",
+                    "baseRefOid": "aaa", "headRefOid": "bbb",
+                    "author": { "login": "me" },
+                    "comments": { "totalCount": 0 },
+                    "reviewThreads": { "totalCount": 0 }
+                }
+            } }
+        }"#;
+        let d = parse_pr_detail(json, "me").unwrap();
+        assert_eq!(d.created_at, "2026-11-20T09:00:00Z");
+        assert_eq!((d.additions, d.deletions, d.changed_files), (120, 4, 3));
     }
 
     #[test]
