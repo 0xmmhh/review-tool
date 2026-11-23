@@ -94,6 +94,8 @@ pub struct Ctx<'a> {
     /// A note card's button: (note index, `true` = "Comment with this",
     /// `false` = "Dismiss").
     pub on_note: Option<NoteHandler>,
+    /// M10: how far the composer has opened (0…1); lines below move down.
+    pub composer_open: f32,
 }
 
 fn badge(s: FileStatus) -> &'static str {
@@ -373,7 +375,9 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
         components::button(t, id, kind, None, label, key)
     };
     div()
-        .h(px(crate::rows::COMPOSER_H))
+        .h(px(crate::rows::COMPOSER_H * cx.composer_open))
+        .opacity(cx.composer_open)
+        .overflow_hidden()
         .flex_none()
         .px(px(14.))
         .py(px(10.))

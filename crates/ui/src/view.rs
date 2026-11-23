@@ -53,6 +53,28 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
         .child(name.to_string())
 }
 
+/// M9: the "Thinking…" pulse, 0.45…1 over a 1.2 s loop.
+fn shimmer(now: Instant) -> f32 {
+    if motion::reduced_motion() {
+        return 1.;
+    }
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let t = now
+        .saturating_duration_since(*EPOCH.get_or_init(Instant::now))
+        .as_secs_f32();
+    let wave = (t / 1.2 * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+    0.45 + 0.55 * wave
+}
+
+/// A sidebar tab's place in the strip.
+fn tab_index(tab: Tab) -> usize {
+    match tab {
+        Tab::Changes => 0,
+        Tab::Conversation => 1,
+        Tab::Verdict => 2,
+    }
+}
+
 /// Width of the docked Ask panel, its padding included.
 const ASK_W: f32 = 440.;
 
@@ -104,6 +126,11 @@ pub struct AppView {
     desc_title_spot: crate::transitions::Spot,
     side_title_spot: crate::transitions::Spot,
     root_spot: crate::transitions::Spot,
+    /// The tab shown last frame (M12 notices switches here) and where each
+    /// sidebar tab and their strip were laid out.
+    last_tab: Option<Tab>,
+    tab_spots: [crate::transitions::Spot; 3],
+    tabs_spot: crate::transitions::Spot,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
     pill_spot: crate::transitions::Spot,
@@ -319,6 +346,16 @@ struct Fx {
     bar_from: HashMap<usize, (f32, Instant)>,
     /// M7: the sidebar highlight leaving this step.
     step_change: Option<(usize, Instant)>,
+    /// M10: the comment composer opening.
+    composer_in: Option<Instant>,
+    /// M11: the VISUAL LINE pill appearing.
+    visual_in: Option<Instant>,
+    /// M12: the sidebar tab highlight leaving this tab; the Verdict's first
+    /// show (the donut and bars grow).
+    tab_change: Option<(Tab, Instant)>,
+    verdict_in: Option<Instant>,
+    /// M9: when each tool line of the Ask log first appeared.
+    tool_in: RefCell<HashMap<String, Instant>>,
     /// M8: the Ask pill morphing into the docked panel (`true`) or back.
     ask_dock: Option<(bool, Instant)>,
     /// M2: queue → description (the queue fades, the sheet drops in).
@@ -349,6 +386,8 @@ fn eased_after(start: Instant, delay: Duration, dur: Duration, now: Instant) -> 
 /// M6: the sidebar step bar fills; "all good" then "Next step" slide in.
 const BAR_FILL: Duration = Duration::from_millis(300);
 const NEXT_STEP_DELAY: Duration = Duration::from_millis(80);
+/// M12: the Verdict donut and bars grow on first show.
+const DONUT_IN: Duration = Duration::from_millis(500);
 const ALL_GOOD_IN: Duration = Duration::from_millis(330);
 
 /// M6 and M7 timings measured from the videos.
@@ -378,6 +417,25 @@ impl Fx {
             self.step_exit = None;
         }
         self.approved_at.retain(|_, s| live(*s, motion::dur::MICRO));
+        let done = |f: &mut Option<Instant>, d: Duration| {
+            if f.is_some_and(|s| !live(s, d)) {
+                *f = None;
+            }
+        };
+        done(&mut self.composer_in, motion::dur::CONTENT);
+        done(&mut self.visual_in, motion::dur::MICRO);
+        done(&mut self.verdict_in, DONUT_IN);
+        if self
+            .tab_change
+            .is_some_and(|(_, s)| !live(s, motion::dur::CONTENT))
+        {
+            self.tab_change = None;
+        }
+        let tools_moving = self
+            .tool_in
+            .borrow()
+            .values()
+            .any(|&s| live(s, motion::dur::MICRO));
         if self
             .ask_dock
             .is_some_and(|(_, s)| !live(s, motion::dur::LAYOUT))
@@ -415,6 +473,11 @@ impl Fx {
             }
         }
         self.focus.is_some()
+            || tools_moving
+            || self.composer_in.is_some()
+            || self.visual_in.is_some()
+            || self.verdict_in.is_some()
+            || self.tab_change.is_some()
             || self.ask_dock.is_some()
             || !self.approved_at.is_empty()
             || !self.bar_from.is_empty()
@@ -460,6 +523,9 @@ impl AppView {
             side_title_spot: Default::default(),
             root_spot: Default::default(),
             ws_spot: Default::default(),
+            last_tab: None,
+            tab_spots: Default::default(),
+            tabs_spot: Default::default(),
             pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
@@ -1225,6 +1291,7 @@ impl AppView {
             return;
         }
         self.composer_at = Some((self.nav.step, self.hunk_cur, self.line_cur));
+        self.fx.composer_in = Some(Instant::now());
         self.clear_comment = true;
         self.composing = Some(Field::Comment);
         self.focus_field = Some(Some(Field::Comment));
@@ -1668,7 +1735,10 @@ impl AppView {
             KeyAction::VisualLine => {
                 self.visual = match self.visual {
                     Some(_) => None,
-                    None => Some((self.hunk_cur, self.line_cur)),
+                    None => {
+                        self.fx.visual_in = Some(Instant::now());
+                        Some((self.hunk_cur, self.line_cur))
+                    }
                 };
             }
             KeyAction::Cancel if self.visual.is_some() => self.visual = None,
@@ -3488,8 +3558,10 @@ impl AppView {
             (_, Some(d)) => d.comments,
             _ => 0,
         };
+        let sliding = self.fx.tab_change.is_some();
         let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
             let active = x == tab;
+            let spot = &self.tab_spots[tab_index(x)];
             // Sized by content (a long "Conversation 12" squeezed its
             // neighbours when all three were a third wide).
             div()
@@ -3504,7 +3576,9 @@ impl AppView {
                 .whitespace_nowrap()
                 .text_size(px(14.))
                 .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
-                .when(active, |d| d.bg(rgba(t.colors.glass_hover)))
+                .when(active && !sliding, |d| d.bg(rgba(t.colors.glass_hover)))
+                .relative()
+                .child(crate::transitions::probe(spot))
                 .child(x.label())
                 .when(x == Tab::Verdict && prog.approved > 0, |d| {
                     d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
@@ -3713,6 +3787,8 @@ impl AppView {
                             .p(px(3.))
                             .rounded(px(10.))
                             .bg(rgba(t.colors.glass_subtle))
+                            .child(crate::transitions::probe(&self.tabs_spot))
+                            .children(self.tab_slider(tab, now))
                             .children(tabs),
                     )
                     .child(
@@ -4058,6 +4134,10 @@ impl AppView {
             can_post: self.s.pr.is_some(),
             agent: &agent,
             on_note: self.note_handler.clone(),
+            composer_open: self
+                .fx
+                .composer_in
+                .map_or(1., |s| eased(s, motion::dur::CONTENT, now)),
         };
         let cards = self.card_models(step);
         // Only the rows near the viewport are built (T-092): the current
@@ -4363,8 +4443,16 @@ impl AppView {
         let t = &self.theme;
         let bar = || components::glass_bar(t).py(px(6.)).text_size(px(15.));
         if self.visual.is_some() {
+            // M11: the pill fades and rises in.
+            let p = self
+                .fx
+                .visual_in
+                .map_or(1., |s| eased(s, motion::dur::MICRO, now));
             return Some(
                 bar()
+                    .relative()
+                    .top(px(6. * (1. - p)))
+                    .opacity(p)
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -4570,6 +4658,11 @@ impl AppView {
         let p = self.progress();
         let c = self.coverage();
         let total = c.total().max(1) as f32;
+        // M12: the donut's arcs and the bars grow on first show.
+        let grow = self
+            .fx
+            .verdict_in
+            .map_or(1., |s| eased(s, DONUT_IN, Instant::now()));
         let held = self.s.drafts().len();
         let plural = |n: usize| if n == 1 { "" } else { "s" };
         let label = |text: &str| {
@@ -4611,7 +4704,7 @@ impl AppView {
                     div().h(px(3.)).rounded_full().bg(rgba(0xffffff14)).child(
                         div()
                             .h_full()
-                            .w(relative(n as f32 / total))
+                            .w(relative(n as f32 / total * grow))
                             .rounded_full()
                             .bg(rgb(color)),
                     ),
@@ -4646,7 +4739,7 @@ impl AppView {
                             .child(components::donut(
                                 150.,
                                 16.,
-                                c.seen_fraction() as f32,
+                                c.seen_fraction() as f32 * grow,
                                 0xffffff14,
                                 t.colors.success,
                             ))
@@ -4983,6 +5076,11 @@ impl AppView {
             Tab::Conversation => self.render_conversation(),
             Tab::Verdict => self.render_verdict(),
         };
+        // M12: the new tab's column fades in.
+        let main = match self.fx.tab_change {
+            Some((_, start)) => main.opacity(eased(start, motion::dur::CONTENT, Instant::now())),
+            None => main,
+        };
         div()
             .flex()
             .size_full()
@@ -5008,6 +5106,25 @@ impl AppView {
             .relative()
             .child(crate::transitions::probe(&self.ws_spot))
             .children(self.render_ask_morph(Instant::now()))
+    }
+
+    /// M12: the tab highlight sliding from the old tab to the new one.
+    fn tab_slider(&self, tab: Tab, now: Instant) -> Option<gpui::Div> {
+        let (prev, start) = self.fx.tab_change?;
+        let from = self.tab_spots[tab_index(prev)].get()?;
+        let to = self.tab_spots[tab_index(tab)].get()?;
+        let strip = self.tabs_spot.get()?;
+        let b = crate::transitions::lerp_bounds(from, to, eased(start, motion::dur::CONTENT, now));
+        Some(
+            div()
+                .absolute()
+                .left(b.origin.x - strip.origin.x)
+                .top(b.origin.y - strip.origin.y)
+                .w(b.size.width)
+                .h(b.size.height)
+                .rounded(px(8.))
+                .bg(rgba(self.theme.colors.glass_hover)),
+        )
     }
 
     /// M8 progress, 0 = the pill, 1 = the docked panel; `None` when still.
@@ -5066,6 +5183,7 @@ impl AppView {
     /// The Ask panel (T-073, v1-10…13).
     fn render_ask(&self) -> gpui::Div {
         let t = &self.theme;
+        let now = Instant::now();
         let name = agent_name();
         let running = self.ask_running();
         let writing = self.composing == Some(Field::Ask);
@@ -5107,7 +5225,18 @@ impl AppView {
                                     Some(false) => ("✕", t.colors.deletion),
                                     None => ("…", t.colors.muted),
                                 };
+                                // M9: a new tool line fades in and rises.
+                                let appeared = *self
+                                    .fx
+                                    .tool_in
+                                    .borrow_mut()
+                                    .entry(tool.id.clone())
+                                    .or_insert(now);
+                                let p = eased(appeared, motion::dur::MICRO, now);
                                 div()
+                                    .relative()
+                                    .top(px(4. * (1. - p)))
+                                    .opacity(p)
                                     .flex()
                                     .gap(px(8.))
                                     .px(px(10.))
@@ -5135,6 +5264,9 @@ impl AppView {
                             div()
                                 .text_size(px(14.))
                                 .text_color(rgb(t.colors.muted))
+                                // M9: a soft shimmer while it works (GPUI
+                                // has no text gradient: a slow pulse).
+                                .opacity(shimmer(now))
                                 .child(format!("◌ {s}")),
                         )
                     })
@@ -5313,7 +5445,8 @@ impl AppView {
             }
         }
         let scrolling = self.smooth.tick(&self.scroll, now);
-        let moving = scrolling || self.fx.active(now);
+        // M9: the "Thinking…" pulse keeps frames coming while the agent works.
+        let moving = scrolling || self.fx.active(now) || (self.ask_open && self.ask_running());
         let seen_pending = self.track_seen();
         if std::env::var_os("REVIEW_PROFILE").is_some()
             && let Some(line_top) = self.cursor_line_top()
@@ -5524,6 +5657,22 @@ impl Render for AppView {
         self.sync_reply(window, cx);
         let t = &self.theme;
         let now = Instant::now();
+        // M12: a tab switch, however it happened (keys, clicks, esc).
+        let shown = match self.nav.screen {
+            Screen::Workspace { tab, .. } => Some(tab),
+            _ => None,
+        };
+        if shown != self.last_tab {
+            if let (Some(prev), Some(tab)) = (self.last_tab, shown) {
+                self.fx.tab_change = Some((prev, now));
+                // Noticed after this frame's tick: ask for the next frames.
+                window.request_animation_frame();
+                if tab == Tab::Verdict {
+                    self.fx.verdict_in = Some(now);
+                }
+            }
+            self.last_tab = shown;
+        }
         // M3: the hero takes off once its landing spot has been laid out.
         if let Some(h) = self.fx.hero.as_mut()
             && h.start.is_none()

@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-104). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-105). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -103,6 +103,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
   B=$(osascript -e 'tell application "System Events" to tell (first process whose name is "review") to get {position, size} of window 1' | tr -d ' '); screencapture -x -R"$B" out.png
   ```
   Under AeroSpace the window may be off-screen; then a region capture shows whatever covers that area. **Check the image before trusting it.** Better: capture the window by id, which works off-screen and moves nothing: `W=$(aerospace list-windows --all | awk -F'|' '$2 ~ /review/ {gsub(/ /,"",$1); print $1}'); screencapture -x -o -l$W out.png`.
+- **Motion recordings without keys:** `REVIEW_AGENT_CMD=false REVIEW_START=workspace REVIEW_DELAY_MS=1 REVIEW_KEYS_AFTER_START='l|⌘j|\t|a|\e\e' target/release/review --sandbox` plays each `|` group 700 ms apart. Record with `screencapture -v`. A state change noticed in `render` must call `window.request_animation_frame()` itself (T-105).
 - **Motion:** record the window with `screencapture -v -V 4 -R"$B" rec.mov` while sending keys. Tile the frames with
   ```sh
   ffmpeg -i rec.mov -vf "select='between(n,A,B)',scale=480:-1,tile=6x3" -fps_mode passthrough -frames:v 1 out.png
@@ -138,7 +139,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 17. ~~T-103~~ done: M2 sheet drop, M3 hero title + sidebar stagger (`transitions.rs`); fine-tuning notes in `tasks/T-103.md`.
 18. ~~FIX-006~~ tab (Root's binding swallowed it; now bound in the view's `ReviewApp` key context). ~~T-102b~~ motion polish (dots, all good/Next step, bar fill, sidebar highlight, key chips).
 19. ~~T-104~~ M8 Ask morph (pill ↔ panel, the diff narrows live).
-20. **Next:** M9–M12 (streaming shimmer, composer push-down, visual pill, verdict donut/tab slide). The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
+20. ~~T-105~~ M9–M12 (thinking pulse, tool lines, composer push-down, visual pill, tab slide + fade, donut grows).
+21. **Next (after the user's feedback on this batch):** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**
