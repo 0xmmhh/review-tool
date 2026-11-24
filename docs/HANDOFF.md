@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-106). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-110). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -141,7 +141,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 19. ~~T-104~~ M8 Ask morph (pill ↔ panel, the diff narrows live).
 20. ~~T-105~~ M9–M12 (thinking pulse, tool lines, composer push-down, visual pill, tab slide + fade, donut grows).
 21. ~~FIX-007~~ comment/composer look, agent logos, Ask ↵ fix; ~~T-106~~ unified/split view (`s`, settings).
-22. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
+22. ~~T-110~~ agent/model/strictness/answers/instructions in settings; `i` marks a PR Important/Critical (stricter plan).
+23. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**

@@ -205,13 +205,16 @@ pub struct AppView {
     /// GitHub profile pictures (downloaded in the background).
     avatars: crate::avatars::Avatars,
     /// The settings panel while open (T-090), its click handler, and the
-    /// agent command field (filled from the settings when `fill_agent`).
+    /// text field of the row being edited (filled with `fill_agent` once).
     settings: Option<crate::settings_panel::Panel>,
     settings_handler: Option<crate::settings_panel::Handler>,
     /// Clicks on `path:line` links in text (T-074).
     ref_handler: Option<RefHandler>,
     agent_field: Option<gpui::Entity<TextareaState>>,
-    fill_agent: bool,
+    fill_agent: Option<String>,
+    settings_scroll: ScrollHandle,
+    /// The PR's importance changed: plan it again (T-110).
+    replan: bool,
     /// Step, scroll offset, viewport height and focused hunk at the last
     /// seen-lines pass (T-041).
     seen_sig: Option<(usize, i32, i32, usize)>,
@@ -563,7 +566,9 @@ impl AppView {
             settings_handler: None,
             ref_handler: None,
             agent_field: None,
-            fill_agent: false,
+            fill_agent: None,
+            settings_scroll: ScrollHandle::new(),
+            replan: false,
             planning: None,
             plan_error: None,
             note_handler: None,
@@ -922,6 +927,17 @@ impl AppView {
                 }
             }
         }
+        if std::mem::take(&mut self.replan) {
+            let level = self.s.importance().label();
+            self.s.planned_by_agent = false;
+            match plan_job(&mut self.s) {
+                Some(job) => {
+                    self.show_toast(format!("Marked {level} · planning again"), cx);
+                    self.spawn_planning(job, cx);
+                }
+                None => self.show_toast(format!("Marked {level}"), cx),
+            }
+        }
         if std::mem::take(&mut self.conv_refresh) {
             self.load_conversation(cx);
         }
@@ -1157,6 +1173,7 @@ impl AppView {
         let (label, code) = self
             .ask_context()
             .unwrap_or_else(|| (self.s.repo_name.clone(), String::new()));
+        let rules = self.s.review_style().answer_rules();
         let full_anchor = match self.step_hunks().get(self.hunk_cur) {
             Some(&k) => format!("{} ({label})", self.s.hunks[k].path),
             None => label.clone(),
@@ -1200,7 +1217,8 @@ impl AppView {
                 if let Ok(mut c) = cancel.lock() {
                     *c = Some(client.canceller(&session));
                 }
-                let prompt = ask::question_prompt(first, &pr, &full_anchor, &code, &question);
+                let prompt =
+                    ask::question_prompt(first, &pr, &rules, &full_anchor, &code, &question);
                 client
                     .prompt(&session, &prompt, |u| {
                         if let Ok(mut v) = up.lock() {
@@ -1615,10 +1633,9 @@ impl AppView {
             self.agent_field = Some(field);
         }
         if let Some(a) = self.agent_field.clone()
-            && std::mem::take(&mut self.fill_agent)
+            && let Some(text) = self.fill_agent.take()
         {
-            let cmd = crate::settings::agent_cmd();
-            a.update(cx, |r, cx| r.set_value(cmd, window, cx));
+            a.update(cx, |r, cx| r.set_value(text, window, cx));
         }
         if self.comment_field.is_none() {
             self.comment_field = Some(cx.new(|cx| {
@@ -1655,7 +1672,8 @@ impl AppView {
     fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings.is_none() {
             let fonts = cx.text_system().all_font_names();
-            self.settings = Some(crate::settings_panel::Panel::new(&fonts));
+            let agents = crate::settings::installed_agents();
+            self.settings = Some(crate::settings_panel::Panel::new(&fonts, agents));
         }
     }
 
@@ -1680,9 +1698,7 @@ impl AppView {
             ("k" | "up", false) => Event::Select(sel.saturating_sub(1)),
             ("h" | "left", false) => Event::Change(sel, -1),
             ("l" | "right", false) => Event::Change(sel, 1),
-            ("enter", false) if panel.item() == crate::settings_panel::Item::Agent => {
-                Event::EditAgent
-            }
+            ("enter", false) if panel.item().is_text() => Event::Edit(sel),
             ("enter", false) => Event::Change(sel, 1),
             ("e", false) => Event::OpenFile,
             ("escape", _) | ("q", false) | (",", true) => Event::Close,
@@ -1698,7 +1714,10 @@ impl AppView {
             return;
         };
         match ev {
-            Event::Select(i) => panel.sel = i.min(crate::settings_panel::ITEMS.len() - 1),
+            Event::Select(i) => {
+                panel.sel = i.min(crate::settings_panel::ITEMS.len() - 1);
+                self.settings_scroll.scroll_to_item(panel.sel);
+            }
             Event::Change(i, d) => {
                 panel.sel = i;
                 let item = panel.item();
@@ -1707,9 +1726,11 @@ impl AppView {
                     panel.error = crate::settings::set(s).err().map(|e| e.to_string());
                 }
             }
-            Event::EditAgent => {
-                panel.sel = 0;
-                self.fill_agent = true;
+            Event::Edit(i) => {
+                panel.sel = i;
+                let item = panel.item();
+                panel.editing = Some(item);
+                self.fill_agent = Some(item.text(&crate::settings::get()));
                 self.composing = Some(Field::Agent);
                 self.focus_field = Some(Some(Field::Agent));
             }
@@ -1723,18 +1744,19 @@ impl AppView {
         cx.notify();
     }
 
-    /// ↵ in the agent field: keep the new command (empty = the default).
+    /// ↵ in a settings text field: keep what was typed in its row.
     fn save_agent_cmd(&mut self, cx: &mut Context<Self>) {
         let text = self
             .agent_field
             .as_ref()
-            .map(|f| f.read(cx).value().trim().to_string())
+            .map(|f| f.read(cx).value().to_string())
             .unwrap_or_default();
-        let mut s = crate::settings::get();
-        s.agent_cmd = (!text.is_empty()).then_some(text);
-        let err = crate::settings::set(s).err().map(|e| e.to_string());
-        if let Some(p) = self.settings.as_mut() {
-            p.error = err;
+        if let Some(p) = self.settings.as_mut()
+            && let Some(item) = p.editing.take()
+        {
+            let mut s = crate::settings::get();
+            item.set_text(&mut s, &text);
+            p.error = crate::settings::set(s).err().map(|e| e.to_string());
         }
         self.composing = None;
         self.focus_field = Some(None);
@@ -2206,6 +2228,12 @@ impl AppView {
                 self.checks_refresh = true;
             }
             // `tab` / `⇧tab` cycle the sidebar's three tabs (user, 2026-11-27).
+            // `i`: how important this PR is; the agent plans it again.
+            KeyAction::Importance => {
+                let next = self.s.importance().next();
+                self.s.set_importance(next);
+                self.replan = true;
+            }
             // `s`: unified ↔ split (saved in the settings).
             KeyAction::ToggleSplit => {
                 let mut s = crate::settings::get();
@@ -3947,6 +3975,16 @@ impl AppView {
                             .child(format!("#{}", d.pr.number)),
                     )
                     .child(pill(state, color))
+                    // T-110: how hard the agent is told to look.
+                    .map(|d| match self.s.importance() {
+                        agent::style::Importance::Normal => d,
+                        agent::style::Importance::Important => {
+                            d.child(pill("Important", t.colors.note_fg))
+                        }
+                        agent::style::Importance::Critical => {
+                            d.child(pill("Critical", t.colors.deletion))
+                        }
+                    })
                     .child(self.user_avatar(&d.author, 18.))
                     .child(
                         div()
@@ -5823,6 +5861,7 @@ impl Render for AppView {
                     panel,
                     &crate::settings::get(),
                     field,
+                    &self.settings_scroll,
                     self.settings_handler.as_ref().expect("set in new"),
                 ))
             })

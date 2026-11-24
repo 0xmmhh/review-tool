@@ -73,6 +73,8 @@ pub enum KeyAction {
     Settings,
     /// `s` unified ↔ split diff view.
     ToggleSplit,
+    /// `i` this PR's importance: normal → important → critical (T-110).
+    Importance,
     /// `tab` / `⇧tab` cycle Changes → Conversation → Verdict.
     NextTab,
     PrevTab,
@@ -121,6 +123,7 @@ impl KeyAction {
             KeyAction::OpenOnGithub => "O",
             KeyAction::Settings => "⌘,",
             KeyAction::ToggleSplit => "S",
+            KeyAction::Importance => "I",
             KeyAction::NextTab => "⇥",
             KeyAction::PrevTab => "⇧⇥",
             KeyAction::Confirm => "↵",
@@ -192,6 +195,7 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "r" | "R" => Some(KeyAction::Refresh),
         "o" | "O" => Some(KeyAction::OpenOnGithub),
         "s" | "S" => Some(KeyAction::ToggleSplit),
+        "i" | "I" => Some(KeyAction::Importance),
         "?" => Some(KeyAction::Help),
         _ => None,
     }
