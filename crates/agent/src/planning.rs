@@ -54,8 +54,9 @@ Rules:
 - title: imperative, at most 60 characters. instruction: one or two sentences saying what to check.
 - Mark trivial hunks (imports, formatting, lockfiles, generated code, renames) "collapsed": true with the "category" "Low risk". Leave real changes uncollapsed without a category.
 - notes: at most 5, only for lines a reviewer should not miss; tag is "Interesting", "Risk" or "Question". line.number is the file line number printed before `|` in the diff; side is "old" for a `-` line, else "new".
-"#,
+{guidance}"#,
         title = req.pr_title,
+        guidance = req.guidance,
     )
 }
 
@@ -149,7 +150,8 @@ pub fn run(
 pub fn plan_key(req: &PlanRequest) -> String {
     // FNV-1a over the ids: stable across runs and platforms.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for id in req.hunks.iter().map(|h| h.id.as_bytes()) {
+    let guidance = std::iter::once(req.guidance.as_bytes()).filter(|g| !g.is_empty());
+    for id in req.hunks.iter().map(|h| h.id.as_bytes()).chain(guidance) {
         for &b in id.iter().chain(b"\n") {
             h ^= u64::from(b);
             h = h.wrapping_mul(0x0100_0000_01b3);
@@ -175,6 +177,7 @@ mod tests {
                     diff: "+let x = 1;".into(),
                 })
                 .collect(),
+            guidance: String::new(),
         }
     }
 
@@ -246,5 +249,11 @@ mod tests {
         assert!(p.contains("Fix the cache"));
         assert_eq!(plan_key(&r), plan_key(&r.clone()));
         assert_ne!(plan_key(&r), plan_key(&req(&[("h1", "a.rs")])));
+        // A different review style plans again.
+        let strict = PlanRequest {
+            guidance: "- Review strictly.\n".into(),
+            ..r.clone()
+        };
+        assert_ne!(plan_key(&r), plan_key(&strict));
     }
 }

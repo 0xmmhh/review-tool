@@ -5,6 +5,7 @@
 
 pub mod acp;
 pub mod planning;
+pub mod style;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,6 +123,10 @@ pub struct PlanRequest {
     pub pr_body: String,
     #[serde(default)]
     pub hunks: Vec<HunkRef>,
+    /// Extra planning rules from the review style (T-110); part of the
+    /// plan's cache key, so a new style plans again.
+    #[serde(default)]
+    pub guidance: String,
 }
 
 /// Fallback plan (§4.4): one step per file, in first-seen file order.
@@ -458,6 +463,7 @@ mod tests {
             pr_title: "chore: update".into(),
             pr_body: String::new(),
             hunks: sample_hunks(),
+            guidance: String::new(),
         };
         let plan = fallback_plan(&req);
         assert_eq!(plan.steps.len(), 2, "one step per file");
@@ -478,6 +484,7 @@ mod tests {
             pr_title: "t".into(),
             pr_body: String::new(),
             hunks: sample_hunks(),
+            guidance: String::new(),
         };
         let plan = t.plan(&req).expect("falls back, not errors");
         assert_eq!(plan.step_count(), 2);
