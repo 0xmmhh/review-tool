@@ -49,7 +49,7 @@ impl Backdrop {
 pub const GLASS_TINT: u8 = 0x80;
 /// Neutral near-black tint, so the desktop's own colors come through
 /// (a violet tint made everything lavender).
-pub const GLASS_TINT_COLOR: u32 = 0x0b0d14;
+pub const GLASS_TINT_COLOR: u32 = 0x0c0d0f;
 
 /// Paint the backdrop and lay `content` over the whole window.
 pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
