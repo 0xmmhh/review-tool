@@ -213,6 +213,9 @@ pub struct AppView {
     agent_field: Option<gpui::Entity<TextareaState>>,
     fill_agent: Option<String>,
     settings_scroll: ScrollHandle,
+    /// The first-run checklist while open, and its click handler (T-111).
+    setup: Option<crate::setup::State>,
+    setup_handler: Option<crate::setup::Handler>,
     /// The PR's importance changed: plan it again (T-110).
     replan: bool,
     /// Step, scroll offset, viewport height and focused hunk at the last
@@ -569,6 +572,8 @@ impl AppView {
             fill_agent: None,
             settings_scroll: ScrollHandle::new(),
             replan: false,
+            setup: None,
+            setup_handler: None,
             planning: None,
             plan_error: None,
             note_handler: None,
@@ -590,12 +595,20 @@ impl AppView {
                 me.queue.status = QueueStatus::Cached(c.saved_at);
             }
             me.refresh_queue(cx);
+            // T-111: a new user sees what is missing (gh, sign-in, agent).
+            me.recheck_setup(cx, true);
         }
         let view = cx.entity().downgrade();
         me.ref_handler = Some(Rc::new({
             let view = view.clone();
             move |path: String, line, app: &mut gpui::App| {
                 let _ = view.update(app, |v, cx| v.goto_ref(&path, line, cx));
+            }
+        }));
+        me.setup_handler = Some(Rc::new({
+            let view = view.clone();
+            move |ev, app: &mut gpui::App| {
+                let _ = view.update(app, |v, cx| v.setup_event(ev, cx));
             }
         }));
         me.settings_handler = Some(Rc::new({
@@ -817,6 +830,14 @@ impl AppView {
             );
         }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
+            return;
+        }
+        // The setup checklist takes the keys; esc closes it.
+        if self.setup.is_some() {
+            if ev.keystroke.key == "escape" {
+                self.setup = None;
+                cx.notify();
+            }
             return;
         }
         let k = &ev.keystroke;
@@ -1701,6 +1722,7 @@ impl AppView {
             ("enter", false) if panel.item().is_text() => Event::Edit(sel),
             ("enter", false) => Event::Change(sel, 1),
             ("e", false) => Event::OpenFile,
+            ("w", false) => Event::Setup,
             ("escape", _) | ("q", false) | (",", true) => Event::Close,
             _ => return false,
         };
@@ -1739,7 +1761,112 @@ impl AppView {
                     cx.open_url(&format!("file://{}", p.display()));
                 }
             }
+            Event::Setup => {
+                self.close_settings();
+                self.open_setup(cx);
+            }
             Event::Close => self.close_settings(),
+        }
+        cx.notify();
+    }
+
+    /// The first-run checklist (T-111): open it and run the checks.
+    fn open_setup(&mut self, cx: &mut Context<Self>) {
+        self.setup = Some(crate::setup::State::default());
+        self.recheck_setup(cx, false);
+    }
+
+    /// Run the setup checks in the background. `auto`: only show the
+    /// checklist if something is missing (the launch check).
+    fn recheck_setup(&mut self, cx: &mut Context<Self>, auto: bool) {
+        if let Some(st) = self.setup.as_mut() {
+            st.check = None;
+        }
+        let job = cx
+            .background_executor()
+            .spawn(async move { crate::setup::run_checks() });
+        cx.spawn(async move |this, cx| {
+            let check = job.await;
+            let _ = this.update(cx, |view, cx| {
+                if auto && !check.all_good() {
+                    view.setup = Some(crate::setup::State::default());
+                }
+                if let Some(st) = view.setup.as_mut() {
+                    st.check = Some(check);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn setup_event(&mut self, ev: crate::setup::Event, cx: &mut Context<Self>) {
+        use crate::setup::{Event, Login, LoginMsg};
+        match ev {
+            Event::SignIn => {
+                if let Some(st) = self.setup.as_mut() {
+                    st.login = Login::Starting;
+                }
+                let rx = crate::setup::start_login();
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(200))
+                            .await;
+                        let msg = match rx.try_recv() {
+                            Ok(m) => m,
+                            Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                            Err(_) => break,
+                        };
+                        let done = matches!(msg, LoginMsg::Done(_));
+                        let _ = this.update(cx, |view, cx| {
+                            match msg {
+                                LoginMsg::Code(code) => {
+                                    if let Some(st) = view.setup.as_mut() {
+                                        st.login = Login::Code(code);
+                                    }
+                                    cx.open_url(crate::setup::DEVICE_URL);
+                                }
+                                LoginMsg::Done(Ok(())) => {
+                                    if let Some(st) = view.setup.as_mut() {
+                                        st.login = Login::Idle;
+                                    }
+                                    view.recheck_setup(cx, false);
+                                    view.refresh_queue(cx);
+                                }
+                                LoginMsg::Done(Err(e)) => {
+                                    if let Some(st) = view.setup.as_mut() {
+                                        st.login = Login::Failed(e);
+                                    }
+                                }
+                            }
+                            cx.notify();
+                        });
+                        if done {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Event::OpenDevicePage => cx.open_url(crate::setup::DEVICE_URL),
+            Event::Copy(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                self.show_toast("Copied".into(), cx);
+            }
+            Event::UseAgent(cmd) => {
+                let mut s = crate::settings::get();
+                s.agent_cmd = Some(cmd.to_string());
+                let _ = crate::settings::set(s);
+                self.recheck_setup(cx, false);
+            }
+            Event::Recheck => {
+                self.recheck_setup(cx, false);
+                if self.github {
+                    self.refresh_queue(cx);
+                }
+            }
+            Event::Close => self.setup = None,
         }
         cx.notify();
     }
@@ -5850,6 +5977,13 @@ impl Render for AppView {
             .child(crate::transitions::probe(&self.root_spot))
             .children(hero)
             .when(self.help, |d| d.child(self.render_help()))
+            .when_some(self.setup.as_ref(), |d, st| {
+                d.child(crate::setup::render(
+                    t,
+                    st,
+                    self.setup_handler.as_ref().expect("set in new"),
+                ))
+            })
             .when_some(self.settings.as_ref(), |d, panel| {
                 let field = self
                     .agent_field
