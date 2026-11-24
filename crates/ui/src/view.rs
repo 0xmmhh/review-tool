@@ -75,6 +75,9 @@ fn tab_index(tab: Tab) -> usize {
     }
 }
 
+/// Width of the collapsed sidebar (clears the traffic lights).
+const RAIL_W: f32 = 72.;
+
 /// Width of the docked Ask panel, its padding included.
 const ASK_W: f32 = 440.;
 
@@ -3929,14 +3932,20 @@ impl AppView {
                                 .child(format!("· {}", self.nav.queue_count)),
                         ),
                     )
-                    .child(
+                    // T-112: collapse to the rail (⌘B); no key hint.
+                    .child(chrome::no_drag(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(components::icon(Icon::PanelLeft, 15., t.colors.faint))
-                            .child(self.keycap("⌘B")),
-                    ),
+                            .id("collapse-sidebar")
+                            .cursor_pointer()
+                            .p(px(4.))
+                            .rounded(px(6.))
+                            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar = false;
+                                cx.notify();
+                            }))
+                            .child(components::icon(Icon::PanelLeft, 15., t.colors.faint)),
+                    )),
             )
             .child(
                 div()
@@ -4043,6 +4052,100 @@ impl AppView {
                                     .child(format!("From {}", home_relative(&self.s.repo))),
                             ),
                     ),
+            )
+    }
+
+    /// The collapsed sidebar (T-112): back to the queue, one dot per step
+    /// (number, ✓ when done, mint when current; click to go there) and the
+    /// button that opens the sidebar again.
+    fn render_rail(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
+        let t = &self.theme;
+        let steps = self.s.steps.iter().enumerate().map(|(i, _)| {
+            let (done, total) = self.step_done(i);
+            let complete = done == total && total > 0;
+            let cur = i == step;
+            div()
+                .id(("rail-step", i))
+                .cursor_pointer()
+                .size(px(28.))
+                .flex_none()
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .when(cur, |d| {
+                    d.bg(rgb(t.colors.accent))
+                        .text_color(rgb(t.colors.brand_fg))
+                })
+                .when(!cur, |d| {
+                    d.text_color(rgb(if complete {
+                        t.colors.success
+                    } else {
+                        t.colors.muted
+                    }))
+                    .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.go_step(i as isize - this.nav.step as isize);
+                    cx.notify();
+                }))
+                .child(if complete && !cur {
+                    "✓".to_string()
+                } else {
+                    (i + 1).to_string()
+                })
+        });
+        let icon_button = |id: &'static str, icon: Icon| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .p(px(6.))
+                .rounded(px(8.))
+                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                .child(components::icon(icon, 16., t.colors.muted))
+        };
+        div()
+            .w(px(RAIL_W))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.))
+            .pt(px(chrome::TITLEBAR_HEIGHT + 10.))
+            .pb(px(12.))
+            .bg(rgba(t.colors.panel))
+            .border_r_1()
+            .border_color(rgba(t.colors.hairline))
+            .child(chrome::no_drag(
+                icon_button("rail-queue", Icon::ChevronLeft).on_click(chrome::back_to_queue),
+            ))
+            .child(
+                div()
+                    .w(px(24.))
+                    .h(px(1.))
+                    .bg(rgba(t.colors.hairline_strong)),
+            )
+            .child(
+                div()
+                    .id("rail-steps")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(steps),
+            )
+            .child(
+                icon_button("rail-open", Icon::PanelLeft).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.sidebar = true;
+                        cx.notify();
+                    },
+                )),
             )
     }
 
@@ -4480,11 +4583,11 @@ impl AppView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(13.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(px(12.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(rgb(t.colors.brand))
                                     .child(format!(
-                                        "STEP {} OF {}",
+                                        "Step {} of {}",
                                         step + 1,
                                         self.nav.total_steps
                                     )),
@@ -4784,7 +4887,7 @@ impl AppView {
                         div()
                             .text_size(px(19.))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child("Conversation"),
+                            .child("Comments"),
                     )
                     .child(
                         div()
@@ -5280,8 +5383,12 @@ impl AppView {
         div()
             .flex()
             .size_full()
-            .when(self.sidebar, |d| {
-                d.child(self.render_sidebar(tab, step, cx))
+            .map(|d| {
+                if self.sidebar {
+                    d.child(self.render_sidebar(tab, step, cx))
+                } else {
+                    d.child(self.render_rail(step, cx))
+                }
             })
             .child(
                 div()
@@ -5776,14 +5883,20 @@ fn pr_state(t: &Theme, detail: Option<&PrDetail>) -> (&'static str, u32) {
     }
 }
 
-/// A small tinted pill such as "Open" or "Local".
+/// A small status pill such as "Open" or "Local": a hairline outline, a
+/// coloured dot and quiet text (T-112).
 fn pill(label: &'static str, color: u32) -> gpui::Div {
     div()
-        .px(px(7.))
-        .rounded(px(6.))
-        .bg(rgba(components::with_alpha(color, 0x2e)))
-        .text_color(rgb(color))
-        .text_size(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(8.))
+        .rounded_full()
+        .border_1()
+        .border_color(rgba(0xffffff26))
+        .text_color(rgb(0xc4c8cf))
+        .text_size(px(13.))
+        .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
         .child(label)
 }
 
@@ -5859,11 +5972,20 @@ impl Render for AppView {
             self.last_tab = shown;
         }
         // M3: the hero takes off once its landing spot has been laid out.
+        // With no sidebar to land in (collapsed), or no spot after a moment,
+        // there is no flight.
+        let waited_long = self
+            .fx
+            .ws_enter
+            .is_none_or(|s| now.saturating_duration_since(s) > Duration::from_millis(400));
         if let Some(h) = self.fx.hero.as_mut()
             && h.start.is_none()
-            && self.side_title_spot.get().is_some()
         {
-            h.start = Some(now);
+            if !self.sidebar || (waited_long && self.side_title_spot.get().is_none()) {
+                self.fx.hero = None;
+            } else if self.side_title_spot.get().is_some() {
+                h.start = Some(now);
+            }
         }
         let body = match self.nav.screen.clone() {
             Screen::Queue => self.render_queue(cx),
