@@ -114,11 +114,20 @@ pub fn anchor_label(path: &str, line: Option<u32>, code: &str) -> String {
 
 /// The prompt for a question. The first question of a session carries the
 /// pull request; every question carries its anchor and the code around it.
-pub fn question_prompt(first: bool, pr: &str, anchor: &str, code: &str, question: &str) -> String {
+/// `rules` is how to answer (T-110: length, strictness, the reviewer's
+/// own instructions); it goes with the first question of a chat.
+pub fn question_prompt(
+    first: bool,
+    pr: &str,
+    rules: &str,
+    anchor: &str,
+    code: &str,
+    question: &str,
+) -> String {
     let mut p = String::new();
     if first {
         p.push_str(&format!(
-            "You are helping me review the pull request {pr}. The repository is checked out here; read any file you need, search the web if it helps, but never modify, create or delete anything and never run commands that change state. Answer in concise markdown and refer to code as path:line.\n\n"
+            "You are helping me review the pull request {pr}. The repository is checked out here; read any file you need, search the web if it helps, but never modify, create or delete anything and never run commands that change state. {rules} Refer to code as path:line.\n\n"
         ));
     }
     p.push_str(&format!(
@@ -186,11 +195,16 @@ mod tests {
 
     #[test]
     fn only_the_first_question_introduces_the_pr() {
-        let first = question_prompt(true, "o/r#1", "a.rs:3", "let x = 1;", "why?");
+        let rules = "Be blunt.";
+        let first = question_prompt(true, "o/r#1", rules, "a.rs:3", "let x = 1;", "why?");
         assert!(
-            first.contains("o/r#1") && first.contains("never modify") && first.ends_with("why?")
+            first.contains("o/r#1")
+                && first.contains("never modify")
+                && first.contains("Be blunt.")
+                && first.ends_with("why?")
         );
-        let next = question_prompt(false, "o/r#1", "a.rs:3", "let x = 1;", "and?");
+        let next = question_prompt(false, "o/r#1", rules, "a.rs:3", "let x = 1;", "and?");
+        assert!(!next.contains("Be blunt."));
         assert!(!next.contains("o/r#1") && next.contains("a.rs:3"));
     }
 }

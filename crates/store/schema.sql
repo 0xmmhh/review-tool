@@ -50,3 +50,9 @@ CREATE TABLE IF NOT EXISTS cursor (
     step  INTEGER NOT NULL,
     hunk  TEXT
 );
+
+-- How important the reviewer marked a PR (T-110): normal, important, critical.
+CREATE TABLE IF NOT EXISTS pr_prefs (
+    pr         TEXT NOT NULL PRIMARY KEY,
+    importance TEXT NOT NULL DEFAULT 'normal'
+);
