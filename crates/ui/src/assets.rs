@@ -83,6 +83,9 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/sparkles.svg" => include_bytes!("../assets/icons/sparkles.svg"),
         "icons/undo-2.svg" => include_bytes!("../assets/icons/undo-2.svg"),
         "icons/x.svg" => include_bytes!("../assets/icons/x.svg"),
+        // Agent logos, drawn in their own colours with `img`.
+        "logos/claude.svg" => include_bytes!("../assets/logos/claude.svg"),
+        "logos/omp.svg" => include_bytes!("../assets/logos/omp.svg"),
         _ => return None,
     })
 }
@@ -149,6 +152,9 @@ mod tests {
             }
         }
         assert!(Assets.load("icons/missing.svg").unwrap().is_none());
+        for logo in ["logos/claude.svg", "logos/omp.svg"] {
+            assert!(Assets.load(logo).unwrap().is_some(), "{logo}");
+        }
         assert_eq!(Assets.list("icons/").unwrap().len(), ALL_ICONS.len());
     }
 }

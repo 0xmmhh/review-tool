@@ -15,7 +15,7 @@ use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
     prelude::*, px, relative, rgb, rgba,
 };
-use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use shell::keymap::{Feed, Key, Keymap, Mode, SEQUENCE_TIMEOUT_MS};
 use shell::theme::scale;
 
@@ -1577,11 +1577,22 @@ impl AppView {
             }));
         }
         if self.ask_field.is_none() {
-            self.ask_field = Some(cx.new(|cx| {
+            let field = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, 6)
+                    // ↵ asks, ⇧↵ is a new line (v1-10). The field's own
+                    // binding takes ↵ before the view sees it.
+                    .submit_on_enter(true)
                     .placeholder("Ask about this line, or anything in the repository")
-            }));
+            });
+            cx.subscribe(&field, |this, _, ev: &InputEvent, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.submit_ask(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.ask_field = Some(field);
         }
         if let Some(a) = self.ask_field.clone()
             && std::mem::take(&mut self.clear_ask)
@@ -1589,9 +1600,19 @@ impl AppView {
             a.update(cx, |r, cx| r.set_value("", window, cx));
         }
         if self.agent_field.is_none() {
-            self.agent_field = Some(cx.new(|cx| {
-                TextareaState::new(window, cx).placeholder(agent::acp::DEFAULT_AGENT_CMD)
-            }));
+            let field = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .submit_on_enter(true)
+                    .placeholder(agent::acp::DEFAULT_AGENT_CMD)
+            });
+            cx.subscribe(&field, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_agent_cmd(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.agent_field = Some(field);
         }
         if let Some(a) = self.agent_field.clone()
             && std::mem::take(&mut self.fill_agent)
@@ -2185,6 +2206,13 @@ impl AppView {
                 self.checks_refresh = true;
             }
             // `tab` / `⇧tab` cycle the sidebar's three tabs (user, 2026-11-27).
+            // `s`: unified ↔ split (saved in the settings).
+            KeyAction::ToggleSplit => {
+                let mut s = crate::settings::get();
+                s.diff_view =
+                    Some(crate::settings_panel::toggle_view(s.diff_view.as_deref()).into());
+                let _ = crate::settings::set(s);
+            }
             KeyAction::NextTab | KeyAction::PrevTab => {
                 let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict];
                 if let Screen::Workspace { tab, .. } = self.nav.screen {
@@ -4057,6 +4085,10 @@ impl AppView {
                 },
             );
         }
+        // T-106: old and new side by side.
+        if crate::settings::split_view() {
+            rows::split(&mut cards);
+        }
         cards
     }
 
@@ -4131,7 +4163,6 @@ impl AppView {
                 .filter(|_| cur.is_some())
                 .map(|a| (a, (self.hunk_cur, self.line_cur))),
             composer: self.comment_field.as_ref(),
-            can_post: self.s.pr.is_some(),
             agent: &agent,
             on_note: self.note_handler.clone(),
             composer_open: self
@@ -4417,7 +4448,7 @@ impl AppView {
                                     .cursor_pointer()
                                     .py(px(6.))
                                     .text_size(px(15.))
-                                    .child(components::icon(Icon::Bot, 18., t.colors.ink))
+                                    .child(components::agent_icon(t, &agent_name(), 18.))
                                     .child(format!("Ask {}", agent_name()))
                                     .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
                             ),
@@ -5300,23 +5331,12 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(components::icon(Icon::Bot, 22., t.colors.ink))
+                            .child(components::agent_icon(t, &name, 22.))
                             .child(
                                 div()
                                     .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(rgb(t.colors.faint))
-                                            .child("reads the whole repository"),
-                                    ),
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(name.clone()),
                             )
                             .child(if writing {
                                 self.hint("esc", "Back").into_any_element()

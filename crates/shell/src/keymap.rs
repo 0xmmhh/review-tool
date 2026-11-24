@@ -189,6 +189,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["o"], KeyAction::OpenOnGithub),
     (Mode::Normal, &["cmd-,"], KeyAction::Settings),
     (Mode::Normal, &["tab"], KeyAction::NextTab),
+    (Mode::Normal, &["s"], KeyAction::ToggleSplit),
     (Mode::Normal, &["shift-tab"], KeyAction::PrevTab),
     (Mode::Normal, &["enter"], KeyAction::Confirm),
     // Visual line mode.
@@ -257,6 +258,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::AskAgent, "Ask the agent"),
             (KeyAction::ReadDescription, "Read the description"),
+            (KeyAction::ToggleSplit, "Unified / split view"),
             (KeyAction::NextTab, "Next tab"),
             (KeyAction::PrevTab, "Previous tab"),
             (KeyAction::ConversationTab, "Conversation"),
@@ -860,6 +862,7 @@ mod tests {
                 &[
                     ("A", "Ask the agent"),
                     ("D", "Read the description"),
+                    ("S", "Unified / split view"),
                     ("⇥", "Next tab"),
                     ("⇧⇥", "Previous tab"),
                     ("C", "Conversation"),
