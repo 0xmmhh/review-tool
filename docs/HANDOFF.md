@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-111). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-27 (after T-112). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -16,6 +16,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ## 2. The user (important)
 - Writes in **Polish**; answer in Polish. Code, docs, commits and task files are in English.
+- **Look since T-112 (user's choice):** graphite glass + mint accent, tabs Code / Comments / Submit, ⌘B collapses the sidebar to a rail. MOTION.md still holds for motion, no longer for colours and names.
 - **User decisions that override the videos (2026-11-27):** no keycaps inside words ("Queue", not "[Q]ueue"); `tab` cycles the sidebar tabs; "Low risk" instead of "Plumbing"; "Approved" instead of "Looks good"; "expand" instead of "unfold"; ⌘J/⌘K for steps; GitHub avatars of PR authors; fonts Helvetica Neue + JetBrains Mono 13 (settings).
 - **Wants it 1:1 like the videos.** The 1git look was dropped on 2026-11-26 (D16).
 - **The feel (animations, transitions, smoothness) is the selling point.** Every UI change should eventually get its motion from MOTION.md.
@@ -145,9 +146,10 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 23. ~~T-111~~ first-run checklist (gh, sign-in via `gh auth login --web`, agent), auto-opens when something is missing; `W` in settings.
 24. **Backlog from the user (2026-11-27), not started:**
     - **AI summary card:** a short agent-written intro to the PR in the sidebar card under the title (today it is the PR body's excerpt). The user liked the idea; later.
-    - **Redesign away from the video:** new names for Conversation / Verdict etc., rethink or drop the ⌘B sidebar toggle, new colours (the "Open" pill and the "STEP 2 OF 5" blue look bad). Proposals go to the user first.
+    - **Redesign away from the video:** first step done in T-112 (graphite + mint, Code/Comments/Submit, rail). Further look changes: ask the user.
     - Distribution: a signed/notarized .app or Homebrew cask (needs a Developer ID).
-25. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
+25. ~~T-112~~ graphite + mint palette, outlined pills, Code / Comments / Submit, ⌘B collapses to a rail.
+26. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
 - **T-102 polish:**

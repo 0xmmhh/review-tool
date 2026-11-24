@@ -1,6 +1,6 @@
-//! Theme tokens. The dark palette is sampled from the reference videos
-//! (MOTION.md §1, DECISIONS D16): dark glass over a violet aurora, Tokyo
-//! Night syntax colors. Light palette and repo tinting are kept from 1git.
+//! Theme tokens. The dark palette is graphite glass with one mint accent
+//! (T-112, the user's choice over the videos' violet and blue), Tokyo Night
+//! syntax colors. Light palette and repo tinting are kept from 1git.
 //!
 //! Colors are `u32`: RGB as `0xRRGGBB`, RGBA as `0xRRGGBBAA`.
 
@@ -113,48 +113,48 @@ impl Theme {
         Self {
             appearance: Appearance::Dark,
             colors: Colors {
-                brand: 0x2aa8f9,
-                brand_fg: 0xffffff,
-                ink: 0xf1f1fc,
-                muted: 0xc8c9d9,
-                faint: 0x7c758f,
-                surface: 0x161929,
-                sunken: 0x120f22,
-                sunken2: 0x2d2046,
-                code_bg: 0x161929,
+                brand: 0x5eead4,
+                brand_fg: 0x0b1f1c,
+                ink: 0xf2f3f5,
+                muted: 0xc4c8cf,
+                faint: 0x7c818b,
+                surface: 0x18191c,
+                sunken: 0x111214,
+                sunken2: 0x2a2c31,
+                code_bg: 0x17181b,
                 hairline: 0xffffff14,
                 hairline_strong: 0xffffff1f,
                 glass_subtle: 0xffffff0d,
-                glass_surface: 0x150c2e8c,
+                glass_surface: 0x16171a8c,
                 glass_hover: 0xffffff1a,
-                glass_strong: 0x1b1a2ee0,
+                glass_strong: 0x1a1b1ee6,
                 glass_border: 0xffffff1f,
-                accent: 0x1f8ff0,
-                accent_hover: 0x3b9ff5,
-                accent_pressed: 0x1a7ad0,
-                accent_border: 0x3a74cf,
+                accent: 0x2dd4bf,
+                accent_hover: 0x5eead4,
+                accent_pressed: 0x14b8a6,
+                accent_border: 0x2a9d8f,
                 success: 0x2ecc71,
                 deletion: 0xe0466f,
                 note_fg: 0xe3b341,
                 note_bg: 0x3a2f1a,
-                tooltip_bg: 0x1b1a2ef0,
-                frame: 0x1a0f40,
-                card: 0x161929f0,
-                panel: 0x0b0d1466,
-                aurora: [0x1b0f3c, 0x160f4c, 0x0d3b3a],
+                tooltip_bg: 0x1a1b1ef0,
+                frame: 0x111214,
+                card: 0x18191cf0,
+                panel: 0x0b0c0e66,
+                aurora: [0x141518, 0x16181b, 0x0d2b29],
             },
             diff: DiffColors {
-                text: 0xc0caf5,
-                muted: 0x9aa5ce,
-                faint: 0x525174,
-                border: 0x302b42,
-                add_bg: 0x222d2e,
-                del_bg: 0x2e1e33,
+                text: 0xd3d7de,
+                muted: 0xa0a6b0,
+                faint: 0x565b65,
+                border: 0x2c2e33,
+                add_bg: 0x1c2a25,
+                del_bg: 0x2d1f25,
                 add_word_bg: 0x3c5734,
                 del_word_bg: 0x612845,
                 add_rail: 0x72bb51,
                 del_rail: 0xd94174,
-                hunk_bg: 0x181626,
+                hunk_bg: 0x16171a,
             },
             repo_color: None,
         }
@@ -459,13 +459,13 @@ mod tests {
     fn dark_palette_samples() {
         let t = Theme::dark();
         assert_eq!(t.appearance, Appearance::Dark);
-        // Values sampled from the reference video frames.
-        assert_eq!(t.colors.surface, 0x161929);
-        assert_eq!(t.colors.brand, 0x2aa8f9);
-        assert_eq!(t.colors.card, 0x161929f0);
-        assert_eq!(t.colors.frame, 0x1a0f40);
+        // Graphite and mint (T-112); the diff rails keep the videos' hues.
+        assert_eq!(t.colors.surface, 0x18191c);
+        assert_eq!(t.colors.brand, 0x5eead4);
+        assert_eq!(t.colors.card, 0x18191cf0);
+        assert_eq!(t.colors.frame, 0x111214);
         assert_eq!(t.repo_color, None);
-        assert_eq!(t.diff.add_bg, 0x222d2e);
+        assert_eq!(t.diff.add_bg, 0x1c2a25);
         assert_eq!(t.diff.del_rail, 0xd94174);
     }
 
