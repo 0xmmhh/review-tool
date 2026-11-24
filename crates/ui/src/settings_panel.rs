@@ -13,6 +13,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Agent,
+    DiffView,
     UiFont,
     CodeFont,
     CodeSize,
@@ -21,8 +22,9 @@ pub enum Item {
     Motion,
 }
 
-pub const ITEMS: [Item; 7] = [
+pub const ITEMS: [Item; 8] = [
     Item::Agent,
+    Item::DiffView,
     Item::UiFont,
     Item::CodeFont,
     Item::CodeSize,
@@ -65,6 +67,7 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Agent => "Agent command",
+            Item::DiffView => "Diff view",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
             Item::CodeSize => "Code size",
@@ -79,6 +82,7 @@ impl Item {
             Item::Agent => {
                 "ACP agent for planning, notes and Ask; used from the next plan or question"
             }
+            Item::DiffView => "One column, or old and new side by side (S)",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
@@ -129,6 +133,10 @@ impl Panel {
     pub fn change(&self, s: &mut Settings, item: Item, d: i32) -> bool {
         match item {
             Item::Agent => false,
+            Item::DiffView => {
+                s.diff_view = Some(toggle_view(s.diff_view.as_deref()).into());
+                true
+            }
             Item::UiFont => {
                 s.ui_font = cycle(&self.ui_fonts, &s.ui_font, d);
                 true
@@ -162,6 +170,15 @@ impl Panel {
     }
 }
 
+/// The other diff view.
+pub fn toggle_view(cur: Option<&str>) -> &'static str {
+    if cur == Some("split") {
+        "unified"
+    } else {
+        "split"
+    }
+}
+
 /// The value after `cur` in `list` (wrapping), `d` steps on; the first
 /// value when `cur` is not in the list.
 fn cycle<T: Clone + PartialEq>(list: &[T], cur: &T, d: i32) -> T {
@@ -181,6 +198,10 @@ pub fn value(s: &Settings, item: Item) -> String {
             .agent_cmd
             .clone()
             .unwrap_or_else(|| agent::acp::DEFAULT_AGENT_CMD.into()),
+        Item::DiffView => match s.diff_view.as_deref() {
+            Some("split") => "Split".into(),
+            _ => "Unified".into(),
+        },
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
@@ -448,6 +469,10 @@ mod tests {
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
         assert!(!p.change(&mut s, Item::Agent, 1));
+        p.change(&mut s, Item::DiffView, 1);
+        assert_eq!(value(&s, Item::DiffView), "Split");
+        p.change(&mut s, Item::DiffView, -1);
+        assert_eq!(value(&s, Item::DiffView), "Unified");
     }
 
     #[test]

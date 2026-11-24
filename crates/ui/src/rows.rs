@@ -14,7 +14,7 @@ pub const LINE_H: f32 = 20.;
 /// The inline comment composer under a line (C.5, v1-05).
 pub const COMPOSER_H: f32 = 150.;
 /// A held review comment under its line.
-pub const DRAFT_H: f32 = 56.;
+pub const DRAFT_H: f32 = 90.;
 /// An agent note card under its line (C.4, v1-06).
 pub const NOTE_H: f32 = 132.;
 
@@ -74,6 +74,16 @@ pub enum Row {
         /// Revealed context, and where: a reveal fades in only its new lines.
         reveal: Option<Reveal>,
     },
+    /// Split view (T-106): the old side on the left, the new on the right.
+    /// Context shows on both sides; a deleted line pairs with the added one
+    /// at the same place in its run. `body` indexes `hunk.lines` (`None` for
+    /// revealed context).
+    Split {
+        hunk: usize,
+        left: Option<(Line, Option<usize>)>,
+        right: Option<(Line, Option<usize>)>,
+        reveal: Option<Reveal>,
+    },
     /// The open comment composer, under hunk line `body`.
     Composer { hunk: usize, body: usize },
     /// The agent's note `idx` (into `Session::notes`), under its line.
@@ -102,10 +112,34 @@ pub enum Reveal {
 }
 
 impl Row {
+    /// The hunk lines this row shows: (step-local hunk, index into
+    /// `hunk.lines`); a split row can show two.
+    pub fn bodies(&self) -> Vec<(usize, usize)> {
+        match self {
+            Row::Line {
+                hunk,
+                body: Some(k),
+                ..
+            } => vec![(*hunk, *k)],
+            Row::Split {
+                hunk, left, right, ..
+            } => {
+                let mut v: Vec<(usize, usize)> = [left, right]
+                    .into_iter()
+                    .filter_map(|side| side.as_ref().and_then(|(_, b)| *b))
+                    .map(|k| (*hunk, k))
+                    .collect();
+                v.dedup();
+                v
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub fn height(&self) -> f32 {
         match self {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
-            Row::Line { .. } => LINE_H,
+            Row::Line { .. } | Row::Split { .. } => LINE_H,
             Row::Composer { .. } => COMPOSER_H,
             Row::Draft { .. } => DRAFT_H,
             Row::Note { .. } => NOTE_H,
@@ -256,6 +290,66 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
     }
 }
 
+/// Turn each card's line rows into split rows (T-106): context on both
+/// sides, and within each change run the n-th deleted line beside the n-th
+/// added one (the longer side gets blank partners). Other rows stay.
+pub fn split(cards: &mut [CardModel]) {
+    for card in cards {
+        let mut out = Vec::with_capacity(card.rows.len());
+        let mut dels: Vec<(usize, Line, Option<usize>)> = Vec::new();
+        let mut adds: Vec<(usize, Line, Option<usize>)> = Vec::new();
+        let flush = |out: &mut Vec<Row>, dels: &mut Vec<_>, adds: &mut Vec<_>| {
+            let n = dels.len().max(adds.len());
+            let mut d = std::mem::take(dels).into_iter();
+            let mut a = std::mem::take(adds).into_iter();
+            for _ in 0..n {
+                let (l, r): (Option<(usize, Line, Option<usize>)>, _) = (d.next(), a.next());
+                let hunk = l.as_ref().or(r.as_ref()).map_or(0, |x| x.0);
+                out.push(Row::Split {
+                    hunk,
+                    left: l.map(|(_, line, b)| (line, b)),
+                    right: r.map(|(_, line, b)| (line, b)),
+                    reveal: None,
+                });
+            }
+        };
+        for row in std::mem::take(&mut card.rows) {
+            match row {
+                Row::Line {
+                    hunk,
+                    line,
+                    body,
+                    reveal,
+                } => match line.kind {
+                    // A deletion after additions starts a new run.
+                    LineKind::Del => {
+                        if !adds.is_empty() {
+                            flush(&mut out, &mut dels, &mut adds);
+                        }
+                        dels.push((hunk, line, body));
+                    }
+                    LineKind::Add => adds.push((hunk, line, body)),
+                    LineKind::Context => {
+                        flush(&mut out, &mut dels, &mut adds);
+                        out.push(Row::Split {
+                            hunk,
+                            left: Some((line.clone(), body)),
+                            right: Some((line, body)),
+                            reveal,
+                        });
+                    }
+                },
+                other => {
+                    flush(&mut out, &mut dels, &mut adds);
+                    out.push(other);
+                }
+            }
+        }
+        flush(&mut out, &mut dels, &mut adds);
+        card.rows = out;
+    }
+}
+
 /// Card index and y offset (from the card's top, header included) of the
 /// cursor on line `line` of the step's hunk `hunk`. A hunk without that line
 /// (collapsed) reports its card's top.
@@ -263,14 +357,7 @@ pub fn cursor_offset(cards: &[CardModel], hunk: usize, line: usize) -> Option<(u
     let c = cards.iter().position(|c| c.hunks.contains(&hunk))?;
     let mut y = HEADER_H;
     for row in &cards[c].rows {
-        if let Row::Line {
-            hunk: h,
-            body: Some(k),
-            ..
-        } = row
-            && *h == hunk
-            && *k == line
-        {
+        if row.bodies().contains(&(hunk, line)) {
             return Some((c, y));
         }
         y += row.height();
@@ -320,15 +407,8 @@ pub fn visible_lines(
         let mut y = card_top + HEADER_H;
         for row in &card.rows {
             let h = row.height();
-            if let Row::Line {
-                hunk,
-                body: Some(k),
-                ..
-            } = row
-                && y >= top
-                && y + h <= bottom
-            {
-                out.push((*hunk, *k));
+            if y >= top && y + h <= bottom {
+                out.extend(row.bodies());
             }
             y += h;
         }
@@ -453,6 +533,14 @@ mod tests {
                 Row::Gap { place, hidden, .. } => format!("{place:?}{hidden}"),
                 Row::Scope { .. } => "scope".into(),
                 Row::Line { line, .. } => format!("{}", line.new_no.unwrap_or(0)),
+                Row::Split { left, right, .. } => {
+                    let no = |s: &Option<(Line, Option<usize>)>, old: bool| {
+                        s.as_ref().map_or("_".to_string(), |(l, _)| {
+                            format!("{}", if old { l.old_no } else { l.new_no }.unwrap_or(0))
+                        })
+                    };
+                    format!("{}|{}", no(left, true), no(right, false))
+                }
                 Row::Composer { .. } => "composer".into(),
                 Row::Draft { id, .. } => format!("draft{id}"),
                 Row::Note { idx, .. } => format!("note{idx}"),
@@ -675,5 +763,54 @@ mod tests {
         rows.insert(1, Row::Composer { hunk: 0, body: 0 });
         // 0..20 line, 20..170 composer, 170..190, 190..210.
         assert_eq!(window(&rows, 100., 175.), (1..3, 20., 20.));
+    }
+
+    #[test]
+    fn split_pairs_deletions_with_additions_and_keeps_context_on_both_sides() {
+        let line = |kind, old: Option<u32>, new: Option<u32>| Line {
+            kind,
+            old_no: old,
+            new_no: new,
+            text: String::new(),
+            dim: false,
+        };
+        let rows = [
+            line(LineKind::Context, Some(1), Some(1)),
+            line(LineKind::Del, Some(2), None),
+            line(LineKind::Del, Some(3), None),
+            line(LineKind::Add, None, Some(2)),
+            line(LineKind::Context, Some(4), Some(3)),
+            line(LineKind::Add, None, Some(4)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(k, l)| Row::Line {
+            hunk: 0,
+            line: l,
+            body: Some(k),
+            reveal: None,
+        })
+        .chain([Row::Draft {
+            hunk: 0,
+            body: 5,
+            id: 1,
+            text: String::new(),
+        }])
+        .collect();
+        let mut cards = vec![CardModel {
+            path: "a.rs".into(),
+            status: FileStatus::Modified,
+            hunks: vec![0],
+            rows,
+        }];
+        split(&mut cards);
+        assert_eq!(
+            kinds(&cards[0]),
+            ["1|1", "2|2", "3|_", "4|3", "_|4", "draft1"]
+        );
+        // The cursor finds a line on either side; both sides count as seen.
+        assert_eq!(cursor_offset(&cards, 0, 3), Some((0, HEADER_H + LINE_H)));
+        assert_eq!(cards[0].rows[1].bodies(), vec![(0, 1), (0, 3)]);
+        assert_eq!(cards[0].rows[0].bodies(), vec![(0, 0)]);
     }
 }

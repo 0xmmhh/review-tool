@@ -71,6 +71,8 @@ pub enum KeyAction {
     OpenOnGithub,
     /// `⌘,` the settings panel.
     Settings,
+    /// `s` unified ↔ split diff view.
+    ToggleSplit,
     /// `tab` / `⇧tab` cycle Changes → Conversation → Verdict.
     NextTab,
     PrevTab,
@@ -118,6 +120,7 @@ impl KeyAction {
             KeyAction::Refresh => "R",
             KeyAction::OpenOnGithub => "O",
             KeyAction::Settings => "⌘,",
+            KeyAction::ToggleSplit => "S",
             KeyAction::NextTab => "⇥",
             KeyAction::PrevTab => "⇧⇥",
             KeyAction::Confirm => "↵",
@@ -188,6 +191,7 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "p" | "P" => Some(KeyAction::ReviewFirst),
         "r" | "R" => Some(KeyAction::Refresh),
         "o" | "O" => Some(KeyAction::OpenOnGithub),
+        "s" | "S" => Some(KeyAction::ToggleSplit),
         "?" => Some(KeyAction::Help),
         _ => None,
     }
