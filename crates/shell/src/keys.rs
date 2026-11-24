@@ -84,6 +84,14 @@ pub enum KeyAction {
     GoTop,
     /// `G` last row.
     GoBottom,
+    /// `]n` the next agent note (across steps).
+    NextNote,
+    /// `[n` the previous agent note.
+    PrevNote,
+    /// `⇧M` the note on the cursor line becomes a review comment.
+    NoteComment,
+    /// `x` dismiss the note on the cursor line.
+    NoteDismiss,
 }
 
 impl KeyAction {
@@ -129,6 +137,10 @@ impl KeyAction {
             KeyAction::Confirm => "↵",
             KeyAction::GoTop => "gg",
             KeyAction::GoBottom => "G",
+            KeyAction::NextNote => "]n",
+            KeyAction::PrevNote => "[n",
+            KeyAction::NoteComment => "⇧M",
+            KeyAction::NoteDismiss => "X",
         }
     }
 }
@@ -158,6 +170,8 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "]c" => return Some(KeyAction::NextChange),
         "[c" => return Some(KeyAction::PrevChange),
         "zc" => return Some(KeyAction::CollapseContext),
+        "]n" => return Some(KeyAction::NextNote),
+        "[n" => return Some(KeyAction::PrevNote),
         "^d" => return Some(KeyAction::HalfPageDown),
         "^u" => return Some(KeyAction::HalfPageUp),
         "^j" => return Some(KeyAction::NextStep),
@@ -182,7 +196,9 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         " " => Some(KeyAction::ToggleFold),
         "l" | "L" => Some(KeyAction::Approve),
         "u" | "U" => Some(KeyAction::UndoApprove),
-        "m" | "M" => Some(KeyAction::Comment),
+        "m" => Some(KeyAction::Comment),
+        "M" => Some(KeyAction::NoteComment),
+        "x" | "X" => Some(KeyAction::NoteDismiss),
         "V" => Some(KeyAction::VisualLine),
         "v" => Some(KeyAction::VerdictTab),
         "y" => Some(KeyAction::Yank),

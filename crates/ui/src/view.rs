@@ -195,6 +195,8 @@ pub struct AppView {
     ask_agent: AskAgent,
     ask_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
     ask_scroll: ScrollHandle,
+    /// The PR description page (j/k scroll it).
+    desc_scroll: ScrollHandle,
     /// Clicks on note cards ("Comment with this", "Dismiss"), set at start.
     note_handler: Option<diffview::NoteHandler>,
     /// The session being planned by the agent (its key) and since when;
@@ -587,6 +589,7 @@ impl AppView {
             ask_agent: Arc::default(),
             ask_cancel: Arc::default(),
             ask_scroll: ScrollHandle::new(),
+            desc_scroll: ScrollHandle::new(),
             seen_sig: None,
             checks_refresh: false,
         };
@@ -835,11 +838,10 @@ impl AppView {
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
         }
-        // The setup checklist takes the keys; esc closes it.
-        if self.setup.is_some() {
-            if ev.keystroke.key == "escape" {
-                self.setup = None;
-                cx.notify();
+        // The setup checklist takes the keys (T-113).
+        if let Some(st) = self.setup.as_ref() {
+            if let Some(e) = crate::setup::key(st, &ev.keystroke.key) {
+                self.setup_event(e, cx);
             }
             return;
         }
@@ -910,6 +912,10 @@ impl AppView {
             Screen::Queue => match action {
                 KeyAction::MoveDown => self.queue.move_selection(1),
                 KeyAction::MoveUp => self.queue.move_selection(-1),
+                KeyAction::HalfPageDown => self.queue.move_selection(5),
+                KeyAction::HalfPageUp => self.queue.move_selection(-5),
+                KeyAction::GoTop => self.queue.move_selection(isize::MIN / 2),
+                KeyAction::GoBottom => self.queue.move_selection(isize::MAX / 2),
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
                         self.open_target(target, cx);
@@ -926,6 +932,12 @@ impl AppView {
             },
             Screen::Description { .. } => match action {
                 KeyAction::Confirm => self.confirm_description(),
+                KeyAction::MoveDown
+                | KeyAction::MoveUp
+                | KeyAction::HalfPageDown
+                | KeyAction::HalfPageUp
+                | KeyAction::GoTop
+                | KeyAction::GoBottom => scroll_by(&self.desc_scroll, action),
                 KeyAction::BackToQueue | KeyAction::Cancel => self.nav.back(),
                 _ => {}
             },
@@ -943,6 +955,9 @@ impl AppView {
                 ..
             } if self.conversation_key(action, cx) => {}
             Screen::Workspace { .. } if self.visual_key(action, cx) => {}
+            Screen::Workspace {
+                tab: Tab::Changes, ..
+            } if self.note_key(action, cx) => {}
             Screen::Workspace { .. } => {
                 let (before, step) = (self.hunk_cur, self.nav.step);
                 self.workspace_key(action);
@@ -974,6 +989,10 @@ impl AppView {
     /// Keys of the Verdict tab: `j/k` scroll, `↵` writes the verdict,
     /// `Y` copies the review for an agent.
     fn verdict_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
+        if matches!(action, KeyAction::GoTop | KeyAction::GoBottom) {
+            scroll_by(&self.verdict_scroll, action);
+            return true;
+        }
         let step = match action {
             KeyAction::MoveDown => 80.,
             KeyAction::MoveUp => -80.,
@@ -1086,6 +1105,20 @@ impl AppView {
             }
             // The agent command is one line: ↵ saves it.
             "enter" if self.composing == Some(Field::Agent) => self.save_agent_cmd(cx),
+            // ⌘⇧↵ requests changes, ⌥⌘↵ only comments (T-113).
+            "enter"
+                if k.modifiers.platform
+                    && (k.modifiers.shift || k.modifiers.alt)
+                    && self.composing == Some(Field::Verdict) =>
+            {
+                let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
+                let verdict = if k.modifiers.shift && !own {
+                    git::Verdict::RequestChanges
+                } else {
+                    git::Verdict::Comment
+                };
+                self.submit_review(verdict, cx)
+            }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
                 Some(Field::Comment) => self.add_to_review(cx),
@@ -1306,6 +1339,73 @@ impl AppView {
         }
     }
 
+    /// Every agent note in review order: (note, step, hunk in the step, line).
+    fn notes_in_order(&self) -> Vec<(usize, usize, usize, usize)> {
+        let mut v: Vec<_> = (self.s.notes.iter().enumerate())
+            .filter_map(|(i, n)| {
+                let (k, line) = self.s.note_pos(n)?;
+                let (step, h) =
+                    self.s.steps.iter().enumerate().find_map(|(si, st)| {
+                        st.hunks.iter().position(|&x| x == k).map(|h| (si, h))
+                    })?;
+                Some((i, step, h, line))
+            })
+            .collect();
+        v.sort_by_key(|&(_, s, h, l)| (s, h, l));
+        v
+    }
+
+    /// `]n` / `[n` jump between the agent's notes, `⇧M` and `x` act on the
+    /// one under the cursor (T-113); `true` when handled.
+    fn note_key(&mut self, a: KeyAction, cx: &mut Context<Self>) -> bool {
+        let here = (self.nav.step, self.hunk_cur, self.line_cur);
+        match a {
+            KeyAction::NextNote | KeyAction::PrevNote => {
+                let notes = self.notes_in_order();
+                let target = if a == KeyAction::NextNote {
+                    notes.iter().find(|n| (n.1, n.2, n.3) > here)
+                } else {
+                    notes.iter().rev().find(|n| (n.1, n.2, n.3) < here)
+                };
+                let Some(&(_, step, h, line)) = target else {
+                    let msg = if notes.is_empty() {
+                        "The agent left no notes"
+                    } else {
+                        "No more notes this way"
+                    };
+                    self.show_toast(msg.into(), cx);
+                    return true;
+                };
+                if step != self.nav.step {
+                    self.go_step(step as isize - self.nav.step as isize);
+                }
+                if let Some(&k) = self.step_hunks().get(h)
+                    && self.collapsed(k)
+                {
+                    self.unfolded.insert(self.s.hunks[k].id.clone());
+                }
+                self.hunk_cur = h;
+                self.line_cur = line;
+                self.follow = true;
+            }
+            KeyAction::NoteComment | KeyAction::NoteDismiss => {
+                let at = self
+                    .notes_in_order()
+                    .into_iter()
+                    .find(|n| (n.1, n.2, n.3) == here);
+                match at {
+                    Some((i, ..)) => self.note_action(i, a == KeyAction::NoteComment, cx),
+                    None => self.show_toast(
+                        "No agent note on this line · ]n jumps to the next one".into(),
+                        cx,
+                    ),
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// A note card's button: "Comment with this" holds the note's text as a
     /// review comment on its line; both it and "Dismiss" drop the note.
     fn note_action(&mut self, idx: usize, comment: bool, cx: &mut Context<Self>) {
@@ -1512,6 +1612,10 @@ impl AppView {
 
     /// Keys of the Conversation tab: `j/k` scroll, `↵` writes a reply.
     fn conversation_key(&mut self, action: KeyAction, _cx: &mut Context<Self>) -> bool {
+        if matches!(action, KeyAction::GoTop | KeyAction::GoBottom) {
+            scroll_by(&self.conv_scroll, action);
+            return true;
+        }
         let step = match action {
             KeyAction::MoveDown => 80.,
             KeyAction::MoveUp => -80.,
@@ -3218,6 +3322,7 @@ impl AppView {
             .child(
                 self.card()
                     .id("pr-description")
+                    .track_scroll(&self.desc_scroll)
                     .w(px(840.))
                     .flex_1()
                     .min_h_0()
@@ -5135,7 +5240,7 @@ impl AppView {
                         "submit-comment",
                         ButtonKind::Secondary,
                         "Comment",
-                        own.then_some("⌘↵"),
+                        Some(if own { "⌘↵" } else { "⌥⌘↵" }),
                     )
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitComment), cx)),
                 )
@@ -5145,7 +5250,7 @@ impl AppView {
                             "submit-changes",
                             ButtonKind::Secondary,
                             "Request changes",
-                            None,
+                            Some("⇧⌘↵"),
                         )
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitRequestChanges), cx)),
                     )
@@ -6122,6 +6227,22 @@ impl Render for AppView {
                 ))
             })
     }
+}
+
+/// j/k, ^D/^U, gg/G on a plain scrolling page.
+fn scroll_by(handle: &ScrollHandle, a: KeyAction) {
+    let max = f32::from(handle.max_offset().y);
+    let y = -f32::from(handle.offset().y);
+    let y = match a {
+        KeyAction::MoveDown => y + 80.,
+        KeyAction::MoveUp => y - 80.,
+        KeyAction::HalfPageDown => y + 400.,
+        KeyAction::HalfPageUp => y - 400.,
+        KeyAction::GoTop => 0.,
+        KeyAction::GoBottom => max,
+        _ => return,
+    };
+    handle.set_offset(gpui::point(px(0.), px(-y.clamp(0., max))));
 }
 
 #[cfg(test)]

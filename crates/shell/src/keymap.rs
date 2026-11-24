@@ -158,6 +158,18 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["up"], KeyAction::MoveUp),
     (Mode::Normal, &["ctrl-d"], KeyAction::HalfPageDown),
     (Mode::Normal, &["ctrl-u"], KeyAction::HalfPageUp),
+    // Vim aliases: ^N/^P move, ^F/^B page, gt/gT switch tabs, za folds.
+    (Mode::Normal, &["ctrl-n"], KeyAction::MoveDown),
+    (Mode::Normal, &["ctrl-p"], KeyAction::MoveUp),
+    (Mode::Normal, &["ctrl-f"], KeyAction::HalfPageDown),
+    (Mode::Normal, &["ctrl-b"], KeyAction::HalfPageUp),
+    (Mode::Normal, &["g", "t"], KeyAction::NextTab),
+    (Mode::Normal, &["g", "shift-t"], KeyAction::PrevTab),
+    (Mode::Normal, &["z", "a"], KeyAction::ToggleFold),
+    (Mode::Normal, &["]", "n"], KeyAction::NextNote),
+    (Mode::Normal, &["[", "n"], KeyAction::PrevNote),
+    (Mode::Normal, &["shift-m"], KeyAction::NoteComment),
+    (Mode::Normal, &["x"], KeyAction::NoteDismiss),
     (Mode::Normal, &["g", "g"], KeyAction::GoTop),
     (Mode::Normal, &["shift-g"], KeyAction::GoBottom),
     (Mode::Normal, &["]", "c"], KeyAction::NextChange),
@@ -209,6 +221,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Overlay, &["j"], KeyAction::MoveDown),
     (Mode::Overlay, &["down"], KeyAction::MoveDown),
     (Mode::Overlay, &["k"], KeyAction::MoveUp),
+    (Mode::Overlay, &["ctrl-n"], KeyAction::MoveDown),
+    (Mode::Overlay, &["ctrl-p"], KeyAction::MoveUp),
     (Mode::Overlay, &["up"], KeyAction::MoveUp),
     (Mode::Overlay, &["enter"], KeyAction::Confirm),
     (Mode::Overlay, &["escape"], KeyAction::Cancel),
@@ -230,6 +244,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::PrevChange, "Previous change"),
             (KeyAction::NextStep, "Next step"),
             (KeyAction::PrevStep, "Previous step"),
+            (KeyAction::NextNote, "Next agent note"),
+            (KeyAction::PrevNote, "Previous agent note"),
         ],
     ),
     (
@@ -249,6 +265,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::Approve, "Approve hunk"),
             (KeyAction::UndoApprove, "Undo approval"),
             (KeyAction::Comment, "Comment on line"),
+            (KeyAction::NoteComment, "Turn the note into a comment"),
+            (KeyAction::NoteDismiss, "Dismiss the note"),
             (KeyAction::VisualLine, "Visual line select"),
             (KeyAction::Yank, "Copy selection"),
             (KeyAction::CopyForAgent, "Copy review for an agent"),
@@ -676,7 +694,7 @@ mod tests {
     fn unbound_after_prefix_clears_it() {
         let mut km = Keymap::default_bindings();
         assert_eq!(press(&mut km, Mode::Normal, "g", 0), Feed::Pending);
-        assert_eq!(press(&mut km, Mode::Normal, "x", 100), Feed::Unbound);
+        assert_eq!(press(&mut km, Mode::Normal, "w", 100), Feed::Unbound);
         assert!(!km.is_pending());
     }
 
@@ -835,6 +853,8 @@ mod tests {
                     ("[c", "Previous change"),
                     ("⌘J", "Next step"),
                     ("⌘K", "Previous step"),
+                    ("]n", "Next agent note"),
+                    ("[n", "Previous agent note"),
                 ],
             ),
             (
@@ -854,6 +874,8 @@ mod tests {
                     ("L", "Approve hunk"),
                     ("U", "Undo approval"),
                     ("M", "Comment on line"),
+                    ("⇧M", "Turn the note into a comment"),
+                    ("X", "Dismiss the note"),
                     ("V", "Visual line select"),
                     ("y", "Copy selection"),
                     ("Y", "Copy review for an agent"),

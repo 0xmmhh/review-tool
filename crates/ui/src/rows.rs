@@ -16,7 +16,7 @@ pub const COMPOSER_H: f32 = 150.;
 /// A held review comment under its line.
 pub const DRAFT_H: f32 = 90.;
 /// An agent note card under its line (C.4, v1-06).
-pub const NOTE_H: f32 = 132.;
+pub const NOTE_H: f32 = 140.;
 
 /// One hunk of the step with everything the layout needs.
 pub struct Section<'a> {
