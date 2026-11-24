@@ -32,9 +32,11 @@ impl Tab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Changes => "Changes",
-            Tab::Conversation => "Conversation",
-            Tab::Verdict => "Verdict",
+            // T-112: the user's names (the videos say Changes /
+            // Conversation / Verdict).
+            Tab::Changes => "Code",
+            Tab::Conversation => "Comments",
+            Tab::Verdict => "Submit",
         }
     }
 }
