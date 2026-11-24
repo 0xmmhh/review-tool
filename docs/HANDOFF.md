@@ -149,6 +149,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
     - **Redesign away from the video:** first step done in T-112 (graphite + mint, Code/Comments/Submit, rail). Further look changes: ask the user.
     - Distribution: a signed/notarized .app or Homebrew cask (needs a Developer ID).
 25. ~~T-112~~ graphite + mint palette, outlined pills, Code / Comments / Submit, ⌘B collapses to a rail.
+27. ~~T-113~~ keyboard-only pass + vim keys: `]n`/`[n`/`⇧M`/`x` for notes, `⇧⌘↵`/`⌥⌘↵` verdicts, setup checklist keys, `^N/^P/^F/^B/gt/gT/za`, j/k on the description; note card no longer clipped. **Rule from the user: everything must be doable from the keyboard from launch on; new UI gets a key and a keycap.**
 26. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)
