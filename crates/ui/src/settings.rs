@@ -32,6 +32,13 @@ pub struct Settings {
     pub code_size: Option<u8>,
     /// "unified" (default) or "split" (T-106).
     pub diff_view: Option<String>,
+    /// How strict the agent reviews: gentle, balanced, strict, critical
+    /// (T-110). A PR marked important or critical raises it.
+    pub strictness: Option<String>,
+    /// "concise" (default) or "detailed" answers in the Ask panel.
+    pub answer_style: Option<String>,
+    /// The reviewer's own instructions to the agent, e.g. "Write in Polish".
+    pub instructions: Option<String>,
 }
 
 /// The diff font and size when nothing is set.
@@ -53,6 +60,9 @@ impl Settings {
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
             diff_view: Some("unified".into()),
+            strictness: Some("balanced".into()),
+            answer_style: Some("concise".into()),
+            instructions: None,
         }
     }
 
@@ -164,6 +174,93 @@ pub fn code_size() -> u8 {
     get().code_size.unwrap_or(CODE_SIZE).clamp(10, 16)
 }
 
+/// How the agent reviews, before a PR's importance raises it.
+pub fn review_style() -> agent::style::ReviewStyle {
+    let s = get();
+    agent::style::ReviewStyle {
+        strictness: s
+            .strictness
+            .as_deref()
+            .and_then(agent::style::Strictness::parse)
+            .unwrap_or_default(),
+        detailed: s.answer_style.as_deref() == Some("detailed"),
+        instructions: s.instructions.unwrap_or_default(),
+    }
+}
+
+/// The `--model` an agent command passes, if any.
+pub fn model_of(cmd: &str) -> Option<String> {
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    words.iter().enumerate().find_map(|(i, w)| {
+        w.strip_prefix("--model=")
+            .map(str::to_string)
+            .or_else(|| (*w == "--model").then(|| words.get(i + 1).map(|m| m.to_string()))?)
+    })
+}
+
+/// `cmd` with its `--model` set to `model` (removed when empty).
+pub fn with_model(cmd: &str, model: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut skip = false;
+    for w in cmd.split_whitespace() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if w == "--model" {
+            skip = true;
+            continue;
+        }
+        if w.starts_with("--model=") {
+            continue;
+        }
+        words.push(w.to_string());
+    }
+    let model = model.trim();
+    if !model.is_empty() {
+        words.push("--model".into());
+        words.push(model.into());
+    }
+    words.join(" ")
+}
+
+/// ACP agents the settings panel offers: (name, command).
+pub const AGENTS: &[(&str, &str)] = &[
+    ("omp", "omp --mode acp"),
+    ("Claude Code", "claude-code-acp"),
+    (
+        "Claude Code (npx)",
+        "npx -y @zed-industries/claude-code-acp",
+    ),
+    ("Gemini", "gemini --experimental-acp"),
+    ("Codex", "codex-acp"),
+    ("OpenCode", "opencode acp"),
+];
+
+/// The [`AGENTS`] whose program is installed (looked up on the login
+/// shell's PATH). The npx entry needs both `npx` and `claude`.
+pub fn installed_agents() -> Vec<(&'static str, &'static str)> {
+    let path = agent::acp::login_path().unwrap_or_default();
+    let has = |prog: &str| {
+        std::env::split_paths(&path).any(|d| {
+            let f = d.join(prog);
+            f.is_file()
+        })
+    };
+    AGENTS
+        .iter()
+        .copied()
+        .filter(|(name, cmd)| {
+            let prog = cmd.split_whitespace().next().unwrap_or("");
+            if *name == "Claude Code (npx)" {
+                has("npx") && has("claude") && !has("claude-code-acp")
+            } else {
+                has(prog)
+            }
+        })
+        .collect()
+}
+
 /// Old and new side by side instead of one column.
 pub fn split_view() -> bool {
     get().diff_view.as_deref() == Some("split")
@@ -186,6 +283,23 @@ mod tests {
             serde_json::from_str(r#"{"agent_cmd":"opencode acp","colour":"red"}"#).unwrap();
         assert_eq!(s.agent_cmd.as_deref(), Some("opencode acp"));
         assert_eq!(s.glass_tint, None);
+    }
+
+    #[test]
+    fn model_flags_are_read_and_replaced() {
+        let cmd = "omp --mode acp --model opencode-go/muse";
+        assert_eq!(model_of(cmd).as_deref(), Some("opencode-go/muse"));
+        assert_eq!(
+            model_of("omp --mode acp --model=opus").as_deref(),
+            Some("opus")
+        );
+        assert_eq!(model_of("omp --mode acp"), None);
+        assert_eq!(with_model(cmd, "opus"), "omp --mode acp --model opus");
+        assert_eq!(with_model("omp --mode acp --model=x", ""), "omp --mode acp");
+        assert_eq!(
+            with_model("omp --mode acp", " kimi "),
+            "omp --mode acp --model kimi"
+        );
     }
 
     #[test]

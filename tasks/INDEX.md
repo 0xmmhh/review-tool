@@ -45,6 +45,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-102b | Motion polish (dots, all good, bars, highlight, key chips) | done (Opus) |
 | T-105 | Motions M9–M12 (streaming, composer, visual pill, tabs/verdict) | done (Opus) |
 | T-106 | Unified / split diff view | done (Opus) |
+| T-110 | Agent, model and review-style settings; PR importance | done (Opus) |
 
 ## Later waves: cards written after the previous wave is reviewed
 

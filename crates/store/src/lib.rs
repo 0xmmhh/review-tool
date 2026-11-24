@@ -370,6 +370,30 @@ impl Store {
         Ok(())
     }
 
+    // -- per-PR preferences (T-110) ------------------------------------------
+
+    /// The importance the reviewer gave the PR (`None` = never set).
+    pub fn importance_get(&self, pr: &str) -> Result<Option<String>> {
+        let hit: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT importance FROM pr_prefs WHERE pr = ?1",
+                params![pr],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(hit)
+    }
+
+    pub fn importance_put(&self, pr: &str, importance: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO pr_prefs (pr, importance) VALUES (?1, ?2)
+             ON CONFLICT (pr) DO UPDATE SET importance = excluded.importance",
+            params![pr, importance],
+        )?;
+        Ok(())
+    }
+
     // -- cursor ---------------------------------------------------------------
 
     pub fn cursor_get(&self, pr: &str) -> Result<Option<Cursor>> {
@@ -580,6 +604,23 @@ mod tests {
         assert_eq!(store.drafts(&pr).unwrap().len(), 1);
         store.delete_draft(&pr, id).unwrap();
         assert!(store.drafts(&pr).unwrap().is_empty());
+    }
+
+    #[test]
+    fn importance_is_kept_per_pr() {
+        let store = Store::open_in_memory().unwrap();
+        let pr = pr_key("octo", "hunk", 12);
+        assert_eq!(store.importance_get(&pr).unwrap(), None);
+        store.importance_put(&pr, "critical").unwrap();
+        store.importance_put(&pr, "important").unwrap();
+        assert_eq!(
+            store.importance_get(&pr).unwrap().as_deref(),
+            Some("important")
+        );
+        assert_eq!(
+            store.importance_get(&pr_key("octo", "hunk", 13)).unwrap(),
+            None
+        );
     }
 
     #[test]

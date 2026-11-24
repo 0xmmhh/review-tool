@@ -1,18 +1,50 @@
 //! The settings panel (T-090): `⌘,` (or the gear in the queue) opens it
 //! over any screen. `j`/`k` pick a row, `h`/`l` (or ←/→, or a click on the
-//! arrows) change its value, which applies and is saved at once. `↵` on the
-//! agent row edits the command. The model here is pure; `view.rs` owns the
-//! text field and the keys.
+//! arrows) change its value, which applies and is saved at once. `↵` on a
+//! text row (agent command, model, instructions) edits it. The model here is
+//! pure; `view.rs` owns the text field and the keys.
 
 use crate::components;
 use crate::settings::{self, Settings};
+use agent::style::Strictness;
 use gpui::{FontWeight, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use std::rc::Rc;
 
+impl Item {
+    /// Rows edited as text (↵); the agent row also cycles presets.
+    pub fn is_text(self) -> bool {
+        matches!(self, Item::Agent | Item::Model | Item::Instructions)
+    }
+
+    /// What the text field starts with when editing this row.
+    pub fn text(self, s: &Settings) -> String {
+        match self {
+            Item::Model => settings::model_of(&value(s, Item::Agent)).unwrap_or_default(),
+            Item::Instructions => s.instructions.clone().unwrap_or_default(),
+            _ => value(s, Item::Agent),
+        }
+    }
+
+    /// Store `text` typed into this row.
+    pub fn set_text(self, s: &mut Settings, text: &str) {
+        let text = text.trim();
+        match self {
+            Item::Agent => s.agent_cmd = (!text.is_empty()).then(|| text.to_string()),
+            Item::Model => s.agent_cmd = Some(settings::with_model(&value(s, Item::Agent), text)),
+            Item::Instructions => s.instructions = (!text.is_empty()).then(|| text.to_string()),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Agent,
+    Model,
+    Strictness,
+    Answers,
+    Instructions,
     DiffView,
     UiFont,
     CodeFont,
@@ -22,8 +54,12 @@ pub enum Item {
     Motion,
 }
 
-pub const ITEMS: [Item; 8] = [
+pub const ITEMS: [Item; 12] = [
     Item::Agent,
+    Item::Model,
+    Item::Strictness,
+    Item::Answers,
+    Item::Instructions,
     Item::DiffView,
     Item::UiFont,
     Item::CodeFont,
@@ -66,7 +102,11 @@ const TINT_STEP: i32 = 16;
 impl Item {
     pub fn label(self) -> &'static str {
         match self {
-            Item::Agent => "Agent command",
+            Item::Agent => "Agent",
+            Item::Model => "Model",
+            Item::Strictness => "Review strictness",
+            Item::Answers => "Answers",
+            Item::Instructions => "Your instructions",
             Item::DiffView => "Diff view",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
@@ -79,9 +119,11 @@ impl Item {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Item::Agent => {
-                "ACP agent for planning, notes and Ask; used from the next plan or question"
-            }
+            Item::Agent => "Installed ACP agents (‹ ›), or ↵ for any command",
+            Item::Model => "Passed as --model; empty = the agent's default",
+            Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
+            Item::Answers => "How long the agent's answers in Ask are",
+            Item::Instructions => "Told to the agent every time, e.g. \"Write in Polish\"",
             Item::DiffView => "One column, or old and new side by side (S)",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
@@ -98,13 +140,17 @@ pub struct Panel {
     /// Interface fonts to cycle through; `None` = the system font.
     pub ui_fonts: Vec<Option<String>>,
     pub code_fonts: Vec<String>,
+    /// Installed agents to cycle through: (name, command).
+    pub agents: Vec<(&'static str, &'static str)>,
+    /// The text row being edited (its field replaces the value).
+    pub editing: Option<Item>,
     /// The last save failed: why.
     pub error: Option<String>,
 }
 
 impl Panel {
-    /// The panel with the fonts of `installed` that it offers.
-    pub fn new(installed: &[String]) -> Self {
+    /// The panel with the fonts of `installed` and the `agents` it offers.
+    pub fn new(installed: &[String], agents: Vec<(&'static str, &'static str)>) -> Self {
         let has = |f: &&&str| installed.iter().any(|i| i == **f);
         let mut code_fonts: Vec<String> = CODE_FONTS
             .iter()
@@ -120,6 +166,8 @@ impl Panel {
                 .chain(UI_FONTS.iter().filter(has).map(|f| Some(f.to_string())))
                 .collect(),
             code_fonts,
+            agents,
+            editing: None,
             error: None,
         }
     }
@@ -129,10 +177,38 @@ impl Panel {
     }
 
     /// Step `item`'s value by `d` (±1) in `s`. `false` when it cannot
-    /// change that way (the agent row is edited as text).
+    /// change that way (text rows are edited).
     pub fn change(&self, s: &mut Settings, item: Item, d: i32) -> bool {
         match item {
-            Item::Agent => false,
+            Item::Agent => {
+                let cmds: Vec<&str> = self.agents.iter().map(|(_, c)| *c).collect();
+                if cmds.is_empty() {
+                    return false;
+                }
+                // Compare without the model: switching agents drops it.
+                let cur = settings::with_model(&value(s, Item::Agent), "");
+                s.agent_cmd = Some(cycle(&cmds, &cur.as_str(), d).to_string());
+                true
+            }
+            Item::Model | Item::Instructions => false,
+            Item::Strictness => {
+                let cur = s
+                    .strictness
+                    .as_deref()
+                    .and_then(Strictness::parse)
+                    .unwrap_or_default();
+                s.strictness = Some(
+                    cycle(&Strictness::ALL, &cur, d)
+                        .label()
+                        .to_ascii_lowercase(),
+                );
+                true
+            }
+            Item::Answers => {
+                let detailed = s.answer_style.as_deref() == Some("detailed");
+                s.answer_style = Some(if detailed { "concise" } else { "detailed" }.into());
+                true
+            }
             Item::DiffView => {
                 s.diff_view = Some(toggle_view(s.diff_view.as_deref()).into());
                 true
@@ -198,6 +274,25 @@ pub fn value(s: &Settings, item: Item) -> String {
             .agent_cmd
             .clone()
             .unwrap_or_else(|| agent::acp::DEFAULT_AGENT_CMD.into()),
+        Item::Model => {
+            settings::model_of(&value(s, Item::Agent)).unwrap_or_else(|| "Agent's default".into())
+        }
+        Item::Strictness => s
+            .strictness
+            .as_deref()
+            .and_then(Strictness::parse)
+            .unwrap_or_default()
+            .label()
+            .into(),
+        Item::Answers => match s.answer_style.as_deref() {
+            Some("detailed") => "Detailed".into(),
+            _ => "Concise".into(),
+        },
+        Item::Instructions => s
+            .instructions
+            .clone()
+            .filter(|i| !i.trim().is_empty())
+            .unwrap_or_else(|| "None".into()),
         Item::DiffView => match s.diff_view.as_deref() {
             Some("split") => "Split".into(),
             _ => "Unified".into(),
@@ -226,7 +321,8 @@ pub fn value(s: &Settings, item: Item) -> String {
 pub enum Event {
     Select(usize),
     Change(usize, i32),
-    EditAgent,
+    /// Edit the text row at this index.
+    Edit(usize),
     OpenFile,
     Close,
 }
@@ -255,27 +351,29 @@ fn arrow(
         .child(glyph)
 }
 
-/// The panel: a card of rows over a dimmed screen. `agent_field` is the
-/// text field while the agent command is being edited.
+/// The panel: a card of rows over a dimmed screen. `field` is the text
+/// field of the row being edited (`panel.editing`).
 pub fn render(
     t: &Theme,
     panel: &Panel,
     s: &Settings,
-    agent_field: Option<gpui::AnyElement>,
+    field: Option<gpui::AnyElement>,
+    scroll: &gpui::ScrollHandle,
     on: &Handler,
 ) -> gpui::Div {
-    let mut agent_field = agent_field;
+    let mut field = field;
     let rows = ITEMS.iter().enumerate().map(|(i, &item)| {
         let sel = i == panel.sel;
         let select = on.clone();
-        let editing = item == Item::Agent && agent_field.is_some();
+        let editing = panel.editing == Some(item) && field.is_some();
         let value: gpui::AnyElement = if editing {
             div()
                 .flex_1()
                 .min_w_0()
-                .children(agent_field.take())
+                .children(field.take())
                 .into_any_element()
-        } else if item == Item::Agent {
+        } else if item.is_text() {
+            let mono = item != Item::Instructions;
             div()
                 .flex()
                 .items_center()
@@ -287,11 +385,16 @@ pub fn render(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .font_family(crate::diffview::mono())
-                        .text_size(px(13.))
+                        .when(mono, |d| {
+                            d.font_family(crate::diffview::mono()).text_size(px(13.))
+                        })
                         .child(value(s, item)),
                 )
-                .child(arrow(t, ("set-edit", i), "Edit", Event::EditAgent, on))
+                .when(item == Item::Agent && panel.agents.len() > 1, |d| {
+                    d.child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
+                        .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
+                })
+                .child(arrow(t, ("set-edit", i), "Edit", Event::Edit(i), on))
                 .into_any_element()
         } else {
             div()
@@ -322,7 +425,7 @@ pub fn render(
             .justify_between()
             .gap(px(16.))
             .px(px(14.))
-            .py(px(10.))
+            .py(px(7.))
             .rounded(px(10.))
             .border_1()
             .border_color(rgba(0))
@@ -398,7 +501,17 @@ pub fn render(
                                 .child(components::hint(t, "esc", "close")),
                         ),
                 )
-                .child(div().flex().flex_col().gap(px(2.)).children(rows))
+                .child(
+                    div()
+                        .id("settings-rows")
+                        .track_scroll(scroll)
+                        .max_h(px(560.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(rows),
+                )
                 .child(
                     div()
                         .flex()
@@ -434,7 +547,10 @@ mod tests {
     use super::*;
 
     fn panel() -> Panel {
-        Panel::new(&["Menlo".into(), "JetBrains Mono".into(), "Inter".into()])
+        Panel::new(
+            &["Menlo".into(), "JetBrains Mono".into(), "Inter".into()],
+            vec![("omp", "omp --mode acp"), ("Codex", "codex-acp")],
+        )
     }
 
     #[test]
@@ -443,7 +559,7 @@ mod tests {
         assert_eq!(p.ui_fonts, vec![None, Some("Inter".into())]);
         assert_eq!(p.code_fonts, vec!["Menlo", "JetBrains Mono"]);
         // Nothing known installed: Menlo is still offered.
-        assert_eq!(Panel::new(&[]).code_fonts, vec!["Menlo"]);
+        assert_eq!(Panel::new(&[], Vec::new()).code_fonts, vec!["Menlo"]);
     }
 
     #[test]
@@ -468,7 +584,7 @@ mod tests {
         assert_eq!(s.reduced_motion, Some(true));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
-        assert!(!p.change(&mut s, Item::Agent, 1));
+        assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
         assert_eq!(value(&s, Item::DiffView), "Split");
         p.change(&mut s, Item::DiffView, -1);
@@ -498,5 +614,29 @@ mod tests {
         p.change(&mut s, Item::Glass, -1);
         assert_eq!(s.glass_tint, Some(0));
         assert_eq!(value(&s, Item::Glass), "0%");
+    }
+
+    #[test]
+    fn agent_presets_model_and_review_style() {
+        let p = panel();
+        let mut s = Settings::defaults();
+        s.agent_cmd = Some("omp --mode acp --model kimi".into());
+        assert_eq!(value(&s, Item::Model), "kimi");
+        // Switching agents drops the model.
+        p.change(&mut s, Item::Agent, 1);
+        assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp"));
+        assert_eq!(value(&s, Item::Model), "Agent's default");
+        Item::Model.set_text(&mut s, "gpt-5");
+        assert_eq!(s.agent_cmd.as_deref(), Some("codex-acp --model gpt-5"));
+        assert_eq!(Item::Model.text(&s), "gpt-5");
+
+        p.change(&mut s, Item::Strictness, 1);
+        assert_eq!(value(&s, Item::Strictness), "Strict");
+        p.change(&mut s, Item::Answers, 1);
+        assert_eq!(value(&s, Item::Answers), "Detailed");
+        Item::Instructions.set_text(&mut s, "  Write in Polish ");
+        assert_eq!(s.instructions.as_deref(), Some("Write in Polish"));
+        Item::Instructions.set_text(&mut s, " ");
+        assert_eq!(value(&s, Item::Instructions), "None");
     }
 }

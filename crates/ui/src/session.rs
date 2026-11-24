@@ -53,6 +53,8 @@ pub struct Session {
     /// `context` per hunk and `scope` per line, computed once (T-092).
     contexts: RefCell<HashMap<usize, Option<HunkContext>>>,
     scopes: RefCell<HashMap<(String, u32), String>>,
+    /// The PR's importance, read from the store once (T-110).
+    importance: std::cell::Cell<Option<agent::style::Importance>>,
 }
 
 /// The nearest other hunks of a hunk's file, in new-side lines.
@@ -237,6 +239,7 @@ impl Session {
             neighbors: neighbors(&hunks),
             contexts: Default::default(),
             scopes: Default::default(),
+            importance: Default::default(),
             repo,
             repo_name,
             branch,
@@ -293,7 +296,34 @@ impl Session {
                         .join("\n"),
                 })
                 .collect(),
+            guidance: self.review_style().plan_rules(),
         }
+    }
+
+    /// How important the reviewer marked this review (T-110).
+    pub fn importance(&self) -> agent::style::Importance {
+        if let Some(i) = self.importance.get() {
+            return i;
+        }
+        let i = self
+            .store
+            .as_ref()
+            .and_then(|st| st.importance_get(&self.key).ok().flatten())
+            .map_or_else(Default::default, |s| agent::style::Importance::parse(&s));
+        self.importance.set(Some(i));
+        i
+    }
+
+    pub fn set_importance(&self, importance: agent::style::Importance) {
+        self.importance.set(Some(importance));
+        if let Some(st) = &self.store {
+            let _ = st.importance_put(&self.key, &importance.label().to_ascii_lowercase());
+        }
+    }
+
+    /// The settings' review style, raised by this PR's importance.
+    pub fn review_style(&self) -> agent::style::ReviewStyle {
+        crate::settings::review_style().for_pr(self.importance())
     }
 
     /// Use `plan` for the steps, categories and notes. `by_agent` marks a
