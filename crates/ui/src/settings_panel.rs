@@ -324,6 +324,8 @@ pub enum Event {
     /// Edit the text row at this index.
     Edit(usize),
     OpenFile,
+    /// The first-run checklist (T-111).
+    Setup,
     Close,
 }
 
@@ -536,7 +538,8 @@ pub fn render(
                                 .gap(px(14.))
                                 .child(components::hint(t, "J K", "pick"))
                                 .child(components::hint(t, "H L", "change"))
-                                .child(components::hint(t, "E", "edit the file")),
+                                .child(components::hint(t, "E", "edit the file"))
+                                .child(components::hint(t, "W", "setup")),
                         ),
                 ),
         )
