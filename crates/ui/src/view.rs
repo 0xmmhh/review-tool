@@ -76,7 +76,7 @@ fn tab_index(tab: Tab) -> usize {
 }
 
 /// Width of the collapsed sidebar (clears the traffic lights).
-const RAIL_W: f32 = 72.;
+const RAIL_W: f32 = 84.;
 
 /// Width of the docked Ask panel, its padding included.
 const ASK_W: f32 = 440.;
@@ -85,6 +85,8 @@ const ASK_W: f32 = 440.;
 const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
 const SIDEBAR_WIDTH: f32 = 375.;
+/// Below this window width the sidebar gives way to the rail (T-115).
+const NARROW_W: f32 = 1000.;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -134,6 +136,8 @@ pub struct AppView {
     last_tab: Option<Tab>,
     tab_spots: [crate::transitions::Spot; 3],
     tabs_spot: crate::transitions::Spot,
+    /// The floating step header over the diff (T-115).
+    head_spot: crate::transitions::Spot,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
     pill_spot: crate::transitions::Spot,
@@ -195,6 +199,8 @@ pub struct AppView {
     ask_agent: AskAgent,
     ask_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
     desc_draft: Option<DescDraft>,
+    /// The window is narrower than [`NARROW_W`].
+    narrow: bool,
     desc_field: Option<gpui::Entity<TextareaState>>,
     fill_desc: Option<String>,
     desc_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
@@ -302,6 +308,24 @@ struct DescDraft {
     writing: bool,
     saving: bool,
     error: Option<String>,
+    /// Write (the editor) or Preview (rendered markdown, the default).
+    write: bool,
+    /// The text the preview shows: the stream, then the last edit.
+    text: String,
+    /// When each preview block appeared, for its fade-in (T-115).
+    born: Vec<Instant>,
+}
+
+impl DescDraft {
+    /// Show `text`; blocks that are new fade in from now.
+    fn show(&mut self, text: String, now: Instant) {
+        let n = markdown::parse(&text).len();
+        self.born.truncate(n);
+        while self.born.len() < n {
+            self.born.push(now);
+        }
+        self.text = text;
+    }
 }
 
 // Tab and shift-tab: gpui-component's Root binds them to focus cycling, so
@@ -312,7 +336,10 @@ pub const KEY_CONTEXT: &str = "ReviewApp";
 
 // The Ask panel's buttons (T-073).
 gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk]);
-gpui::actions!(describe, [DraftDesc, SaveDesc, DiscardDesc]);
+gpui::actions!(
+    describe,
+    [DraftDesc, SaveDesc, DiscardDesc, DescWrite, DescPreview]
+);
 
 /// The question agent of the review: (session key, client, ACP session).
 type AskAgent = Arc<Mutex<Option<(String, Arc<agent::acp::AcpClient>, String)>>>;
@@ -320,7 +347,12 @@ type AskAgent = Arc<Mutex<Option<(String, Arc<agent::acp::AcpClient>, String)>>>
 // The Verdict's submit buttons (T-082).
 gpui::actions!(
     verdict,
-    [SubmitApprove, SubmitRequestChanges, SubmitComment]
+    [
+        SubmitApprove,
+        SubmitRequestChanges,
+        SubmitComment,
+        CopyForAgentBtn
+    ]
 );
 
 /// Opacity of the cards after the focused one.
@@ -556,6 +588,7 @@ impl AppView {
             last_tab: None,
             tab_spots: Default::default(),
             tabs_spot: Default::default(),
+            head_spot: Default::default(),
             pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
@@ -608,6 +641,7 @@ impl AppView {
             ask_agent: Arc::default(),
             ask_cancel: Arc::default(),
             desc_draft: None,
+            narrow: false,
             desc_field: None,
             fill_desc: None,
             desc_cancel: Arc::default(),
@@ -868,6 +902,15 @@ impl AppView {
             }
             return;
         }
+        // ⌘↵ saves the description draft from its Preview too (T-115).
+        if ev.keystroke.key == "enter"
+            && ev.keystroke.modifiers.platform
+            && matches!(self.nav.screen, Screen::Description { .. })
+            && self.desc_draft.is_some()
+        {
+            self.save_description(cx);
+            return cx.notify();
+        }
         let k = &ev.keystroke;
         let m = &k.modifiers;
         let key = Key::from_platform(
@@ -960,8 +1003,22 @@ impl AppView {
             Screen::Description { .. } => match action {
                 // With a draft: ↵ edits it, esc throws it away.
                 KeyAction::Confirm if self.desc_draft.as_ref().is_some_and(|d| !d.writing) => {
-                    self.composing = Some(Field::Description);
-                    self.focus_field = Some(Some(Field::Description));
+                    self.desc_to_write();
+                }
+                KeyAction::NextTab | KeyAction::PrevTab
+                    if self.desc_draft.as_ref().is_some_and(|d| !d.writing) =>
+                {
+                    self.desc_to_write();
+                }
+                KeyAction::MoveDown
+                | KeyAction::MoveUp
+                | KeyAction::HalfPageDown
+                | KeyAction::HalfPageUp
+                | KeyAction::GoTop
+                | KeyAction::GoBottom
+                    if self.desc_draft.is_some() =>
+                {
+                    scroll_by(&self.desc_scroll, action)
                 }
                 KeyAction::Cancel if self.desc_draft.is_some() => self.discard_description(),
                 KeyAction::Confirm => self.confirm_description(),
@@ -1085,7 +1142,7 @@ impl AppView {
             .unwrap_or_default();
         let p = self.progress();
         let mut out = format!(
-            "Review of {what}\n{} of {} hunks looked good.\n",
+            "Review of {what}\n{} of {} changes looked good.\n",
             p.approved, p.total
         );
         if !verdict.is_empty() {
@@ -1175,6 +1232,14 @@ impl AppView {
                 None => return false,
             },
             "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
+            // esc or ⇧⌘P (as on GitHub) from Write back to Preview.
+            "escape" if self.composing == Some(Field::Description) => self.desc_to_preview(cx),
+            "p" if self.composing == Some(Field::Description)
+                && k.modifiers.platform
+                && k.modifiers.shift =>
+            {
+                self.desc_to_preview(cx)
+            }
             "escape" => {
                 self.composing = None;
                 self.focus_field = Some(None);
@@ -1402,11 +1467,9 @@ impl AppView {
         let Some(session) = session else {
             return self.show_toast("Wait for the checkout to finish".into(), cx);
         };
-        let prompt = agent::describe::description_prompt(
-            &session.plan_request(),
-            &d.body,
-            &crate::settings::review_style().instructions,
-        );
+        let (style, rules) = crate::settings::desc_style();
+        let prompt =
+            agent::describe::description_prompt(&session.plan_request(), &d.body, style, &rules);
         let cwd = session.repo.clone();
         if matches!(self.nav.screen, Screen::Workspace { .. }) {
             self.nav.read_description();
@@ -1416,8 +1479,12 @@ impl AppView {
             writing: true,
             saving: false,
             error: None,
+            write: false,
+            text: String::new(),
+            born: Vec::new(),
         });
         self.fill_desc = Some(String::new());
+        self.desc_scroll.set_offset(gpui::point(px(0.), px(0.)));
         let text: Arc<Mutex<String>> = Arc::default();
         let done: Arc<Mutex<Option<Result<String, String>>>> = Arc::default();
         let (tx, fin, cancel) = (text.clone(), done.clone(), self.desc_cancel.clone());
@@ -1465,9 +1532,16 @@ impl AppView {
                     };
                     let result = done.lock().ok().and_then(|mut d| d.take());
                     let now = text.lock().map(|t| t.clone()).unwrap_or_default();
+                    // The stream renders as markdown, block by block; the
+                    // page follows it down unless you scrolled up (T-115).
                     if now.len() != shown || result.is_some() {
                         shown = now.len();
-                        view.fill_desc = Some(agent::describe::clean(&now));
+                        draft.show(agent::describe::clean(&now), Instant::now());
+                        let s = &view.desc_scroll;
+                        let left = f32::from(s.max_offset().y) + f32::from(s.offset().y);
+                        if left < 200. {
+                            s.scroll_to_bottom();
+                        }
                     }
                     // Also keeps the "writing…" shimmer moving.
                     cx.notify();
@@ -1480,10 +1554,7 @@ impl AppView {
                         Ok(_) if now.trim().is_empty() => {
                             draft.error = Some(format!("{} wrote nothing", agent_name()));
                         }
-                        Ok(_) => {
-                            view.composing = Some(Field::Description);
-                            view.focus_field = Some(Some(Field::Description));
-                        }
+                        Ok(_) => view.fill_desc = Some(draft.text.clone()),
                     }
                     cx.notify();
                     true
@@ -1494,6 +1565,31 @@ impl AppView {
             }
         })
         .detach();
+    }
+
+    /// The draft's Write tab: the editor, focused.
+    fn desc_to_write(&mut self) {
+        if let Some(d) = self.desc_draft.as_mut() {
+            d.write = true;
+            self.composing = Some(Field::Description);
+            self.focus_field = Some(Some(Field::Description));
+        }
+    }
+
+    /// The draft's Preview tab: what you wrote, rendered.
+    fn desc_to_preview(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .desc_field
+            .as_ref()
+            .map(|f| f.read(cx).value().to_string())
+            .unwrap_or_default();
+        if let Some(d) = self.desc_draft.as_mut() {
+            d.write = false;
+            d.born.clear();
+            d.show(text, Instant::now());
+        }
+        self.composing = None;
+        self.focus_field = Some(None);
     }
 
     /// esc on the description page: drop the draft (and stop the agent).
@@ -1880,6 +1976,15 @@ impl AppView {
         let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
             return;
         };
+        // Dev: a long made-up conversation instead of GitHub's (T-115).
+        if let Some(n) = std::env::var("REVIEW_MOCK_COMMENTS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+        {
+            self.conversation = Some((pr, crate::timeline::mock(n)));
+            self.conversation_error = None;
+            return;
+        }
         if self.conversation.as_ref().is_none_or(|(p, _)| *p != pr) {
             self.conversation = JsonCache::new(JsonCache::default_dir())
                 .load::<Vec<git::Entry>>(&git::conversation_key(&pr))
@@ -2830,6 +2935,11 @@ impl AppView {
         self.follow = true;
     }
 
+    /// The full sidebar, not the rail: wanted (⌘B) and room for it.
+    fn sidebar_shown(&self) -> bool {
+        self.sidebar && !self.narrow
+    }
+
     fn go_step(&mut self, d: isize) {
         let before = self.nav.step;
         self.nav.go_step(d);
@@ -3278,7 +3388,7 @@ impl AppView {
                         "no changes to review".to_string()
                     } else {
                         format!(
-                            "{} · {} hunks in {} files",
+                            "{} · {} changes in {} files",
                             l.repo_name,
                             l.hunks.len(),
                             l.steps.len()
@@ -3338,7 +3448,8 @@ impl AppView {
             .child(
                 div()
                     .id("queue-scroll")
-                    .w(px(806.))
+                    .w_full()
+                    .max_w(px(806.))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -3460,7 +3571,8 @@ impl AppView {
             .pt(px(42.))
             .child(
                 self.card()
-                    .w(px(840.))
+                    .w_full()
+                    .max_w(px(840.))
                     .flex_1()
                     .min_h_0()
                     .rounded_b(px(0.))
@@ -3501,7 +3613,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .text_color(rgb(t.colors.faint))
-                                        .child(format!("{} hunks", st.hunks.len())),
+                                        .child(format!("{} changes", st.hunks.len())),
                                 )
                         }),
                     )),
@@ -3616,32 +3728,94 @@ impl AppView {
         )
     }
 
-    /// The draft of your description, streaming in or being edited.
+    /// The draft of your description: Write (the editor) and Preview (the
+    /// rendered markdown, streaming in while the agent writes).
     fn render_draft(&self, pr: &PrRef) -> Option<gpui::Div> {
         let t = &self.theme;
         let draft = self.desc_draft.as_ref().filter(|d| d.pr == *pr)?;
         let agent = agent_name();
+        let now = Instant::now();
         let status = if draft.writing {
             div()
-                .opacity(shimmer(Instant::now()))
+                .opacity(shimmer(now))
                 .child(format!("{agent} is writing…"))
         } else if draft.saving {
             div().child("Saving on GitHub…")
         } else if let Some(e) = &draft.error {
             div().text_color(rgb(t.colors.deletion)).child(e.clone())
         } else {
-            div().child("Edit it, then save. Nothing is sent before that.")
+            div().child("Nothing is sent before you save.")
+        };
+        let tab = |id: &'static str, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .px(px(12.))
+                .py(px(4.))
+                .rounded(px(7.))
+                .cursor_pointer()
+                .text_size(px(14.))
+                .when(on, |d| {
+                    d.bg(rgba(t.colors.glass_hover))
+                        .text_color(rgb(t.colors.ink))
+                })
+                .when(!on, |d| d.text_color(rgb(t.colors.muted)))
+                .child(label)
+        };
+        let tabs = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(9.))
+            .bg(rgba(t.colors.glass_subtle))
+            .child(
+                tab("desc-write", "Write", draft.write)
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(DescWrite), cx)),
+            )
+            .child(
+                tab("desc-preview", "Preview", !draft.write)
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(DescPreview), cx)),
+            )
+            .child(
+                div()
+                    .pl(px(6.))
+                    .child(self.keycap(if draft.write { "esc" } else { "⇥" })),
+            );
+        let body = if draft.write {
+            div().children(
+                self.desc_field
+                    .as_ref()
+                    .map(|f| Textarea::new(f).text_size(px(15.))),
+            )
+        } else if draft.text.trim().is_empty() {
+            // Three soft bars while the first words are on their way.
+            div().flex().flex_col().gap(px(10.)).py(px(6.)).children(
+                [0.9, 0.75, 0.5].into_iter().map(|w| {
+                    div()
+                        .h(px(12.))
+                        .w(gpui::relative(w))
+                        .rounded(px(6.))
+                        .bg(rgba(t.colors.glass_hover))
+                        .opacity(0.4 + 0.6 * shimmer(now))
+                }),
+            )
+        } else {
+            let born = &draft.born;
+            self.render_markdown_with(&markdown::parse(&draft.text), |i| {
+                born.get(i)
+                    .map_or(1., |b| eased(*b, motion::dur::CONTENT, now))
+            })
         };
         Some(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(10.))
                         .child(components::agent_icon(t, &agent, 16.))
                         .child(
                             div()
@@ -3649,39 +3823,48 @@ impl AppView {
                                 .child("Draft of your description"),
                         )
                         .child(div().flex_1())
-                        .child(status.text_size(px(14.)).text_color(rgb(t.colors.muted))),
+                        .child(status.text_size(px(14.)).text_color(rgb(t.colors.muted)))
+                        .when(!draft.writing, |d| d.child(tabs)),
                 )
-                .when_some(self.desc_field.as_ref(), |d, f| {
-                    d.child(Textarea::new(f).text_size(px(15.)))
-                })
                 .child(
                     div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(10.))
-                        .child(
-                            components::button(
-                                t,
-                                "discard-desc",
-                                ButtonKind::Secondary,
-                                None,
-                                "Discard",
-                                Some("esc"),
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgba(t.colors.hairline))
+                        .when(!draft.write, |d| d.px(px(16.)).py(px(14.)))
+                        .min_h(px(120.))
+                        .child(body),
+                )
+                .when(!draft.writing, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(10.))
+                            .child(
+                                components::button(
+                                    t,
+                                    "discard-desc",
+                                    ButtonKind::Ghost,
+                                    None,
+                                    "Discard",
+                                    (!draft.write).then_some("esc"),
+                                )
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(DiscardDesc), cx)),
                             )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(DiscardDesc), cx)),
-                        )
-                        .child(
-                            components::button(
-                                t,
-                                "save-desc",
-                                ButtonKind::Primary,
-                                None,
-                                "Save to GitHub",
-                                Some("⌘↵"),
-                            )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(SaveDesc), cx)),
-                        ),
-                ),
+                            .child(
+                                components::button(
+                                    t,
+                                    "save-desc",
+                                    ButtonKind::Primary,
+                                    None,
+                                    "Save to GitHub",
+                                    Some("⌘↵"),
+                                )
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(SaveDesc), cx)),
+                            ),
+                    )
+                }),
         )
     }
 
@@ -3724,7 +3907,8 @@ impl AppView {
                 self.card()
                     .id("pr-description")
                     .track_scroll(&self.desc_scroll)
-                    .w(px(840.))
+                    .w_full()
+                    .max_w(px(840.))
                     .flex_1()
                     .min_h_0()
                     .rounded_b(px(0.))
@@ -3864,8 +4048,15 @@ impl AppView {
                             .text_size(px(16.))
                             .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
                             .map(|bar| match &self.prepare {
+                                // Only a plan still on its way is worth a
+                                // word here (T-115).
                                 Prepare::Ready(p, session) if p == pr => bar
-                                    .child(self.plan_status(session))
+                                    .when(
+                                        self.planning
+                                            .as_ref()
+                                            .is_some_and(|(k, _)| *k == session.key),
+                                        |bar| bar.child(self.plan_status(session)),
+                                    )
                                     .child(components::button(
                                         t,
                                         "start-review",
@@ -4094,6 +4285,16 @@ impl AppView {
     }
 
     fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
+        self.render_markdown_with(blocks, |_| 1.)
+    }
+
+    /// Markdown whose block `i` shows at `alpha(i)` (fading in from a
+    /// little below).
+    fn render_markdown_with(
+        &self,
+        blocks: &[markdown::Block],
+        alpha: impl Fn(usize) -> f32,
+    ) -> gpui::Div {
         use markdown::Block;
         let t = &self.theme;
         let styled = |runs: &[markdown::Run]| {
@@ -4223,15 +4424,21 @@ impl AppView {
         // Consecutive list items form one tight list.
         let mut groups: Vec<gpui::Div> = Vec::new();
         let mut list: Option<gpui::Div> = None;
-        for b in blocks {
+        for (i, b) in blocks.iter().enumerate() {
+            let a = alpha(i);
+            let el = if a < 1. {
+                block(b).relative().top(px(6. * (1. - a))).opacity(a)
+            } else {
+                block(b)
+            };
             if matches!(b, Block::Item { .. }) {
                 let l = list
                     .take()
                     .unwrap_or_else(|| div().flex().flex_col().gap(px(4.)));
-                list = Some(l.child(block(b)));
+                list = Some(l.child(el));
             } else {
                 groups.extend(list.take());
-                groups.push(block(b));
+                groups.push(el);
             }
         }
         groups.extend(list);
@@ -4502,10 +4709,6 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(components::section_label(
-                                t,
-                                &format!("{} steps", self.s.steps.len()),
-                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -4513,7 +4716,25 @@ impl AppView {
                                     .text_color(rgb(t.colors.muted))
                                     .child(prog.counter()),
                             )
-                            .child(div().text_color(rgb(t.colors.faint)).child("?")),
+                            // The way to every key (T-115: a bare "?" read as
+                            // a riddle).
+                            .child(
+                                div()
+                                    .id("keys-help")
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .cursor_pointer()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(t.colors.faint))
+                                    .hover(|d| d.text_color(rgb(t.colors.muted)))
+                                    .child("Keys")
+                                    .child(self.keycap("?"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.help = true;
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     // Overall progress under the steps header (C.1 item 6).
                     .child(
@@ -5106,15 +5327,98 @@ impl AppView {
             ),
             _ => (1., 1.),
         };
+        // Room above the first card for the floating header (last frame's
+        // height; a first guess before it was laid out).
+        let head_h = self
+            .head_spot
+            .get()
+            .map_or(130., |b| f32::from(b.size.height))
+            + 12.;
         div()
+            .relative()
             .flex()
             .flex_col()
-            .gap(px(12.))
             .size_full()
             .min_w_0()
             .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("diff")
+                            .track_scroll(&self.scroll)
+                            .flex_1()
+                            // Without this a flex child grows to its content and never scrolls.
+                            .min_h_0()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap(px(CARD_GAP))
+                            .pt(px(head_h))
+                            .children(cards),
+                    )
+                    .when_some(leaving, |d, (prev, alpha)| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .gap(px(CARD_GAP))
+                                .pt(px(head_h))
+                                .opacity(alpha)
+                                .children(self.step_cards(prev, None, 1., now)),
+                        )
+                    })
+                    .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
+                        d.child(
+                            div().absolute().bottom(px(16.)).right(px(16.)).child(
+                                components::glass_bar(t)
+                                    .relative()
+                                    .child(crate::transitions::probe(&self.pill_spot))
+                                    .id("ask-pill")
+                                    .cursor_pointer()
+                                    .py(px(6.))
+                                    .text_size(px(15.))
+                                    .child(components::agent_icon(t, &agent_name(), 18.))
+                                    .child(format!("Ask {}", agent_name()))
+                                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
+                            ),
+                        )
+                    })
+                    .when_some(self.bottom_pill(now), |d, pill| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(16.))
+                                .left_0()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .child(pill),
+                        )
+                    }),
+            )
+            // T-115: the step header floats over the diff, so cards slide
+            // under its rounded corners instead of being cut square.
+            .child(
                 self.card()
-                    .bg(rgba(t.colors.glass_strong))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .bg(rgba(t.colors.glass_strong | 0xff))
+                    .child(crate::transitions::probe(&self.head_spot))
                     .px(px(16.))
                     .py(px(12.))
                     .flex()
@@ -5215,72 +5519,6 @@ impl AppView {
                             }),
                     ),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("diff")
-                            .track_scroll(&self.scroll)
-                            .flex_1()
-                            // Without this a flex child grows to its content and never scrolls.
-                            .min_h_0()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(px(CARD_GAP))
-                            .children(cards),
-                    )
-                    .when_some(leaving, |d, (prev, alpha)| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .overflow_hidden()
-                                .flex()
-                                .flex_col()
-                                .gap(px(CARD_GAP))
-                                .opacity(alpha)
-                                .children(self.step_cards(prev, None, 1., now)),
-                        )
-                    })
-                    .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
-                        d.child(
-                            div().absolute().bottom(px(16.)).right(px(16.)).child(
-                                components::glass_bar(t)
-                                    .relative()
-                                    .child(crate::transitions::probe(&self.pill_spot))
-                                    .id("ask-pill")
-                                    .cursor_pointer()
-                                    .py(px(6.))
-                                    .text_size(px(15.))
-                                    .child(components::agent_icon(t, &agent_name(), 18.))
-                                    .child(format!("Ask {}", agent_name()))
-                                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
-                            ),
-                        )
-                    })
-                    .when_some(self.bottom_pill(now), |d, pill| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .bottom(px(16.))
-                                .left_0()
-                                .w_full()
-                                .flex()
-                                .justify_center()
-                                .child(pill),
-                        )
-                    }),
-            )
     }
 
     /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
@@ -5331,6 +5569,186 @@ impl AppView {
 
     /// The Conversation tab (T-062): the PR's comments and reviews, oldest
     /// first, and a reply composer at the bottom.
+    /// One timeline item of the Comments tab (T-115): a comment bubble, a
+    /// review event, or a thread of inline comments on one line.
+    fn timeline_item(&self, item: &crate::timeline::Item, now: i64) -> gpui::Div {
+        use crate::timeline::Item;
+        let t = &self.theme;
+        let when = |e: &git::Entry| {
+            div()
+                .text_size(px(13.))
+                .text_color(rgb(t.colors.faint))
+                .child(queue::relative_time(&e.created_at, now))
+        };
+        let body = |e: &git::Entry| {
+            div()
+                .min_w_0()
+                .child(self.render_markdown(&markdown::parse(&e.body)))
+        };
+        // The left column: a 32 px marker over the timeline's thread.
+        let marker = |inner: gpui::Div| {
+            div()
+                .flex_none()
+                .w(px(32.))
+                .flex()
+                .justify_center()
+                .child(inner)
+        };
+        let dot = |icon: Icon, color: u32| {
+            div()
+                .size(px(28.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(t.colors.surface))
+                .border_1()
+                .border_color(rgba(components::with_alpha(color, 0x66)))
+                .child(components::icon(icon, 14., color))
+        };
+        let bubble = || {
+            div()
+                .flex_1()
+                .min_w_0()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
+                .overflow_hidden()
+        };
+        let bubble_head = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(14.))
+                .py(px(7.))
+                .bg(rgba(t.colors.glass_hover))
+                .border_b_1()
+                .border_color(rgba(t.colors.hairline))
+                .text_size(px(14.))
+        };
+        let name = |who: &str| {
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(t.colors.ink))
+                .child(who.to_string())
+        };
+        let row = || div().flex().items_start().gap(px(12.));
+        match item {
+            Item::Comment(e) => row().child(marker(self.user_avatar(&e.author, 28.))).child(
+                bubble()
+                    .child(
+                        bubble_head()
+                            .child(name(&e.author))
+                            .child(div().text_color(rgb(t.colors.faint)).child("commented"))
+                            .child(div().flex_1())
+                            .child(when(e)),
+                    )
+                    .child(div().px(px(14.)).py(px(10.)).child(body(e))),
+            ),
+            Item::Review(e) => {
+                let state = match &e.kind {
+                    git::EntryKind::Review { state } => state.as_str(),
+                    _ => "",
+                };
+                let (icon, color, what) = match state {
+                    "APPROVED" => (Icon::Check, t.colors.success, "approved these changes"),
+                    "CHANGES_REQUESTED" => (Icon::X, t.colors.deletion, "requested changes"),
+                    "DISMISSED" => (Icon::Undo2, t.colors.faint, "had a review dismissed"),
+                    _ => (Icon::MessageSquare, t.colors.muted, "reviewed"),
+                };
+                row().child(marker(dot(icon, color))).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .h(px(28.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(14.))
+                                .child(self.user_avatar(&e.author, 18.))
+                                .child(name(&e.author))
+                                .child(div().text_color(rgb(color)).child(what))
+                                .child(when(e)),
+                        )
+                        .when(!e.body.trim().is_empty(), |d| {
+                            d.child(bubble().child(div().px(px(14.)).py(px(10.)).child(body(e))))
+                        }),
+                )
+            }
+            Item::Thread {
+                path,
+                line,
+                entries,
+            } => {
+                let place = match line {
+                    Some(l) => format!("{path}:{l}"),
+                    None => path.to_string(),
+                };
+                row()
+                    .child(marker(dot(Icon::MessageSquare, t.colors.brand)))
+                    .child(
+                        bubble()
+                            .child(
+                                bubble_head()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .font_family(diffview::mono())
+                                            .text_size(px(13.))
+                                            .text_color(rgb(t.colors.ink))
+                                            .child(place),
+                                    )
+                                    .when(line.is_none(), |d| {
+                                        d.child(components::badge(t, "Outdated"))
+                                    })
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(t.colors.faint))
+                                            .child(match entries.len() {
+                                                1 => "1 comment".to_string(),
+                                                n => format!("{n} comments"),
+                                            }),
+                                    ),
+                            )
+                            .children(entries.iter().enumerate().map(|(i, e)| {
+                                div()
+                                    .px(px(14.))
+                                    .py(px(10.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .when(i > 0, |d| {
+                                        d.border_t_1().border_color(rgba(t.colors.hairline))
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .text_size(px(14.))
+                                            .child(self.user_avatar(&e.author, 20.))
+                                            .child(name(&e.author))
+                                            .child(when(e)),
+                                    )
+                                    .child(body(e))
+                            })),
+                    )
+            }
+        }
+    }
+
     fn render_conversation(&self) -> gpui::Div {
         let t = &self.theme;
         let Some(detail) = &self.s.pr else {
@@ -5360,60 +5778,9 @@ impl AppView {
                     .text_color(rgb(t.colors.faint))
                     .child("No comments yet."),
             ],
-            Some(entries) => entries
-                .iter()
-                .map(|e| {
-                    let (what, color) = match &e.kind {
-                        git::EntryKind::Comment => ("commented".to_string(), t.colors.faint),
-                        git::EntryKind::Review { state } => match state.as_str() {
-                            "APPROVED" => ("approved".to_string(), t.colors.success),
-                            "CHANGES_REQUESTED" => {
-                                ("requested changes".to_string(), t.colors.deletion)
-                            }
-                            "DISMISSED" => ("review dismissed".to_string(), t.colors.faint),
-                            _ => ("reviewed".to_string(), t.colors.faint),
-                        },
-                        git::EntryKind::Inline { path, line } => (
-                            match line {
-                                Some(l) => format!("on {path}:{l}"),
-                                None => format!("on {path} (outdated)"),
-                            },
-                            t.colors.faint,
-                        ),
-                    };
-                    div()
-                        .flex()
-                        .gap(px(12.))
-                        .child(self.user_avatar(&e.author, 26.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap(px(8.))
-                                        .text_size(px(15.))
-                                        .child(
-                                            div()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child(e.author.clone()),
-                                        )
-                                        .child(div().text_color(rgb(color)).child(what))
-                                        .child(
-                                            div()
-                                                .text_color(rgb(t.colors.faint))
-                                                .child(queue::relative_time(&e.created_at, now)),
-                                        ),
-                                )
-                                .when(!e.body.trim().is_empty(), |d| {
-                                    d.child(self.render_markdown(&markdown::parse(&e.body)))
-                                }),
-                        )
-                })
+            Some(entries) => crate::timeline::timeline(entries)
+                .into_iter()
+                .map(|item| self.timeline_item(&item, now))
                 .collect(),
         };
         self.card()
@@ -5435,9 +5802,16 @@ impl AppView {
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Comments"),
                     )
+                    .when_some(entries.filter(|e| !e.is_empty()), |d, e| {
+                        d.child(components::badge(t, e.len().to_string()))
+                    })
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_color(rgb(t.colors.muted))
                             .child(format!("{} · {}", detail.pr.key(), detail.title)),
                     ),
@@ -5450,16 +5824,30 @@ impl AppView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(px(20.))
-                    .py(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(20.))
-                    .text_size(px(16.))
-                    .line_height(px(23.))
+                    .py(px(18.))
+                    .text_size(px(15.))
+                    .line_height(px(22.))
                     .when_some(self.conversation_error.clone(), |d, err| {
                         d.child(div().text_color(rgb(t.colors.deletion)).child(err))
                     })
-                    .children(list),
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .gap(px(18.))
+                            // The timeline's thread behind the avatars.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(14.))
+                                    .bottom(px(14.))
+                                    .left(px(15.))
+                                    .w(px(2.))
+                                    .bg(rgba(t.colors.hairline)),
+                            )
+                            .children(list),
+                    ),
             )
             .child(
                 div()
@@ -5628,7 +6016,7 @@ impl AppView {
                     .flex()
                     .gap(px(8.))
                     .child(chip(
-                        format!("{} of {} hunks good", p.approved, p.total),
+                        format!("{} of {} changes good", p.approved, p.total),
                         t.colors.muted,
                     ))
                     .when(held > 0, |d| {
@@ -5714,43 +6102,38 @@ impl AppView {
                         ),
                 )
             })
+            // T-115: one row — the way out to an agent and the writing hint
+            // on the left, the verdicts on the right.
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(16.))
+                    .gap(px(12.))
+                    .child(
+                        components::button(
+                            t,
+                            "copy-for-agent",
+                            ButtonKind::Ghost,
+                            Some(Icon::Bot),
+                            "Copy for an agent",
+                            Some("Y"),
+                        )
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
+                    )
                     .child(
                         div()
-                            .flex_1()
                             .text_size(px(14.))
                             .text_color(rgb(t.colors.muted))
-                            .child(
-                                "Or hand it to an agent: what you wrote, on the clipboard, to paste into a coding agent.",
-                            ),
+                            .child(if self.composing == Some(Field::Verdict) {
+                                self.hint("esc", "stop writing").into_any_element()
+                            } else {
+                                self.hint("↵", "write").into_any_element()
+                            }),
                     )
-                    .child(components::button(
-                        t,
-                        "copy-for-agent",
-                        ButtonKind::Secondary,
-                        None,
-                        "Copy for an agent",
-                        Some("Y"),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(14.))
-                    .text_size(px(14.))
-                    .text_color(rgb(t.colors.muted))
-                    .child(if self.composing == Some(Field::Verdict) {
-                        self.hint("esc", "stop writing").into_any_element()
-                    } else {
-                        self.hint("↵", "write").into_any_element()
-                    }),
-            )
-            .children(actions);
+                    .child(div().flex_1())
+                    .children(actions),
+            );
         // A scroll container in a flex column needs `min_h_0`, and its cards
         // must not shrink, or nothing overflows and nothing scrolls.
         div().size_full().flex().flex_col().child(
@@ -5776,7 +6159,7 @@ impl AppView {
                                 .line_height(px(40.))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .child(if p.is_complete() {
-                                    "All hunks reviewed".to_string()
+                                    "All changes reviewed".to_string()
                                 } else {
                                     p.headline_remaining()
                                 }),
@@ -5930,7 +6313,7 @@ impl AppView {
             .flex()
             .size_full()
             .map(|d| {
-                if self.sidebar {
+                if self.sidebar_shown() {
                     d.child(self.render_sidebar(tab, step, cx))
                 } else {
                     d.child(self.render_rail(step, cx))
@@ -6268,6 +6651,13 @@ impl AppView {
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
     fn tick_motion(&mut self, window: &mut Window) {
         let now = std::time::Instant::now();
+        if self.desc_draft.as_ref().is_some_and(|d| {
+            d.born
+                .iter()
+                .any(|b| now.duration_since(*b) < motion::dur::CONTENT)
+        }) {
+            window.request_animation_frame();
+        }
         if self
             .fx
             .composer_out
@@ -6344,7 +6734,8 @@ impl AppView {
             .child(
                 self.card()
                     .p(px(scale::PAGE_PADDING))
-                    .w(px(880.))
+                    .w_full()
+                    .max_w(px(880.))
                     .flex()
                     .flex_col()
                     .gap(px(scale::SECTION_GAP))
@@ -6505,6 +6896,8 @@ impl Render for AppView {
         // State only changes between frames: the cards are rebuilt once per frame.
         self.frame_cards.get_mut().clear();
         self.tick_motion(window);
+        // T-115: a narrow window shows the step rail instead of the sidebar.
+        self.narrow = window.viewport_size().width < px(NARROW_W);
         self.sync_reply(window, cx);
         let t = &self.theme;
         let now = Instant::now();
@@ -6534,7 +6927,9 @@ impl Render for AppView {
         if let Some(h) = self.fx.hero.as_mut()
             && h.start.is_none()
         {
-            if !self.sidebar || (waited_long && self.side_title_spot.get().is_none()) {
+            if !(self.sidebar && !self.narrow)
+                || (waited_long && self.side_title_spot.get().is_none())
+            {
                 self.fx.hero = None;
             } else if self.side_title_spot.get().is_some() {
                 h.start = Some(now);
@@ -6650,6 +7045,14 @@ impl Render for AppView {
                 this.save_description(cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &DescWrite, _w, cx| {
+                this.desc_to_write();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DescPreview, _w, cx| {
+                this.desc_to_preview(cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &DiscardDesc, _w, cx| {
                 this.discard_description();
                 cx.notify();
@@ -6659,6 +7062,9 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &SubmitRequestChanges, _w, cx| {
                 this.submit_review(git::Verdict::RequestChanges, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CopyForAgentBtn, _w, cx| {
+                this.dispatch(KeyAction::CopyForAgent, cx);
             }))
             .on_action(cx.listener(|this, _: &SubmitComment, _w, cx| {
                 this.submit_review(git::Verdict::Comment, cx)

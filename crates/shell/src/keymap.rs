@@ -257,13 +257,13 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::ExpandGapAlt, "Expand this gap"),
             (KeyAction::LoadFunction, "Load whole function"),
             (KeyAction::CollapseContext, "Collapse context"),
-            (KeyAction::ToggleFold, "Collapse / expand hunk"),
+            (KeyAction::ToggleFold, "Collapse / expand change"),
         ],
     ),
     (
         "Review",
         &[
-            (KeyAction::Approve, "Approve hunk"),
+            (KeyAction::Approve, "Approve change"),
             (KeyAction::UndoApprove, "Undo approval"),
             (KeyAction::Comment, "Comment on line"),
             (KeyAction::NoteComment, "Turn the note into a comment"),
@@ -867,13 +867,13 @@ mod tests {
                     ("\\", "Expand this gap"),
                     ("{", "Load whole function"),
                     ("zc", "Collapse context"),
-                    ("space", "Collapse / expand hunk"),
+                    ("space", "Collapse / expand change"),
                 ],
             ),
             (
                 "Review",
                 &[
-                    ("L", "Approve hunk"),
+                    ("L", "Approve change"),
                     ("U", "Undo approval"),
                     ("M", "Comment on line"),
                     ("⇧M", "Turn the note into a comment"),

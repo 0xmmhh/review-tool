@@ -688,7 +688,7 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 .text_color(rgb(t.colors.muted))
                 .child(match only {
                     Some(s) => s.scope.clone(),
-                    None => format!("{} hunks", card.hunks.len()),
+                    None => format!("{} changes", card.hunks.len()),
                 }),
         )
         .when_some(category, |d, cat| {
@@ -758,15 +758,29 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
         .flex()
         .flex_col()
         .when(before > 0., |d| d.child(div().flex_none().h(px(before))))
-        .children(card.rows[shown].iter().map(|row| match row {
-            Row::Gap { .. } => gap_row(t, row, cursor_hunk),
-            Row::Scope { row, .. } => scope_row(t, row),
-            Row::Line { .. } => line_row(t, cx, row),
-            Row::Split { .. } => split_row(t, cx, row),
-            Row::Composer { .. } => composer_row(t, cx),
-            Row::Draft { text, .. } => draft_row(t, text),
-            Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
-        }))
+        .children({
+            // The card's last row follows its rounded corners: GPUI clips
+            // to a plain rectangle, so a square row background would poke
+            // out past the border (T-115).
+            let last = (after <= 0.).then(|| shown.end.saturating_sub(1));
+            let start = shown.start;
+            card.rows[shown].iter().enumerate().map(move |(i, row)| {
+                let el = match row {
+                    Row::Gap { .. } => gap_row(t, row, cursor_hunk),
+                    Row::Scope { row, .. } => scope_row(t, row),
+                    Row::Line { .. } => line_row(t, cx, row),
+                    Row::Split { .. } => split_row(t, cx, row),
+                    Row::Composer { .. } => composer_row(t, cx),
+                    Row::Draft { text, .. } => draft_row(t, text),
+                    Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
+                };
+                if Some(start + i) == last {
+                    el.rounded_b(px(scale::RADIUS_2XL - 1.)).overflow_hidden()
+                } else {
+                    el
+                }
+            })
+        })
         .when(after > 0., |d| d.child(div().flex_none().h(px(after))));
     match only.and_then(|s| s.body) {
         Some(f) => shell.child(
