@@ -27,6 +27,8 @@ pub struct Session {
     categories: HashMap<usize, String>,
     /// The agent's inline notes (shown by T-072).
     pub notes: Vec<agent::Note>,
+    /// The agent's intro to the PR (T-114); empty without one.
+    pub summary: String,
     pub repo: PathBuf,
     pub repo_name: String,
     pub branch: String,
@@ -253,6 +255,7 @@ impl Session {
             planned_by_agent: false,
             categories: HashMap::new(),
             notes: Vec::new(),
+            summary: String::new(),
             files: Default::default(),
             parsed: Default::default(),
             old_parsed: Default::default(),
@@ -360,6 +363,7 @@ impl Session {
             })
             .collect();
         self.notes = plan.notes.clone();
+        self.summary = plan.summary.clone();
         self.planned_by_agent = by_agent;
     }
 
