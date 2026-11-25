@@ -194,6 +194,10 @@ pub struct AppView {
     clear_ask: bool,
     ask_agent: AskAgent,
     ask_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
+    desc_draft: Option<DescDraft>,
+    desc_field: Option<gpui::Entity<TextareaState>>,
+    fill_desc: Option<String>,
+    desc_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
     ask_scroll: ScrollHandle,
     /// The PR description page (j/k scroll it).
     desc_scroll: ScrollHandle,
@@ -287,6 +291,17 @@ enum Field {
     Ask,
     /// The agent command in the settings panel (T-090).
     Agent,
+    /// The author's description draft (T-114).
+    Description,
+}
+
+/// The agent's draft of your own PR's description, being written or edited
+/// (T-114). Nothing reaches GitHub until ⌘↵.
+struct DescDraft {
+    pr: PrRef,
+    writing: bool,
+    saving: bool,
+    error: Option<String>,
 }
 
 // Tab and shift-tab: gpui-component's Root binds them to focus cycling, so
@@ -297,6 +312,7 @@ pub const KEY_CONTEXT: &str = "ReviewApp";
 
 // The Ask panel's buttons (T-073).
 gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk]);
+gpui::actions!(describe, [DraftDesc, SaveDesc, DiscardDesc]);
 
 /// The question agent of the review: (session key, client, ACP session).
 type AskAgent = Arc<Mutex<Option<(String, Arc<agent::acp::AcpClient>, String)>>>;
@@ -359,6 +375,8 @@ struct Fx {
     step_change: Option<(usize, Instant)>,
     /// M10: the comment composer opening.
     composer_in: Option<Instant>,
+    /// M10 backwards: the composer folding away after esc / Cancel (T-114).
+    composer_out: Option<Instant>,
     /// M11: the VISUAL LINE pill appearing.
     visual_in: Option<Instant>,
     /// M12: the sidebar tab highlight leaving this tab; the Verdict's first
@@ -486,6 +504,7 @@ impl Fx {
         self.focus.is_some()
             || tools_moving
             || self.composer_in.is_some()
+            || self.composer_out.is_some()
             || self.visual_in.is_some()
             || self.verdict_in.is_some()
             || self.tab_change.is_some()
@@ -588,6 +607,10 @@ impl AppView {
             clear_ask: false,
             ask_agent: Arc::default(),
             ask_cancel: Arc::default(),
+            desc_draft: None,
+            desc_field: None,
+            fill_desc: None,
+            desc_cancel: Arc::default(),
             ask_scroll: ScrollHandle::new(),
             desc_scroll: ScrollHandle::new(),
             seen_sig: None,
@@ -896,6 +919,10 @@ impl AppView {
             self.open_settings(cx);
             return cx.notify();
         }
+        if action == KeyAction::DraftDescription {
+            self.draft_description(cx);
+            return cx.notify();
+        }
         // `o`: the selected (queue) or open PR in the browser.
         if action == KeyAction::OpenOnGithub {
             let target = match self.nav.screen {
@@ -931,6 +958,12 @@ impl AppView {
                 _ => {}
             },
             Screen::Description { .. } => match action {
+                // With a draft: ↵ edits it, esc throws it away.
+                KeyAction::Confirm if self.desc_draft.as_ref().is_some_and(|d| !d.writing) => {
+                    self.composing = Some(Field::Description);
+                    self.focus_field = Some(Some(Field::Description));
+                }
+                KeyAction::Cancel if self.desc_draft.is_some() => self.discard_description(),
                 KeyAction::Confirm => self.confirm_description(),
                 KeyAction::MoveDown
                 | KeyAction::MoveUp
@@ -942,7 +975,9 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel {
+                if action == KeyAction::Cancel && self.composing == Some(Field::Comment) {
+                    self.cancel_composer();
+                } else if action == KeyAction::Cancel {
                     self.composing = None;
                     self.focus_field = Some(None);
                 }
@@ -1124,6 +1159,7 @@ impl AppView {
                 Some(Field::Comment) => self.add_to_review(cx),
                 Some(Field::Ask) => self.submit_ask(cx),
                 Some(Field::Agent) => self.save_agent_cmd(cx),
+                Some(Field::Description) => self.save_description(cx),
                 // The primary verdict: approve, or comment on your own PR.
                 Some(Field::Verdict) => {
                     let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
@@ -1138,10 +1174,8 @@ impl AppView {
                 }
                 None => return false,
             },
+            "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
             "escape" => {
-                if self.composing == Some(Field::Comment) {
-                    self.composer_at = None;
-                }
                 self.composing = None;
                 self.focus_field = Some(None);
             }
@@ -1332,6 +1366,198 @@ impl AppView {
         cx.notify();
     }
 
+    /// `gd`: the agent drafts the description of your own PR (T-114). The
+    /// draft streams into an editor on the description page; ⌘↵ saves it.
+    fn draft_description(&mut self, cx: &mut Context<Self>) {
+        let pr = match &self.open {
+            Some(Target::Pr(p)) => p.clone(),
+            _ => {
+                return self.show_toast(
+                    "Only a GitHub pull request has a description to write".into(),
+                    cx,
+                );
+            }
+        };
+        let Some(d) = self.detail.as_ref().filter(|d| d.pr == pr) else {
+            return self.show_toast("Wait for the pull request to load".into(), cx);
+        };
+        if !d.viewer_is_author {
+            let msg = format!(
+                "Only the author can rewrite the description (this PR is by {})",
+                d.author
+            );
+            return self.show_toast(msg, cx);
+        }
+        if self.desc_draft.as_ref().is_some_and(|d| d.writing) {
+            return;
+        }
+        let session = if self.s.pr.as_ref().is_some_and(|x| x.pr == pr) {
+            Some(&self.s)
+        } else {
+            match &self.prepare {
+                Prepare::Ready(p, s) if *p == pr => Some(&**s),
+                _ => None,
+            }
+        };
+        let Some(session) = session else {
+            return self.show_toast("Wait for the checkout to finish".into(), cx);
+        };
+        let prompt = agent::describe::description_prompt(
+            &session.plan_request(),
+            &d.body,
+            &crate::settings::review_style().instructions,
+        );
+        let cwd = session.repo.clone();
+        if matches!(self.nav.screen, Screen::Workspace { .. }) {
+            self.nav.read_description();
+        }
+        self.desc_draft = Some(DescDraft {
+            pr: pr.clone(),
+            writing: true,
+            saving: false,
+            error: None,
+        });
+        self.fill_desc = Some(String::new());
+        let text: Arc<Mutex<String>> = Arc::default();
+        let done: Arc<Mutex<Option<Result<String, String>>>> = Arc::default();
+        let (tx, fin, cancel) = (text.clone(), done.clone(), self.desc_cancel.clone());
+        std::thread::spawn(move || {
+            let run = || -> Result<String, String> {
+                let client =
+                    agent::acp::AcpClient::spawn(&crate::settings::agent_cmd(), &cwd, login_path())
+                        .map_err(|e| e.0)?;
+                let session = client.new_session(&cwd).map_err(|e| e.0)?;
+                if let Ok(mut c) = cancel.lock() {
+                    *c = Some(client.canceller(&session));
+                }
+                client
+                    .prompt(&session, &prompt, |u| {
+                        let Ok(mut s) = tx.lock() else {
+                            return;
+                        };
+                        match u {
+                            agent::acp::Update::Text(t) => s.push_str(&t),
+                            // Text before a tool call is the agent narrating
+                            // ("drafting your description…"), not the draft.
+                            agent::acp::Update::Tool { .. } => s.clear(),
+                            _ => {}
+                        }
+                    })
+                    .map_err(|e| e.0)
+            };
+            let result = run();
+            if let Ok(mut d) = fin.lock() {
+                *d = Some(result);
+            }
+        });
+        // Show the draft as it streams in, 10 times a second.
+        cx.spawn(async move |this, cx| {
+            let mut shown = 0;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let stop = this.update(cx, |view, cx| {
+                    // Thrown away (esc) or replaced by a newer draft.
+                    let Some(draft) = view.desc_draft.as_mut().filter(|d| d.pr == pr && d.writing)
+                    else {
+                        return true;
+                    };
+                    let result = done.lock().ok().and_then(|mut d| d.take());
+                    let now = text.lock().map(|t| t.clone()).unwrap_or_default();
+                    if now.len() != shown || result.is_some() {
+                        shown = now.len();
+                        view.fill_desc = Some(agent::describe::clean(&now));
+                    }
+                    // Also keeps the "writing…" shimmer moving.
+                    cx.notify();
+                    let Some(result) = result else {
+                        return false;
+                    };
+                    draft.writing = false;
+                    match result {
+                        Err(e) => draft.error = Some(e),
+                        Ok(_) if now.trim().is_empty() => {
+                            draft.error = Some(format!("{} wrote nothing", agent_name()));
+                        }
+                        Ok(_) => {
+                            view.composing = Some(Field::Description);
+                            view.focus_field = Some(Some(Field::Description));
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if stop.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// esc on the description page: drop the draft (and stop the agent).
+    fn discard_description(&mut self) {
+        if let Some(c) = self.desc_cancel.lock().ok().and_then(|mut c| c.take()) {
+            c.cancel();
+        }
+        self.desc_draft = None;
+        if self.composing == Some(Field::Description) {
+            self.composing = None;
+            self.focus_field = Some(None);
+        }
+    }
+
+    /// ⌘↵ in the draft: replace the PR's description on GitHub.
+    fn save_description(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.desc_draft.as_mut().filter(|d| !d.writing && !d.saving) else {
+            return;
+        };
+        let body = self
+            .desc_field
+            .as_ref()
+            .map(|f| f.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        if body.is_empty() {
+            draft.error = Some("The description is empty".into());
+            return;
+        }
+        draft.saving = true;
+        draft.error = None;
+        let pr = draft.pr.clone();
+        let (job_pr, job_body) = (pr.clone(), body.clone());
+        let job = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).update_pr_body(&job_pr, &job_body) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(()) => {
+                        for d in [view.detail.as_mut(), view.s.pr.as_mut()]
+                            .into_iter()
+                            .flatten()
+                        {
+                            if d.pr == pr {
+                                d.body = body.clone();
+                            }
+                        }
+                        view.discard_description();
+                        view.show_toast("Saved the description on GitHub".into(), cx);
+                    }
+                    Err(e) => {
+                        if let Some(d) = view.desc_draft.as_mut() {
+                            d.saving = false;
+                            d.error = Some(format!("Could not save: {e}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// "✕ Stop": cancel the running answer.
     fn stop_ask(&mut self) {
         if let Some(c) = self.ask_cancel.lock().ok().and_then(|c| c.clone()) {
@@ -1433,6 +1659,7 @@ impl AppView {
             return;
         }
         self.composer_at = Some((self.nav.step, self.hunk_cur, self.line_cur));
+        self.fx.composer_out = None;
         self.fx.composer_in = Some(Instant::now());
         self.clear_comment = true;
         self.composing = Some(Field::Comment);
@@ -1453,7 +1680,20 @@ impl AppView {
         Some((k, line, text))
     }
 
+    /// esc / Cancel: the composer folds away the way it opened (T-114);
+    /// `tick_motion` drops it once the fold is over.
+    fn cancel_composer(&mut self) {
+        if self.composer_at.is_none() {
+            return;
+        }
+        self.composing = None;
+        self.focus_field = Some(None);
+        self.fx.composer_in = None;
+        self.fx.composer_out = Some(Instant::now());
+    }
+
     fn close_composer(&mut self) {
+        self.fx.composer_out = None;
         self.composer_at = None;
         self.clear_comment = true;
         self.composing = None;
@@ -1765,6 +2005,18 @@ impl AppView {
         {
             a.update(cx, |r, cx| r.set_value(text, window, cx));
         }
+        if self.desc_field.is_none() {
+            self.desc_field = Some(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(8, 28)
+                    .placeholder("The description of your pull request")
+            }));
+        }
+        if let Some(f) = self.desc_field.clone()
+            && let Some(text) = self.fill_desc.take()
+        {
+            f.update(cx, |r, cx| r.set_value(text, window, cx));
+        }
         if self.comment_field.is_none() {
             self.comment_field = Some(cx.new(|cx| {
                 TextareaState::new(window, cx).placeholder("Leave a comment on this line")
@@ -2003,6 +2255,7 @@ impl AppView {
             Field::Comment => self.comment_field.as_ref(),
             Field::Ask => self.ask_field.as_ref(),
             Field::Agent => self.agent_field.as_ref(),
+            Field::Description => self.desc_field.as_ref(),
         }
     }
 
@@ -3284,6 +3537,154 @@ impl AppView {
 
     /// PR description (v1-02) for a GitHub PR: meta, title, the rendered
     /// markdown body in one tall glass sheet, and the floating start bar.
+    /// The agent's intro to the PR, from its plan (T-114).
+    fn summary_of(&self, pr: &PrRef) -> Option<&str> {
+        let session = if self.s.pr.as_ref().is_some_and(|d| d.pr == *pr) {
+            &self.s
+        } else {
+            match &self.prepare {
+                Prepare::Ready(p, s) if p == pr => &**s,
+                _ => return None,
+            }
+        };
+        Some(session.summary.as_str()).filter(|s| !s.is_empty())
+    }
+
+    /// "Summary by omp" over the author's description; for your own PR,
+    /// the way to have the agent draft one (`gd`).
+    fn render_summary(&self, pr: &PrRef) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let own = self
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.pr == *pr && d.viewer_is_author);
+        let summary = self.summary_of(pr);
+        if summary.is_none() && (!own || self.desc_draft.is_some()) {
+            return None;
+        }
+        let agent = agent_name();
+        let draft_hint = (own && self.desc_draft.is_none()).then(|| {
+            div()
+                .id("draft-desc")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .text_size(px(15.))
+                .text_color(rgb(t.colors.brand))
+                .child(components::icon(Icon::Sparkles, 15., t.colors.brand))
+                .child(format!("Draft the description with {agent}"))
+                .child(self.keycap("gd"))
+                .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .when_some(summary, |d, text| {
+                    d.child(
+                        div()
+                            .rounded(px(10.))
+                            .bg(rgba(t.colors.glass_subtle))
+                            .border_1()
+                            .border_color(rgba(t.colors.hairline))
+                            .px(px(14.))
+                            .py(px(10.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(t.colors.faint))
+                                    .child(components::agent_icon(t, &agent, 14.))
+                                    .child(format!("Summary by {agent}")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .line_height(px(23.))
+                                    .child(text.to_string()),
+                            ),
+                    )
+                })
+                .children(draft_hint),
+        )
+    }
+
+    /// The draft of your description, streaming in or being edited.
+    fn render_draft(&self, pr: &PrRef) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let draft = self.desc_draft.as_ref().filter(|d| d.pr == *pr)?;
+        let agent = agent_name();
+        let status = if draft.writing {
+            div()
+                .opacity(shimmer(Instant::now()))
+                .child(format!("{agent} is writing…"))
+        } else if draft.saving {
+            div().child("Saving on GitHub…")
+        } else if let Some(e) = &draft.error {
+            div().text_color(rgb(t.colors.deletion)).child(e.clone())
+        } else {
+            div().child("Edit it, then save. Nothing is sent before that.")
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(components::agent_icon(t, &agent, 16.))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Draft of your description"),
+                        )
+                        .child(div().flex_1())
+                        .child(status.text_size(px(14.)).text_color(rgb(t.colors.muted))),
+                )
+                .when_some(self.desc_field.as_ref(), |d, f| {
+                    d.child(Textarea::new(f).text_size(px(15.)))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(10.))
+                        .child(
+                            components::button(
+                                t,
+                                "discard-desc",
+                                ButtonKind::Secondary,
+                                None,
+                                "Discard",
+                                Some("esc"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(DiscardDesc), cx)),
+                        )
+                        .child(
+                            components::button(
+                                t,
+                                "save-desc",
+                                ButtonKind::Primary,
+                                None,
+                                "Save to GitHub",
+                                Some("⌘↵"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(SaveDesc), cx)),
+                        ),
+                ),
+        )
+    }
+
     fn render_pr_description(&self, pr: &PrRef) -> gpui::Div {
         let t = &self.theme;
         let now = std::time::SystemTime::now()
@@ -3440,7 +3841,11 @@ impl AppView {
                             }),
                     )
                     .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
-                    .child(body),
+                    .children(self.render_summary(pr))
+                    .child(match self.render_draft(pr) {
+                        Some(draft) => draft,
+                        None => body,
+                    }),
             )
             .child(
                 div()
@@ -4254,6 +4659,37 @@ impl AppView {
             )
     }
 
+    /// The agent's intro in the sidebar card, when it wrote one (T-114).
+    fn sidebar_summary(&self) -> Option<gpui::Div> {
+        let t = &self.theme;
+        if self.s.summary.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.colors.faint))
+                        .child(components::agent_icon(t, &agent_name(), 12.))
+                        .child(format!("Summary by {}", agent_name())),
+                )
+                .child(
+                    div()
+                        .line_height(px(21.))
+                        .line_clamp(4)
+                        .text_ellipsis()
+                        .child(self.s.summary.clone()),
+                ),
+        )
+    }
+
     /// Top of the sidebar (v1-03): PR meta, title and description excerpt;
     /// for a local review the repo, branch and diff target.
     fn sidebar_intro(&self) -> [gpui::Div; 3] {
@@ -4331,7 +4767,9 @@ impl AppView {
                             .child(d.author.clone()),
                     ),
                     title(d.title.clone()),
-                    card(if excerpt.is_empty() {
+                    card(if let Some(summary) = self.sidebar_summary() {
+                        summary
+                    } else if excerpt.is_empty() {
                         div()
                             .text_color(rgb(t.colors.faint))
                             .child("No description provided.")
@@ -4352,11 +4790,13 @@ impl AppView {
                 )
                 .child(pill("Local", t.colors.success)),
                 title(self.s.branch.clone()),
-                card(div().child(format!(
-                    "{} · {}",
-                    home_relative(&self.s.repo),
-                    self.s.target
-                ))),
+                card(self.sidebar_summary().unwrap_or_else(|| {
+                    div().child(format!(
+                        "{} · {}",
+                        home_relative(&self.s.repo),
+                        self.s.target
+                    ))
+                })),
             ],
         }
     }
@@ -4538,10 +4978,11 @@ impl AppView {
             composer: self.comment_field.as_ref(),
             agent: &agent,
             on_note: self.note_handler.clone(),
-            composer_open: self
-                .fx
-                .composer_in
-                .map_or(1., |s| eased(s, motion::dur::CONTENT, now)),
+            composer_open: match (self.fx.composer_in, self.fx.composer_out) {
+                (_, Some(s)) => 1. - eased(s, motion::dur::CONTENT, now),
+                (Some(s), _) => eased(s, motion::dur::CONTENT, now),
+                _ => 1.,
+            },
         };
         let cards = self.card_models(step);
         // Only the rows near the viewport are built (T-092): the current
@@ -5827,6 +6268,13 @@ impl AppView {
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
     fn tick_motion(&mut self, window: &mut Window) {
         let now = std::time::Instant::now();
+        if self
+            .fx
+            .composer_out
+            .is_some_and(|s| now.duration_since(s) >= motion::dur::CONTENT)
+        {
+            self.close_composer();
+        }
         if self.follow {
             self.follow = false;
             if let Some(line_top) = self.cursor_line_top() {
@@ -6162,12 +6610,18 @@ impl Render for AppView {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // Typing goes to the field whenever it has focus, also after
                 // a mouse click into it (keymap `Insert` mode then).
-                this.composing = [Field::Reply, Field::Verdict, Field::Comment, Field::Ask]
-                    .into_iter()
-                    .find(|&f| {
-                        this.field(f)
-                            .is_some_and(|r| r.focus_handle(cx).is_focused(window))
-                    });
+                this.composing = [
+                    Field::Reply,
+                    Field::Verdict,
+                    Field::Comment,
+                    Field::Ask,
+                    Field::Description,
+                ]
+                .into_iter()
+                .find(|&f| {
+                    this.field(f)
+                        .is_some_and(|r| r.focus_handle(cx).is_focused(window))
+                });
                 if this.composing.is_some() && this.composer_key(ev, cx) {
                     cx.stop_propagation();
                 }
@@ -6179,7 +6633,7 @@ impl Render for AppView {
             )
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
-                this.close_composer();
+                this.cancel_composer();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
@@ -6188,6 +6642,18 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &SubmitAsk, _w, cx| this.submit_ask(cx)))
             .on_action(cx.listener(|this, _: &StopAsk, _w, _cx| this.stop_ask()))
+            .on_action(cx.listener(|this, _: &DraftDesc, _w, cx| {
+                this.draft_description(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SaveDesc, _w, cx| {
+                this.save_description(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DiscardDesc, _w, cx| {
+                this.discard_description();
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &SubmitApprove, _w, cx| {
                 this.submit_review(git::Verdict::Approve, cx)
             }))
