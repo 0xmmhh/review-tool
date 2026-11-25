@@ -87,6 +87,12 @@ const CARD_GAP: f32 = 12.;
 const SIDEBAR_WIDTH: f32 = 375.;
 /// Below this window width the sidebar gives way to the rail (T-115).
 const NARROW_W: f32 = 1000.;
+/// A pause longer than this does not count as time spent reviewing.
+const IDLE: Duration = Duration::from_secs(90);
+/// The diff column's least width beside the Ask panel before the sidebar
+/// folds to the rail, and before the panel lies over the diff (T-116).
+const MAIN_MIN_W: f32 = 560.;
+const MAIN_OVERLAY_W: f32 = 420.;
 use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -201,6 +207,16 @@ pub struct AppView {
     desc_draft: Option<DescDraft>,
     /// The window is narrower than [`NARROW_W`].
     narrow: bool,
+    /// The window's width (last frame).
+    win_w: f32,
+    /// Time spent on each review (session key), counted between keys and
+    /// clicks less than [`IDLE`] apart (T-116).
+    active: HashMap<String, Duration>,
+    last_input: Option<Instant>,
+    /// The review just sent for this PR: what the Submit tab shows then.
+    submitted: Option<Submitted>,
+    /// The queue is being fetched again (`r`) since then.
+    refreshing: Option<Instant>,
     desc_field: Option<gpui::Entity<TextareaState>>,
     fill_desc: Option<String>,
     desc_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
@@ -301,6 +317,25 @@ enum Field {
     Description,
 }
 
+/// A review sent to GitHub from this window (T-116).
+struct Submitted {
+    pr: PrRef,
+    /// GitHub's event: APPROVE, REQUEST_CHANGES or COMMENT.
+    event: String,
+    comments: usize,
+    notice: Option<String>,
+}
+
+/// "1 h 05 min", "12 min", "40 s".
+fn fmt_spent(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min", s / 60),
+        _ => format!("{} h {:02} min", s / 3600, s / 60 % 60),
+    }
+}
+
 /// The agent's draft of your own PR's description, being written or edited
 /// (T-114). Nothing reaches GitHub until ⌘↵.
 struct DescDraft {
@@ -351,7 +386,9 @@ gpui::actions!(
         SubmitApprove,
         SubmitRequestChanges,
         SubmitComment,
-        CopyForAgentBtn
+        CopyForAgentBtn,
+        OpenGithubBtn,
+        ReviewAgainBtn
     ]
 );
 
@@ -642,6 +679,11 @@ impl AppView {
             ask_cancel: Arc::default(),
             desc_draft: None,
             narrow: false,
+            win_w: 1280.,
+            active: HashMap::new(),
+            last_input: None,
+            submitted: None,
+            refreshing: None,
             desc_field: None,
             fill_desc: None,
             desc_cancel: Arc::default(),
@@ -883,7 +925,27 @@ impl AppView {
         self.started.elapsed().as_millis() as u64
     }
 
+    /// A key or click while reviewing: count the time since the last one.
+    fn note_activity(&mut self) {
+        let now = Instant::now();
+        if matches!(self.nav.screen, Screen::Workspace { .. })
+            && let Some(last) = self.last_input
+        {
+            let gap = now.duration_since(last);
+            if gap < IDLE {
+                *self.active.entry(self.s.key.clone()).or_default() += gap;
+            }
+        }
+        self.last_input = Some(now);
+    }
+
+    /// Time spent on the review open now.
+    fn active_time(&self) -> Duration {
+        self.active.get(&self.s.key).copied().unwrap_or_default()
+    }
+
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        self.note_activity();
         if std::env::var_os("REVIEW_PROFILE").is_some() {
             eprintln!(
                 "review: key {:?} char {:?} mode {:?}",
@@ -1081,6 +1143,21 @@ impl AppView {
     /// Keys of the Verdict tab: `j/k` scroll, `↵` writes the verdict,
     /// `Y` copies the review for an agent.
     fn verdict_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
+        let sent = self
+            .submitted
+            .as_ref()
+            .is_some_and(|x| self.s.pr.as_ref().is_some_and(|d| d.pr == x.pr));
+        match action {
+            KeyAction::BackToQueue if sent => {
+                self.go_to_queue(cx);
+                return true;
+            }
+            KeyAction::Confirm if sent => {
+                self.submitted = None;
+                return true;
+            }
+            _ => {}
+        }
         if matches!(action, KeyAction::GoTop | KeyAction::GoBottom) {
             scroll_by(&self.verdict_scroll, action);
             return true;
@@ -1893,6 +1970,7 @@ impl AppView {
         self.submitting = true;
         self.composing = None;
         self.focus_field = Some(None);
+        let sent_pr = d.pr.clone();
         let job = cx.background_executor().spawn(async move {
             GithubRest::new(SystemRunner).submit_review(
                 &d.pr,
@@ -1910,6 +1988,14 @@ impl AppView {
                     Ok(done) => {
                         view.s.clear_drafts();
                         view.clear_verdict = true;
+                        view.submitted = Some(Submitted {
+                            pr: sent_pr,
+                            event: done.event.clone(),
+                            comments: done.comment_count,
+                            notice: done.notice.clone(),
+                        });
+                        // It leaves "Waiting for you" on GitHub's side.
+                        view.refresh_queue(cx);
                         let mut m = format!(
                             "Review submitted: {} with {} comment{}",
                             done.event.to_lowercase().replace('_', " "),
@@ -2772,9 +2858,12 @@ impl AppView {
     /// Fetch the queue from GitHub on the background executor, then save it
     /// to the cache and show it. Failures keep whatever is on screen.
     fn refresh_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.github {
+        if !self.github || self.refreshing.is_some() {
             return;
         }
+        let started = Instant::now();
+        self.refreshing = Some(started);
+        cx.notify();
         if let QueueStatus::Failed(_) = self.queue.status {
             self.queue.status = QueueStatus::Loading;
         }
@@ -2783,12 +2872,28 @@ impl AppView {
             .spawn(async move { GithubRest::new(SystemRunner).queue() });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
+            // Long enough to be seen, even when GitHub is quick.
+            let shown = started.elapsed();
+            if shown < Duration::from_millis(600) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(600) - shown)
+                    .await;
+            }
             let _ = this.update(cx, |view, cx| {
+                view.refreshing = None;
                 match result {
                     Ok(items) => {
                         let _ = JsonCache::new(JsonCache::default_dir()).save(QUEUE_KEY, &items);
+                        let n = items.len();
                         view.queue.set_items(items);
                         view.queue.status = QueueStatus::Fresh;
+                        if matches!(view.nav.screen, Screen::Queue) {
+                            let msg = match n {
+                                1 => "Up to date · 1 pull request".to_string(),
+                                n => format!("Up to date · {n} pull requests"),
+                            };
+                            view.show_toast(msg, cx);
+                        }
                     }
                     Err(err) => view.queue.status = QueueStatus::Failed(err.to_string()),
                 }
@@ -2935,9 +3040,26 @@ impl AppView {
         self.follow = true;
     }
 
+    /// Room above a centred column `width` wide so it clears the window's
+    /// traffic lights when the window is too narrow to keep them beside it.
+    fn lights_inset(&self, width: f32) -> f32 {
+        if (self.win_w - width) / 2. < 90. {
+            34.
+        } else {
+            0.
+        }
+    }
+
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
     fn sidebar_shown(&self) -> bool {
-        self.sidebar && !self.narrow
+        let ask = self.ask_open || self.fx.ask_dock.is_some();
+        self.sidebar && !self.narrow && !(ask && self.win_w - SIDEBAR_WIDTH - ASK_W < MAIN_MIN_W)
+    }
+
+    /// The Ask panel lies over the diff: even beside the rail the diff
+    /// would be too narrow to read.
+    fn ask_overlays(&self) -> bool {
+        self.win_w - RAIL_W - ASK_W < MAIN_OVERLAY_W
     }
 
     fn go_step(&mut self, d: isize) {
@@ -3300,6 +3422,7 @@ impl AppView {
         // Translucent like the rest of the queue (it looked solid at 88%).
         let header = self
             .card()
+            .mt(px(self.lights_inset(806.)))
             .bg(rgba(t.colors.glass_surface))
             .shadow_lg()
             .px(px(20.))
@@ -3329,39 +3452,21 @@ impl AppView {
                             }),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(chrome::no_drag(
-                        components::button(
-                            t,
-                            "queue-settings",
-                            ButtonKind::Secondary,
-                            Some(Icon::Settings),
-                            "Settings",
-                            None,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_settings(cx);
-                            cx.notify();
-                        })),
-                    ))
-                    .when(self.github, |d| {
-                        d.child(chrome::no_drag(
-                            components::button(
-                                t,
-                                "queue-refresh",
-                                ButtonKind::Secondary,
-                                Some(Icon::RefreshCw),
-                                "Refresh",
-                                None,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
-                        ))
-                    }),
-            );
+            // T-116: the spinner while GitHub answers (settings and refresh
+            // live in the bottom bar now).
+            .when(self.refreshing.is_some(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(14.))
+                        .text_color(rgb(t.colors.muted))
+                        .opacity(shimmer(Instant::now()))
+                        .child(components::icon(Icon::RefreshCw, 15., t.colors.muted))
+                        .child("Refreshing…"),
+                )
+            });
         let rows = self.queue.rows().into_iter().map(|row| match &row {
             QueueRow::Section { section, count } => div()
                 .flex()
@@ -3466,9 +3571,25 @@ impl AppView {
                         .gap(px(16.))
                         .child(self.hint("J K", "move"))
                         .child(self.hint("↵", "review"))
-                        .when(self.queue.has_waiting(), |d| {
-                            d.child(self.hint("P", "review first"))
+                        .when(self.github, |d| {
+                            d.child(
+                                div()
+                                    .id("queue-refresh")
+                                    .cursor_pointer()
+                                    .child(self.hint("R", "refresh"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                            )
                         })
+                        .child(
+                            div()
+                                .id("queue-settings")
+                                .cursor_pointer()
+                                .child(self.hint("⌘,", "settings"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_settings(cx);
+                                    cx.notify();
+                                })),
+                        )
                         .child(self.hint("?", "all keys"))
                         .child(self.hint("Q", "quit")),
                 ),
@@ -5199,8 +5320,16 @@ impl AppView {
             composer: self.comment_field.as_ref(),
             agent: &agent,
             on_note: self.note_handler.clone(),
+            typing: self.composing.is_some(),
+            // Closing plays the opening backwards (T-116: `1 - eased`
+            // dropped fast first and felt abrupt).
             composer_open: match (self.fx.composer_in, self.fx.composer_out) {
-                (_, Some(s)) => 1. - eased(s, motion::dur::CONTENT, now),
+                (_, Some(s)) => {
+                    let t = (now.saturating_duration_since(s).as_secs_f32()
+                        / motion::dur::CONTENT.as_secs_f32())
+                    .clamp(0., 1.);
+                    motion::ease_out_quint(1. - t)
+                }
                 (Some(s), _) => eased(s, motion::dur::CONTENT, now),
                 _ => 1.,
             },
@@ -5722,6 +5851,9 @@ impl AppView {
                                             }),
                                     ),
                             )
+                            // T-116: the lines the thread is about, from the
+                            // PR's head, the commented one marked.
+                            .children(line.and_then(|l| self.thread_snippet(path, l)))
                             .children(entries.iter().enumerate().map(|(i, e)| {
                                 div()
                                     .px(px(14.))
@@ -5747,6 +5879,51 @@ impl AppView {
                     )
             }
         }
+    }
+
+    /// Up to three lines of `path` ending at `line`, for a comment thread.
+    fn thread_snippet(&self, path: &str, line: u32) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let file = self.s.file(path);
+        let l = line as usize;
+        if l == 0 || l > file.len() {
+            return None;
+        }
+        let from = l.saturating_sub(2).max(1);
+        Some(
+            div()
+                .py(px(6.))
+                .bg(rgba(t.colors.sunken))
+                .border_b_1()
+                .border_color(rgba(t.colors.hairline))
+                .font_family(diffview::mono())
+                .text_size(diffview::code_px())
+                .line_height(px(20.))
+                .children((from..=l).map(|n| {
+                    let here = n == l;
+                    div()
+                        .flex()
+                        .px(px(14.))
+                        .when(here, |d| {
+                            d.bg(rgba(components::with_alpha(t.colors.brand, 0x1c)))
+                        })
+                        .child(
+                            div()
+                                .w(px(40.))
+                                .flex_none()
+                                .text_color(rgb(if here { t.colors.brand } else { t.colors.faint }))
+                                .child(n.to_string()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(rgb(if here { t.colors.ink } else { t.colors.muted }))
+                                .child(file[n - 1].replace('\t', "    ")),
+                        )
+                })),
+        )
     }
 
     fn render_conversation(&self) -> gpui::Div {
@@ -5886,6 +6063,116 @@ impl AppView {
     /// The Verdict tab (T-081, v1-15/v1-16): hunks to go, what you went
     /// through (donut + Looks good / Read / Not seen), CI checks, and the
     /// verdict text with "Copy for an agent".
+    /// The Submit tab after the review went out (T-116): what was sent,
+    /// and where to go next.
+    fn render_sent(&self, x: &Submitted) -> gpui::Div {
+        let t = &self.theme;
+        let author = self
+            .s
+            .pr
+            .as_ref()
+            .map_or(String::new(), |d| d.author.clone());
+        let (icon, color, title) = match x.event.as_str() {
+            "APPROVE" => (
+                Icon::Check,
+                t.colors.success,
+                "You approved this pull request",
+            ),
+            "REQUEST_CHANGES" => (Icon::X, t.colors.deletion, "You requested changes"),
+            _ => (Icon::MessageSquare, t.colors.brand, "You commented"),
+        };
+        let with = match x.comments {
+            0 => String::new(),
+            1 => " with 1 line comment".to_string(),
+            n => format!(" with {n} line comments"),
+        };
+        self.card()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .size(px(44.))
+                            .flex_none()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(components::with_alpha(color, 0x26)))
+                            .child(components::icon(icon, 22., color)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(22.))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(format!("Sent{with}. GitHub lets {author} know.")),
+                            )
+                            .children(x.notice.as_ref().map(|n| {
+                                div()
+                                    .text_size(px(14.))
+                                    .text_color(rgb(t.colors.faint))
+                                    .child(n.clone())
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .child(
+                        components::button(
+                            t,
+                            "sent-queue",
+                            ButtonKind::Primary,
+                            Some(Icon::Inbox),
+                            "Back to the queue",
+                            Some("Q"),
+                        )
+                        .on_click(chrome::back_to_queue),
+                    )
+                    .child(
+                        components::button(
+                            t,
+                            "sent-github",
+                            ButtonKind::Secondary,
+                            Some(Icon::Github),
+                            "Open on GitHub",
+                            Some("O"),
+                        )
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenGithubBtn), cx)),
+                    )
+                    .child(
+                        components::button(
+                            t,
+                            "sent-again",
+                            ButtonKind::Ghost,
+                            None,
+                            "Write another review",
+                            Some("↵"),
+                        )
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
+                    ),
+            )
+    }
+
     fn render_verdict(&self) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
@@ -5943,22 +6230,12 @@ impl AppView {
                     ),
                 )
         };
-        let chip = |text: String, color: u32| {
-            div()
-                .px(px(8.))
-                .py(px(2.))
-                .rounded(px(6.))
-                .bg(rgba(components::with_alpha(color, 0x24)))
-                .text_size(px(14.))
-                .text_color(rgb(color))
-                .child(text)
-        };
         let subtitle = match &self.s.pr {
             Some(d) => format!("#{} · {}", d.pr.number, d.title),
             None => format!("{} · {}", self.s.branch, self.s.target),
         };
         let went_through = section()
-            .child(label("What you went through"))
+            .child(label("Your review"))
             .child(
                 div()
                     .flex()
@@ -6011,28 +6288,74 @@ impl AppView {
                             .child(row("Not seen", "to go", c.unseen_lines, t.colors.faint)),
                     ),
             )
-            .child(
+            // T-116: the reviewer's own numbers.
+            .child({
+                let tile = |value: String, what: &str, color: u32| {
+                    div()
+                        .flex_1()
+                        .min_w(px(110.))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(10.))
+                        .bg(rgba(t.colors.glass_subtle))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(color))
+                                .child(value),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.faint))
+                                .child(what.to_string()),
+                        )
+                };
+                let notes = self.s.notes.len();
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
-                    .child(chip(
-                        format!("{} of {} changes good", p.approved, p.total),
-                        t.colors.muted,
+                    .child(tile(
+                        fmt_spent(self.active_time()),
+                        "spent reviewing",
+                        t.colors.ink,
                     ))
-                    .when(held > 0, |d| {
-                        d.child(chip(
-                            format!("{held} comment{} in your review", plural(held)),
-                            t.colors.brand,
-                        ))
-                    })
-                    .when(!self.s.notes.is_empty(), |d| {
-                        let n = self.s.notes.len();
-                        d.child(chip(
-                            format!("{n} agent note{}", plural(n)),
+                    .child(tile(
+                        format!("{} / {}", p.approved, p.total),
+                        "changes approved",
+                        t.colors.success,
+                    ))
+                    .child(tile(
+                        held.to_string(),
+                        if held == 1 {
+                            "comment to send"
+                        } else {
+                            "comments to send"
+                        },
+                        t.colors.brand,
+                    ))
+                    .child(tile(
+                        c.unseen_lines.to_string(),
+                        "lines not seen yet",
+                        if c.unseen_lines > 0 {
+                            t.colors.note_fg
+                        } else {
+                            t.colors.faint
+                        },
+                    ))
+                    .when(notes > 0, |d| {
+                        d.child(tile(
+                            notes.to_string(),
+                            "agent notes open",
                             t.colors.note_fg,
                         ))
-                    }),
-            );
+                    })
+            });
         let checks = self.s.pr.as_ref().map(|d| {
             let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
                 None => div()
@@ -6089,7 +6412,7 @@ impl AppView {
                     )
                 })
         });
-        let verdict = section()
+        let verdict_form = section()
             .child(label(&verdict_label))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
             .when(own, |d| {
@@ -6110,7 +6433,9 @@ impl AppView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(12.))
-                    .child(
+                    // Your own PR: hand what reviewers asked for to a coding
+                    // agent. On someone else's PR it has no use (T-116).
+                    .when(own, |d| d.child(
                         components::button(
                             t,
                             "copy-for-agent",
@@ -6120,7 +6445,7 @@ impl AppView {
                             Some("Y"),
                         )
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
-                    )
+                    ))
                     .child(
                         div()
                             .text_size(px(14.))
@@ -6134,6 +6459,14 @@ impl AppView {
                     .child(div().flex_1())
                     .children(actions),
             );
+        let sent = self
+            .submitted
+            .as_ref()
+            .filter(|x| self.s.pr.as_ref().is_some_and(|d| d.pr == x.pr));
+        let verdict = match sent {
+            Some(x) => self.render_sent(x),
+            None => verdict_form,
+        };
         // A scroll container in a flex column needs `min_h_0`, and its cards
         // must not shrink, or nothing overflows and nothing scrolls.
         div().size_full().flex().flex_col().child(
@@ -6158,7 +6491,9 @@ impl AppView {
                                 .text_size(px(34.))
                                 .line_height(px(40.))
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .child(if p.is_complete() {
+                                .child(if sent.is_some() {
+                                    "Review sent".to_string()
+                                } else if p.is_complete() {
                                     "All changes reviewed".to_string()
                                 } else {
                                     p.headline_remaining()
@@ -6310,6 +6645,7 @@ impl AppView {
             None => main,
         };
         div()
+            .relative()
             .flex()
             .size_full()
             .map(|d| {
@@ -6328,12 +6664,27 @@ impl AppView {
                     .pt(px(12.))
                     .child(main),
             )
-            // The Ask panel docks on the right; the diff narrows (D).
-            .map(|d| match self.ask_morph(Instant::now()) {
-                // M8: the column makes room while the pill grows into the
-                // panel above it.
-                Some(p) => d.child(div().flex_none().w(px(ASK_W * p))),
-                None => d.when(self.ask_open, |d| d.child(self.render_ask())),
+            // The Ask panel docks on the right; the diff narrows (D). With
+            // no room for both, it lies over the diff instead (T-116).
+            .map(|d| {
+                let over = self.ask_overlays();
+                match self.ask_morph(Instant::now()) {
+                    // M8: the column makes room while the pill grows into
+                    // the panel above it.
+                    Some(p) if !over => d.child(div().flex_none().w(px(ASK_W * p))),
+                    Some(_) => d,
+                    None if over => d.when(self.ask_open, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .h_full()
+                                .child(self.render_ask()),
+                        )
+                    }),
+                    None => d.when(self.ask_open, |d| d.child(self.render_ask())),
+                }
             })
             .relative()
             .child(crate::transitions::probe(&self.ws_spot))
@@ -6897,7 +7248,11 @@ impl Render for AppView {
         self.frame_cards.get_mut().clear();
         self.tick_motion(window);
         // T-115: a narrow window shows the step rail instead of the sidebar.
-        self.narrow = window.viewport_size().width < px(NARROW_W);
+        self.win_w = f32::from(window.viewport_size().width);
+        self.narrow = self.win_w < NARROW_W;
+        if self.refreshing.is_some() {
+            window.request_animation_frame();
+        }
         self.sync_reply(window, cx);
         let t = &self.theme;
         let now = Instant::now();
@@ -7062,6 +7417,13 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &SubmitRequestChanges, _w, cx| {
                 this.submit_review(git::Verdict::RequestChanges, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenGithubBtn, _w, cx| {
+                this.dispatch(KeyAction::OpenOnGithub, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReviewAgainBtn, _w, cx| {
+                this.submitted = None;
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CopyForAgentBtn, _w, cx| {
                 this.dispatch(KeyAction::CopyForAgent, cx);
