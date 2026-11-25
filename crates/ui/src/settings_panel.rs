@@ -14,7 +14,10 @@ use std::rc::Rc;
 impl Item {
     /// Rows edited as text (↵); the agent row also cycles presets.
     pub fn is_text(self) -> bool {
-        matches!(self, Item::Agent | Item::Model | Item::Instructions)
+        matches!(
+            self,
+            Item::Agent | Item::Model | Item::Instructions | Item::DescInstructions
+        )
     }
 
     /// What the text field starts with when editing this row.
@@ -22,6 +25,7 @@ impl Item {
         match self {
             Item::Model => settings::model_of(&value(s, Item::Agent)).unwrap_or_default(),
             Item::Instructions => s.instructions.clone().unwrap_or_default(),
+            Item::DescInstructions => s.desc_instructions.clone().unwrap_or_default(),
             _ => value(s, Item::Agent),
         }
     }
@@ -33,6 +37,9 @@ impl Item {
             Item::Agent => s.agent_cmd = (!text.is_empty()).then(|| text.to_string()),
             Item::Model => s.agent_cmd = Some(settings::with_model(&value(s, Item::Agent), text)),
             Item::Instructions => s.instructions = (!text.is_empty()).then(|| text.to_string()),
+            Item::DescInstructions => {
+                s.desc_instructions = (!text.is_empty()).then(|| text.to_string())
+            }
             _ => {}
         }
     }
@@ -45,6 +52,8 @@ pub enum Item {
     Strictness,
     Answers,
     Instructions,
+    DescStyle,
+    DescInstructions,
     DiffView,
     UiFont,
     CodeFont,
@@ -54,12 +63,14 @@ pub enum Item {
     Motion,
 }
 
-pub const ITEMS: [Item; 12] = [
+pub const ITEMS: [Item; 14] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
     Item::Answers,
     Item::Instructions,
+    Item::DescStyle,
+    Item::DescInstructions,
     Item::DiffView,
     Item::UiFont,
     Item::CodeFont,
@@ -107,6 +118,8 @@ impl Item {
             Item::Strictness => "Review strictness",
             Item::Answers => "Answers",
             Item::Instructions => "Your instructions",
+            Item::DescStyle => "PR descriptions",
+            Item::DescInstructions => "Description instructions",
             Item::DiffView => "Diff view",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
@@ -124,6 +137,10 @@ impl Item {
             Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
             Item::Answers => "How long the agent's answers in Ask are",
             Item::Instructions => "Told to the agent every time, e.g. \"Write in Polish\"",
+            Item::DescStyle => "What gd drafts for your own PR: Short, Standard or Detailed",
+            Item::DescInstructions => {
+                "Only for descriptions, e.g. \"Use our template: Why / What / Risk\""
+            }
             Item::DiffView => "One column, or old and new side by side (S)",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
@@ -190,7 +207,13 @@ impl Panel {
                 s.agent_cmd = Some(cycle(&cmds, &cur.as_str(), d).to_string());
                 true
             }
-            Item::Model | Item::Instructions => false,
+            Item::Model | Item::Instructions | Item::DescInstructions => false,
+            Item::DescStyle => {
+                use agent::describe::DescStyle;
+                let cur = DescStyle::parse(s.desc_style.as_deref().unwrap_or(""));
+                s.desc_style = Some(cycle(&DescStyle::ALL, &cur, d).label().to_ascii_lowercase());
+                true
+            }
             Item::Strictness => {
                 let cur = s
                     .strictness
@@ -293,6 +316,14 @@ pub fn value(s: &Settings, item: Item) -> String {
             .clone()
             .filter(|i| !i.trim().is_empty())
             .unwrap_or_else(|| "None".into()),
+        Item::DescStyle => agent::describe::DescStyle::parse(s.desc_style.as_deref().unwrap_or(""))
+            .label()
+            .into(),
+        Item::DescInstructions => s
+            .desc_instructions
+            .clone()
+            .filter(|i| !i.trim().is_empty())
+            .unwrap_or_else(|| "None".into()),
         Item::DiffView => match s.diff_view.as_deref() {
             Some("split") => "Split".into(),
             _ => "Unified".into(),
@@ -375,7 +406,7 @@ pub fn render(
                 .children(field.take())
                 .into_any_element()
         } else if item.is_text() {
-            let mono = item != Item::Instructions;
+            let mono = !matches!(item, Item::Instructions | Item::DescInstructions);
             div()
                 .flex()
                 .items_center()

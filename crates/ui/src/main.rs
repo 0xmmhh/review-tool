@@ -16,6 +16,7 @@ mod session;
 mod settings;
 mod settings_panel;
 mod setup;
+mod timeline;
 mod transitions;
 mod view;
 mod yank;
@@ -65,7 +66,7 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(1100.), px(700.))),
+                    window_min_size: Some(size(px(760.), px(520.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("review".into()),
                         appears_transparent: true,

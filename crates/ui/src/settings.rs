@@ -39,6 +39,10 @@ pub struct Settings {
     pub answer_style: Option<String>,
     /// The reviewer's own instructions to the agent, e.g. "Write in Polish".
     pub instructions: Option<String>,
+    /// PR descriptions the agent drafts (`gd`): short, standard, detailed.
+    pub desc_style: Option<String>,
+    /// Extra words for drafted descriptions, e.g. a team template.
+    pub desc_instructions: Option<String>,
 }
 
 /// The diff font and size when nothing is set.
@@ -63,6 +67,8 @@ impl Settings {
             strictness: Some("balanced".into()),
             answer_style: Some("concise".into()),
             instructions: None,
+            desc_style: Some("standard".into()),
+            desc_instructions: None,
         }
     }
 
@@ -271,6 +277,19 @@ pub fn workspace() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| get().workspace)
         .or_else(|| crate::session::app_support_dir().map(|d| d.join("workspace")))
+}
+
+/// How drafted PR descriptions look, and the words for them: the general
+/// instructions first, then the description's own (T-115).
+pub fn desc_style() -> (agent::describe::DescStyle, String) {
+    let s = get();
+    let style = agent::describe::DescStyle::parse(s.desc_style.as_deref().unwrap_or(""));
+    let rules = [s.instructions, s.desc_instructions]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+    (style, rules)
 }
 
 #[cfg(test)]
