@@ -92,6 +92,8 @@ pub enum KeyAction {
     NoteComment,
     /// `x` dismiss the note on the cursor line.
     NoteDismiss,
+    /// `gd` the agent drafts your own PR's description (T-114).
+    DraftDescription,
 }
 
 impl KeyAction {
@@ -141,6 +143,7 @@ impl KeyAction {
             KeyAction::PrevNote => "[n",
             KeyAction::NoteComment => "⇧M",
             KeyAction::NoteDismiss => "X",
+            KeyAction::DraftDescription => "gd",
         }
     }
 }

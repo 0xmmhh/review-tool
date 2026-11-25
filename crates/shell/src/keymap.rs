@@ -171,6 +171,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-m"], KeyAction::NoteComment),
     (Mode::Normal, &["x"], KeyAction::NoteDismiss),
     (Mode::Normal, &["g", "g"], KeyAction::GoTop),
+    (Mode::Normal, &["g", "d"], KeyAction::DraftDescription),
     (Mode::Normal, &["shift-g"], KeyAction::GoBottom),
     (Mode::Normal, &["]", "c"], KeyAction::NextChange),
     (Mode::Normal, &["[", "c"], KeyAction::PrevChange),
@@ -277,6 +278,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::AskAgent, "Ask the agent"),
             (KeyAction::ReadDescription, "Read the description"),
+            (KeyAction::DraftDescription, "Draft your PR's description"),
             (KeyAction::ToggleSplit, "Unified / split view"),
             (KeyAction::Importance, "Mark the PR important / critical"),
             (KeyAction::NextTab, "Next tab"),
@@ -886,6 +888,7 @@ mod tests {
                 &[
                     ("A", "Ask the agent"),
                     ("D", "Read the description"),
+                    ("gd", "Draft your PR's description"),
                     ("S", "Unified / split view"),
                     ("I", "Mark the PR important / critical"),
                     ("⇥", "Next tab"),

@@ -734,6 +734,26 @@ impl<R: Runner> GithubRest<R> {
         })
     }
 
+    /// Replace the PR's description (the author's own PR, T-114).
+    pub fn update_pr_body(&self, pr: &PrRef, body: &str) -> Result<(), GitError> {
+        let payload = serde_json::to_vec(&serde_json::json!({ "body": body }))
+            .map_err(|e| GitError::Parse(e.to_string()))?;
+        self.runner.run(
+            "gh",
+            &[
+                "api",
+                &format!("repos/{}/{}/pulls/{}", pr.owner, pr.repo, pr.number),
+                "--method",
+                "PATCH",
+                "--input",
+                "-",
+            ],
+            None,
+            Some(&payload),
+        )?;
+        Ok(())
+    }
+
     /// Post one inline comment immediately ("Comment now" path).
     /// GitHub requires the commit the line belongs to (`commit_id`): the head.
     pub fn post_inline_comment(
