@@ -359,6 +359,8 @@ struct Fx {
     step_change: Option<(usize, Instant)>,
     /// M10: the comment composer opening.
     composer_in: Option<Instant>,
+    /// M10 backwards: the composer folding away after esc / Cancel (T-114).
+    composer_out: Option<Instant>,
     /// M11: the VISUAL LINE pill appearing.
     visual_in: Option<Instant>,
     /// M12: the sidebar tab highlight leaving this tab; the Verdict's first
@@ -486,6 +488,7 @@ impl Fx {
         self.focus.is_some()
             || tools_moving
             || self.composer_in.is_some()
+            || self.composer_out.is_some()
             || self.visual_in.is_some()
             || self.verdict_in.is_some()
             || self.tab_change.is_some()
@@ -942,7 +945,9 @@ impl AppView {
                 _ => {}
             },
             Screen::Workspace { .. } if self.composing.is_some() => {
-                if action == KeyAction::Cancel {
+                if action == KeyAction::Cancel && self.composing == Some(Field::Comment) {
+                    self.cancel_composer();
+                } else if action == KeyAction::Cancel {
                     self.composing = None;
                     self.focus_field = Some(None);
                 }
@@ -1138,10 +1143,8 @@ impl AppView {
                 }
                 None => return false,
             },
+            "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
             "escape" => {
-                if self.composing == Some(Field::Comment) {
-                    self.composer_at = None;
-                }
                 self.composing = None;
                 self.focus_field = Some(None);
             }
@@ -1433,6 +1436,7 @@ impl AppView {
             return;
         }
         self.composer_at = Some((self.nav.step, self.hunk_cur, self.line_cur));
+        self.fx.composer_out = None;
         self.fx.composer_in = Some(Instant::now());
         self.clear_comment = true;
         self.composing = Some(Field::Comment);
@@ -1453,7 +1457,20 @@ impl AppView {
         Some((k, line, text))
     }
 
+    /// esc / Cancel: the composer folds away the way it opened (T-114);
+    /// `tick_motion` drops it once the fold is over.
+    fn cancel_composer(&mut self) {
+        if self.composer_at.is_none() {
+            return;
+        }
+        self.composing = None;
+        self.focus_field = Some(None);
+        self.fx.composer_in = None;
+        self.fx.composer_out = Some(Instant::now());
+    }
+
     fn close_composer(&mut self) {
+        self.fx.composer_out = None;
         self.composer_at = None;
         self.clear_comment = true;
         self.composing = None;
@@ -4538,10 +4555,11 @@ impl AppView {
             composer: self.comment_field.as_ref(),
             agent: &agent,
             on_note: self.note_handler.clone(),
-            composer_open: self
-                .fx
-                .composer_in
-                .map_or(1., |s| eased(s, motion::dur::CONTENT, now)),
+            composer_open: match (self.fx.composer_in, self.fx.composer_out) {
+                (_, Some(s)) => 1. - eased(s, motion::dur::CONTENT, now),
+                (Some(s), _) => eased(s, motion::dur::CONTENT, now),
+                _ => 1.,
+            },
         };
         let cards = self.card_models(step);
         // Only the rows near the viewport are built (T-092): the current
@@ -5827,6 +5845,13 @@ impl AppView {
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
     fn tick_motion(&mut self, window: &mut Window) {
         let now = std::time::Instant::now();
+        if self
+            .fx
+            .composer_out
+            .is_some_and(|s| now.duration_since(s) >= motion::dur::CONTENT)
+        {
+            self.close_composer();
+        }
         if self.follow {
             self.follow = false;
             if let Some(line_top) = self.cursor_line_top() {
@@ -6179,7 +6204,7 @@ impl Render for AppView {
             )
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
-                this.close_composer();
+                this.cancel_composer();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
