@@ -153,7 +153,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 28. ~~T-114~~ agent summary from the plan (sidebar card + description page), `gd` drafts your own PR's description (edit, ⌘↵ saves on GitHub), the composer folds away on esc like it opens.
 29. **Road to release (user, 2026-11-27), in this order:**
     1. **Button review:** go over every button in the UI (labels, keycaps, primary/secondary, placement, which ones are still needed) and propose changes to the user.
-    2. **Design polish with the design skills** (the `frontend-design` / `design-*` skills available to the agent) over all screens.
+    2. **Design polish with the design skills** (the installed skills `emil-design-eng`, `break-ui`, `improve-animations`, `animate`) over all screens.
     3. **More languages:** syntax highlighting beyond today's grammars (C# first: the user asked for it before).
     4. **Release.** No Developer ID needed: Gatekeeper only blocks files with the quarantine flag (set by browsers, Homebrew casks), and `curl` and source builds do not set it. Plan:
        - a public GitHub repo with Releases holding an ad-hoc signed `Review.app` (arm64 + x86_64);
