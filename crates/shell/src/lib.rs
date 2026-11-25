@@ -190,7 +190,7 @@ impl Progress {
 
     /// Sidebar form: `5 of 62 hunks`.
     pub fn counter(&self) -> String {
-        format!("{} of {} hunks", self.approved, self.total)
+        format!("{} of {} changes reviewed", self.approved, self.total)
     }
 
     /// Tab/step short form: `3/62`.
@@ -200,7 +200,7 @@ impl Progress {
 
     /// Verdict headline: `57 of 62 hunks to go`.
     pub fn headline_remaining(&self) -> String {
-        format!("{} of {} hunks to go", self.remaining(), self.total)
+        format!("{} of {} changes to go", self.remaining(), self.total)
     }
 }
 
@@ -298,9 +298,9 @@ mod tests {
     #[test]
     fn progress_counters() {
         let p = Progress::new(5, 62);
-        assert_eq!(p.counter(), "5 of 62 hunks");
+        assert_eq!(p.counter(), "5 of 62 changes reviewed");
         assert_eq!(p.short(), "5/62");
-        assert_eq!(p.headline_remaining(), "57 of 62 hunks to go");
+        assert_eq!(p.headline_remaining(), "57 of 62 changes to go");
         assert!(!p.is_complete());
         assert!((p.fraction() - 5.0 / 62.0).abs() < 1e-9);
     }

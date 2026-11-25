@@ -50,6 +50,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-112 | Redesign step: graphite + mint, new tab names, sidebar rail | done (Opus) |
 | T-113 | Keyboard-only pass, vim keys, note card fix | done (Opus) |
 | T-114 | Agent summary, description draft (gd), composer close motion | done (Opus) |
+| T-115 | Feedback batch: draft editor, Comments timeline, layout fixes | done (Opus) |
 
 ## Later waves: cards written after the previous wave is reviewed
 
