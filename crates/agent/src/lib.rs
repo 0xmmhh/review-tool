@@ -4,6 +4,7 @@
 //! [`AcpTransport`] is the ACP-backed implementation (spawns `agent_cmd`).
 
 pub mod acp;
+pub mod describe;
 pub mod planning;
 pub mod style;
 
@@ -60,6 +61,10 @@ pub struct Plan {
     pub steps: Vec<Step>,
     #[serde(default)]
     pub notes: Vec<Note>,
+    /// A short intro to the PR for the reviewer, written while planning
+    /// (T-114). Empty in older cached plans and the fallback.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
 }
 
 impl Plan {
@@ -166,6 +171,7 @@ pub fn fallback_plan(req: &PlanRequest) -> Plan {
     Plan {
         steps,
         notes: Vec::new(),
+        summary: String::new(),
     }
 }
 
