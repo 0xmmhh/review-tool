@@ -484,7 +484,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
         "Question" => t.colors.note_fg,
         _ => t.colors.success,
     };
-    let action = |id: &'static str, label: &str, icon: Option<Icon>, comment: bool| {
+    let action = |id: &'static str, label: &str, key: &str, icon: Option<Icon>, comment: bool| {
         let on = cx.on_note.clone();
         div()
             .id((id, idx))
@@ -496,6 +496,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
             .hover(|d| d.text_color(rgb(t.colors.ink)))
             .children(icon.map(|i| components::icon(i, 14., t.colors.muted)))
             .child(label.to_string())
+            .child(components::keycap(t, key.to_string()))
             .on_click(move |_, _, app| {
                 if let Some(on) = &on {
                     on(idx, comment, app);
@@ -521,6 +522,8 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                 .gap(px(6.))
                 .child(
                     div()
+                        .h(px(24.))
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -548,7 +551,12 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                         ),
                 )
                 .child(
+                    // Fixed heights, so the two text lines never yield to
+                    // the actions row (FIX-008).
                     div()
+                        .h(px(42.))
+                        .flex_none()
+                        .overflow_hidden()
                         .text_size(px(15.))
                         .line_height(px(21.))
                         .line_clamp(2)
@@ -557,16 +565,20 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                 )
                 .child(
                     div()
+                        .h(px(22.))
+                        .flex_none()
                         .flex()
+                        .items_center()
                         .gap(px(20.))
                         .text_size(px(14.))
                         .child(action(
                             "note-comment",
                             "Comment with this",
+                            "⇧M",
                             Some(Icon::MessageSquare),
                             true,
                         ))
-                        .child(action("note-dismiss", "Dismiss", None, false)),
+                        .child(action("note-dismiss", "Dismiss", "X", None, false)),
                 ),
         )
 }
