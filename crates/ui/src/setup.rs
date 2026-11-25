@@ -181,19 +181,49 @@ const INSTALL: &[(&str, &str)] = &[
     ("Codex", "npm install -g @zed-industries/codex-acp"),
 ];
 
+/// What a key does in the checklist (T-113): `↵` the next thing to do,
+/// `1`–`9` picks an agent (or copies its install command), `r` checks
+/// again, `esc` / `q` closes.
+pub fn key(st: &State, key: &str) -> Option<Event> {
+    let check = st.check.as_ref();
+    match key {
+        "escape" | "q" => Some(Event::Close),
+        "r" => Some(Event::Recheck),
+        "enter" => Some(match (check, &st.login) {
+            (Some(c), _) if !c.gh => Event::Copy(INSTALL_GH.into()),
+            (Some(c), Login::Idle | Login::Failed(_)) if c.user.is_none() => Event::SignIn,
+            (Some(c), Login::Code(_)) if c.user.is_none() => Event::OpenDevicePage,
+            _ => Event::Close,
+        }),
+        digit => {
+            let n = digit.parse::<usize>().ok()?.checked_sub(1)?;
+            let c = check.filter(|c| !c.agent_ok)?;
+            if c.agents.is_empty() {
+                INSTALL.get(n).map(|&(_, cmd)| Event::Copy(cmd.into()))
+            } else {
+                c.agents.get(n).map(|&(_, cmd)| Event::UseAgent(cmd))
+            }
+        }
+    }
+}
+
+const INSTALL_GH: &str = "brew install gh";
+
 fn button(
     t: &Theme,
     id: &'static str,
     kind: ButtonKind,
     label: &str,
+    key: &str,
     ev: Event,
     on: &Handler,
 ) -> gpui::Stateful<gpui::Div> {
     let on = on.clone();
-    components::button(t, id, kind, None, label, None).on_click(move |_, _, cx| on(ev.clone(), cx))
+    components::button(t, id, kind, None, label, Some(key))
+        .on_click(move |_, _, cx| on(ev.clone(), cx))
 }
 
-fn command(t: &Theme, id: (&'static str, usize), cmd: &str, on: &Handler) -> gpui::Div {
+fn command(t: &Theme, id: (&'static str, usize), cmd: &str, key: &str, on: &Handler) -> gpui::Div {
     let on = on.clone();
     let text = cmd.to_string();
     div()
@@ -219,6 +249,7 @@ fn command(t: &Theme, id: (&'static str, usize), cmd: &str, on: &Handler) -> gpu
                 .on_click(move |_, _, cx| on(Event::Copy(text.clone()), cx))
                 .child("Copy"),
         )
+        .child(components::keycap(t, key.to_string()))
 }
 
 fn item(t: &Theme, ok: Option<bool>, title: &str, body: gpui::Div) -> gpui::Div {
@@ -274,7 +305,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .child(
                     "Review talks to GitHub through the GitHub CLI. Install it, then check again:",
                 )
-                .child(command(t, ("copy-gh", 0), "brew install gh", on)),
+                .child(command(t, ("copy-gh", 0), INSTALL_GH, "↵", on)),
         ),
         Some(Check { user: Some(u), .. }) => item(
             t,
@@ -297,6 +328,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         "sign-in",
                         ButtonKind::Primary,
                         "Sign in with GitHub",
+                        "↵",
                         Event::SignIn,
                         on,
                     ))),
@@ -323,6 +355,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                 "device-page",
                                 ButtonKind::Secondary,
                                 "Open GitHub",
+                                "↵",
                                 Event::OpenDevicePage,
                                 on,
                             )),
@@ -342,6 +375,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         "sign-in",
                         ButtonKind::Primary,
                         "Try again",
+                        "↵",
                         Event::SignIn,
                         on,
                     ))),
@@ -374,7 +408,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .child(div().flex().flex_wrap().gap(px(8.)).children(c.agents.iter().enumerate().map(
                     |(i, &(name, cmd))| {
                         let on = on.clone();
-                        components::button(t, ("use-agent", i), ButtonKind::Secondary, None, &format!("Use {name}"), None)
+                        let key = (i + 1).to_string();
+                        components::button(t, ("use-agent", i), ButtonKind::Secondary, None, &format!("Use {name}"), Some(&key))
                             .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
                     },
                 ))),
@@ -394,7 +429,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         .items_center()
                         .gap(px(10.))
                         .child(div().w(px(96.)).child(name.to_string()))
-                        .child(command(t, ("copy-agent", i), cmd, on))
+                        .child(command(t, ("copy-agent", i), cmd, &(i + 1).to_string(), on))
                 })),
         ),
     };
@@ -444,6 +479,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             "setup-recheck",
                             ButtonKind::Ghost,
                             "Check again",
+                            "R",
                             Event::Recheck,
                             on,
                         ))
@@ -456,6 +492,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                 ButtonKind::Secondary
                             },
                             if ready { "Start reviewing" } else { "Later" },
+                            if ready { "↵" } else { "esc" },
                             Event::Close,
                             on,
                         )),
@@ -466,6 +503,29 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_do_the_next_thing() {
+        let mut st = State {
+            check: Some(Check {
+                gh: true,
+                user: None,
+                agent_ok: false,
+                agents: vec![("omp", "omp acp"), ("Claude Code", "claude-code-acp")],
+            }),
+            login: Login::Idle,
+        };
+        assert_eq!(key(&st, "enter"), Some(Event::SignIn));
+        assert_eq!(key(&st, "2"), Some(Event::UseAgent("claude-code-acp")));
+        assert_eq!(key(&st, "3"), None);
+        st.login = Login::Code("ABCD-1234".into());
+        assert_eq!(key(&st, "enter"), Some(Event::OpenDevicePage));
+        st.check.as_mut().unwrap().user = Some("me".into());
+        assert_eq!(key(&st, "enter"), Some(Event::Close));
+        assert_eq!(key(&st, "r"), Some(Event::Recheck));
+        st.check.as_mut().unwrap().agents.clear();
+        assert_eq!(key(&st, "1"), Some(Event::Copy(INSTALL[0].1.into())));
+    }
 
     #[test]
     fn finds_the_device_code() {
