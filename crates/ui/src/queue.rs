@@ -193,14 +193,6 @@ impl QueueModel {
         self.target()
     }
 
-    /// Someone is waiting for your review (`P` is only offered then; with
-    /// none it would just be `Enter` again).
-    pub fn has_waiting(&self) -> bool {
-        self.items
-            .iter()
-            .any(|it| it.section == QueueSection::WaitingForYou)
-    }
-
     /// "Show N older" for `section`.
     pub fn expand(&mut self, section: QueueSection) {
         self.expanded.insert(section);
@@ -361,11 +353,9 @@ mod tests {
             q.select_first_waiting(),
             Some(Target::Pr(PrRef::new("octo", "repo", 9)))
         );
-        assert!(q.has_waiting());
-        // Only your own PRs: nothing to jump to, and `P` is not offered.
+        // Only your own PRs: nothing to jump to.
         let mut own = QueueModel::new(true, QueueStatus::Fresh);
         own.set_items(vec![item(4, QueueSection::Yours)]);
-        assert!(!own.has_waiting());
         assert_eq!(own.select_first_waiting(), None);
         let mut empty = QueueModel::new(false, QueueStatus::Fresh);
         assert_eq!(empty.select_first_waiting(), None);

@@ -94,6 +94,8 @@ pub struct Ctx<'a> {
     pub on_note: Option<NoteHandler>,
     /// M10: how far the composer has opened (0…1); lines below move down.
     pub composer_open: f32,
+    /// A text field has the keys: the note keys (⇧M, x) don't work then.
+    pub typing: bool,
 }
 
 fn badge(s: FileStatus) -> &'static str {
@@ -434,8 +436,11 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
         .px(px(14.))
         .py(px(10.))
         .child(
+            // A fixed-height card the row reveals and hides like a drawer:
+            // nothing inside squashes while it opens or closes (T-116).
             div()
-                .size_full()
+                .flex_none()
+                .h(px(crate::rows::COMPOSER_H - 20.))
                 .rounded(px(12.))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
@@ -496,7 +501,9 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
             .hover(|d| d.text_color(rgb(t.colors.ink)))
             .children(icon.map(|i| components::icon(i, 14., t.colors.muted)))
             .child(label.to_string())
-            .child(components::keycap(t, key.to_string()))
+            .when(!cx.typing, |d| {
+                d.child(components::keycap(t, key.to_string()))
+            })
             .on_click(move |_, _, app| {
                 if let Some(on) = &on {
                     on(idx, comment, app);
