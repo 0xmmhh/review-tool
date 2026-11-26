@@ -79,6 +79,8 @@ pub struct QueueModel {
     pub expanded: HashSet<QueueSection>,
     /// Index among the selectable rows.
     pub selected: usize,
+    /// `/`: only PRs whose title, repo or author contain this (T-117).
+    pub filter: String,
 }
 
 impl QueueModel {
@@ -89,6 +91,7 @@ impl QueueModel {
             has_local,
             expanded: HashSet::new(),
             selected: 0,
+            filter: String::new(),
         }
     }
 
@@ -111,9 +114,33 @@ impl QueueModel {
     }
 
     /// All rows in display order.
+    /// Whether item `it` passes the `/` filter.
+    fn matches(&self, it: &QueueItem) -> bool {
+        let f = self.filter.trim().to_lowercase();
+        f.is_empty()
+            || [
+                it.title.as_str(),
+                it.author.as_str(),
+                it.pr.repo.as_str(),
+                it.pr.owner.as_str(),
+            ]
+            .iter()
+            .any(|s| s.to_lowercase().contains(&f))
+            || it.pr.number.to_string() == f.trim_start_matches('#')
+    }
+
+    /// Set the `/` filter; the selection goes back to the top.
+    pub fn set_filter(&mut self, f: &str) {
+        if self.filter != f {
+            self.filter = f.to_string();
+            self.selected = 0;
+        }
+    }
+
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
-        if self.has_local {
+        let filtering = !self.filter.trim().is_empty();
+        if self.has_local && !filtering {
             rows.push(Row::Section {
                 section: None,
                 count: 1,
@@ -125,7 +152,7 @@ impl QueueModel {
                 .items
                 .iter()
                 .enumerate()
-                .filter(|(_, it)| it.section == section)
+                .filter(|(_, it)| it.section == section && self.matches(it))
                 .map(|(i, _)| i)
                 .collect();
             if idx.is_empty() {
@@ -135,7 +162,7 @@ impl QueueModel {
                 section: Some(section),
                 count: idx.len(),
             });
-            let shown = if self.expanded.contains(&section) {
+            let shown = if self.expanded.contains(&section) || filtering {
                 idx.len()
             } else {
                 idx.len().min(SECTION_LIMIT)
@@ -399,6 +426,31 @@ mod tests {
     #[test]
     fn repo_colors_are_stable() {
         assert_eq!(repo_color("fff"), repo_color("fff"));
+    }
+
+    #[test]
+    fn the_filter_matches_title_repo_author_and_number() {
+        let mut q = QueueModel::new(true, QueueStatus::Fresh);
+        q.set_items(vec![
+            item(4, QueueSection::Yours),
+            item(9, QueueSection::WaitingForYou),
+        ]);
+        let shown = |q: &QueueModel| {
+            q.rows()
+                .iter()
+                .filter(|r| matches!(r, Row::Item(_) | Row::Local))
+                .count()
+        };
+        assert_eq!(shown(&q), 3);
+        q.set_filter("#9");
+        assert_eq!(shown(&q), 1);
+        assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 9))));
+        q.set_filter("OCTO");
+        assert_eq!(shown(&q), 2, "the local review hides while filtering");
+        q.set_filter("nothing like it");
+        assert_eq!(shown(&q), 0);
+        q.set_filter("");
+        assert_eq!(shown(&q), 3);
     }
 }
 

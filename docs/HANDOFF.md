@@ -157,6 +157,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
     - test repo **0xjjdd/review-playground** (public; main needs 1 approval; 0xmmhh is a collaborator);
     - PRs #1–#3 by 0xjjdd ask 0xmmhh for review.
 32. ~~T-116~~ narrow layout (lights inset, Ask folds the sidebar or overlays), sent-review card, reviewer stats with time spent, thread code snippets, queue bottom bar with refresh feedback, composer drawer close.
+33. ~~T-117~~ functional finish: review state and second round from GitHub (New since your review, Review what's new), open review switches to the latest head, split view wrap/divider/row cursor (← → other side), `]t` thread replies, `/` queue filter, quiet 5-min queue refresh. Merge from the app: dropped (user: reviewers don't merge). **Next: the cosmetic phase (29: button review, design skills, languages, release).**
 29. **Road to release (user, 2026-11-27), in this order:**
     1. **Button review:** go over every button in the UI (labels, keycaps, primary/secondary, placement, which ones are still needed) and propose changes to the user.
     2. **Design polish with the design skills** (the installed skills `emil-design-eng`, `break-ui`, `improve-animations`, `animate`) over all screens.
