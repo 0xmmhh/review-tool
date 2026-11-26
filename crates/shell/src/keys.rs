@@ -94,6 +94,8 @@ pub enum KeyAction {
     NoteDismiss,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
+    /// `←` / `→` the other side of the row in split view (T-117).
+    OtherSide,
 }
 
 impl KeyAction {
@@ -144,6 +146,7 @@ impl KeyAction {
             KeyAction::NoteComment => "⇧M",
             KeyAction::NoteDismiss => "X",
             KeyAction::DraftDescription => "gd",
+            KeyAction::OtherSide => "← →",
         }
     }
 }
