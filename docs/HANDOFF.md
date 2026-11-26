@@ -152,7 +152,11 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 27. ~~T-113~~ keyboard-only pass + vim keys: `]n`/`[n`/`⇧M`/`x` for notes, `⇧⌘↵`/`⌥⌘↵` verdicts, setup checklist keys, `^N/^P/^F/^B/gt/gT/za`, j/k on the description; note card no longer clipped. **Rule from the user: everything must be doable from the keyboard from launch on; new UI gets a key and a keycap.**
 28. ~~T-114~~ agent summary from the plan (sidebar card + description page), `gd` drafts your own PR's description (edit, ⌘↵ saves on GitHub), the composer folds away on esc like it opens.
 30. ~~T-115~~ feedback batch: draft Write/Preview with live markdown + auto-scroll + description style settings, Comments timeline (`REVIEW_MOCK_COMMENTS=N`), floating step header (no square cuts), min window 760×520 with auto rail, Submit row, "changes" instead of "hunks".
-31. **Test account (proposed to the user, not done):** a second GitHub account to request reviews from the user, so Approve / Request changes can be tested for real.
+31. **Test setup:**
+    - test account **0xjjdd** is logged in to `gh` next to 0xmmhh. The active account must stay 0xmmhh; act as the test account with `GH_TOKEN=$(gh auth token -u 0xjjdd)`;
+    - test repo **0xjjdd/review-playground** (public; main needs 1 approval; 0xmmhh is a collaborator);
+    - PRs #1–#3 by 0xjjdd ask 0xmmhh for review.
+32. ~~T-116~~ narrow layout (lights inset, Ask folds the sidebar or overlays), sent-review card, reviewer stats with time spent, thread code snippets, queue bottom bar with refresh feedback, composer drawer close.
 29. **Road to release (user, 2026-11-27), in this order:**
     1. **Button review:** go over every button in the UI (labels, keycaps, primary/secondary, placement, which ones are still needed) and propose changes to the user.
     2. **Design polish with the design skills** (the installed skills `emil-design-eng`, `break-ui`, `improve-animations`, `animate`) over all screens.
