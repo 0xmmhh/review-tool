@@ -96,6 +96,9 @@ pub enum KeyAction {
     DraftDescription,
     /// `←` / `→` the other side of the row in split view (T-117).
     OtherSide,
+    /// `]t` / `[t` the next / previous comment thread in Comments (T-117).
+    NextThread,
+    PrevThread,
 }
 
 impl KeyAction {
@@ -147,6 +150,8 @@ impl KeyAction {
             KeyAction::NoteDismiss => "X",
             KeyAction::DraftDescription => "gd",
             KeyAction::OtherSide => "← →",
+            KeyAction::NextThread => "]t",
+            KeyAction::PrevThread => "[t",
         }
     }
 }

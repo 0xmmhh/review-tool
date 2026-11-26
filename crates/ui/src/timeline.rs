@@ -28,7 +28,7 @@ pub fn timeline(entries: &[Entry]) -> Vec<Item<'_>> {
         match &e.kind {
             EntryKind::Comment => items.push(Item::Comment(e)),
             EntryKind::Review { .. } => items.push(Item::Review(e)),
-            EntryKind::Inline { path, line } => {
+            EntryKind::Inline { path, line, .. } => {
                 let open = items.iter_mut().find_map(|it| match it {
                     Item::Thread {
                         path: p,
@@ -73,6 +73,7 @@ pub fn mock(n: usize) -> Vec<Entry> {
                 1 | 2 | 5 => EntryKind::Inline {
                     path: paths[i / 5 % paths.len()].into(),
                     line: Some(10 + (i / 9 % 4) as u32 * 7),
+                    id: None,
                 },
                 _ => EntryKind::Comment,
             };
@@ -113,6 +114,7 @@ mod tests {
             EntryKind::Inline {
                 path: path.into(),
                 line: Some(line),
+                id: None,
             },
             body,
         )
