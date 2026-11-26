@@ -215,6 +215,12 @@ pub struct AppView {
     last_input: Option<Instant>,
     /// The review just sent for this PR: what the Submit tab shows then.
     submitted: Option<Submitted>,
+    /// Your latest review of this PR on GitHub and what is new since.
+    round: Option<Round>,
+    /// Load `round` at the next frame (a review started or was sent).
+    round_refresh: bool,
+    /// "Write another review" on this PR: the sent card steps aside.
+    again: Option<PrRef>,
     /// The queue is being fetched again (`r`) since then.
     refreshing: Option<Instant>,
     desc_field: Option<gpui::Entity<TextareaState>>,
@@ -317,13 +323,31 @@ enum Field {
     Description,
 }
 
+/// Your latest review of the open PR as GitHub has it, and what changed
+/// since (T-117).
+struct Round {
+    pr: PrRef,
+    review: git::MyReview,
+    /// Commits pushed after the review.
+    commits: usize,
+    /// Hunks touching lines that changed since the review.
+    new: HashSet<HunkId>,
+}
+
 /// A review sent to GitHub from this window (T-116).
+#[derive(Clone)]
 struct Submitted {
     pr: PrRef,
     /// GitHub's event: APPROVE, REQUEST_CHANGES or COMMENT.
     event: String,
-    comments: usize,
+    /// Line comments sent with it (known for reviews sent from here).
+    comments: Option<usize>,
     notice: Option<String>,
+    /// When GitHub got it (ISO 8601; for reviews loaded from GitHub).
+    at: Option<String>,
+    /// Commits pushed after it, and the changes they touched (T-117).
+    commits: usize,
+    new: usize,
 }
 
 /// "1 h 05 min", "12 min", "40 s".
@@ -683,6 +707,9 @@ impl AppView {
             active: HashMap::new(),
             last_input: None,
             submitted: None,
+            round: None,
+            round_refresh: false,
+            again: None,
             refreshing: None,
             desc_field: None,
             fill_desc: None,
@@ -1135,6 +1162,7 @@ impl AppView {
             self.load_conversation(cx);
         }
         if std::mem::take(&mut self.checks_refresh) {
+            self.round_refresh = true;
             self.load_checks(cx);
         }
         cx.notify();
@@ -1143,20 +1171,22 @@ impl AppView {
     /// Keys of the Verdict tab: `j/k` scroll, `↵` writes the verdict,
     /// `Y` copies the review for an agent.
     fn verdict_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
-        let sent = self
-            .submitted
-            .as_ref()
-            .is_some_and(|x| self.s.pr.as_ref().is_some_and(|d| d.pr == x.pr));
-        match action {
-            KeyAction::BackToQueue if sent => {
-                self.go_to_queue(cx);
-                return true;
+        if let Some(sent) = self.sent_view() {
+            match action {
+                KeyAction::BackToQueue => {
+                    self.go_to_queue(cx);
+                    return true;
+                }
+                KeyAction::Confirm if sent.new > 0 => {
+                    self.go_first_new();
+                    return true;
+                }
+                KeyAction::Confirm => {
+                    self.review_again();
+                    return true;
+                }
+                _ => {}
             }
-            KeyAction::Confirm if sent => {
-                self.submitted = None;
-                return true;
-            }
-            _ => {}
         }
         if matches!(action, KeyAction::GoTop | KeyAction::GoBottom) {
             scroll_by(&self.verdict_scroll, action);
@@ -1241,6 +1271,148 @@ impl AppView {
             }
         }
         out
+    }
+
+    /// What the Submit tab says was sent: the review just sent from here,
+    /// else your latest one on GitHub (T-117), unless you chose to write
+    /// another.
+    fn sent_view(&self) -> Option<Submitted> {
+        let pr = &self.s.pr.as_ref()?.pr;
+        if self.again.as_ref() == Some(pr) {
+            return None;
+        }
+        let round = self.round.as_ref().filter(|r| r.pr == *pr);
+        let local = self.submitted.as_ref().filter(|x| x.pr == *pr);
+        match (local, round) {
+            (Some(x), r) => Some(Submitted {
+                commits: r.map_or(0, |r| r.commits),
+                new: r.map_or(0, |r| r.new.len()),
+                ..x.clone()
+            }),
+            (None, Some(r)) => Some(Submitted {
+                pr: pr.clone(),
+                event: match r.review.state.as_str() {
+                    "APPROVED" => "APPROVE",
+                    "CHANGES_REQUESTED" => "REQUEST_CHANGES",
+                    _ => "COMMENT",
+                }
+                .to_string(),
+                comments: None,
+                notice: None,
+                at: Some(r.review.submitted_at.clone()),
+                commits: r.commits,
+                new: r.new.len(),
+            }),
+            (None, None) => None,
+        }
+    }
+
+    /// "Write another review": the sent card steps aside for the form.
+    fn review_again(&mut self) {
+        self.again = self.s.pr.as_ref().map(|d| d.pr.clone());
+        self.submitted = None;
+    }
+
+    /// Whether hunk `id` changed after your last review of this PR.
+    fn is_new_since(&self, id: &HunkId) -> bool {
+        self.round
+            .as_ref()
+            .is_some_and(|r| self.s.pr.as_ref().is_some_and(|d| d.pr == r.pr) && r.new.contains(id))
+    }
+
+    /// Your latest review of the open PR on GitHub (made here or on
+    /// github.com) and the lines changed since its commit (T-117).
+    fn load_round(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.s.pr.clone() else {
+            return;
+        };
+        let Some(root) = crate::settings::workspace() else {
+            return;
+        };
+        let job_detail = d.clone();
+        let job = cx.background_executor().spawn(async move {
+            let d = job_detail;
+            let Some(review) = GithubRest::new(SystemRunner)
+                .my_review(&d.pr)
+                .map_err(|e| e.to_string())?
+            else {
+                return Ok::<_, String>(None);
+            };
+            if review.commit == d.head_sha {
+                return Ok(Some((review, git::Changed::new(), 0)));
+            }
+            let lg = git::LocalGit::new(SystemRunner);
+            let repo = lg.repo_dir(&root, &d.pr);
+            let (changed, commits) = lg
+                .changed_since(&repo, &review.commit, &d.head_sha)
+                .map_err(|e| e.to_string())?;
+            Ok(Some((review, changed, commits)))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.s.pr.as_ref().is_none_or(|x| x.pr != d.pr) {
+                    return;
+                }
+                match result {
+                    Ok(Some((review, changed, commits))) => {
+                        let new = view
+                            .s
+                            .hunks
+                            .iter()
+                            .filter(|h| {
+                                changed.get(&h.path).is_some_and(|rs| {
+                                    rs.iter().any(|r| {
+                                        r.start < h.new.end.max(h.new.start + 1)
+                                            && h.new.start < r.end
+                                    })
+                                })
+                            })
+                            .map(|h| h.id.clone())
+                            .collect();
+                        view.round = Some(Round {
+                            pr: d.pr.clone(),
+                            review,
+                            commits,
+                            new,
+                        });
+                    }
+                    Ok(None) => view.round = None,
+                    Err(e) => eprintln!("review: could not load your last review: {e}"),
+                }
+                view.frame_cards.borrow_mut().clear();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `↵` on "Review what's new": the first hunk changed since your review.
+    fn go_first_new(&mut self) {
+        let Some(r) = &self.round else {
+            return;
+        };
+        let first = self.s.steps.iter().enumerate().find_map(|(si, st)| {
+            st.hunks
+                .iter()
+                .position(|&k| r.new.contains(&self.s.hunks[k].id))
+                .map(|h| (si, h))
+        });
+        let Some((step, h)) = first else {
+            return;
+        };
+        self.nav.set_tab(Tab::Changes);
+        if step != self.nav.step {
+            self.go_step(step as isize - self.nav.step as isize);
+        }
+        self.hunk_cur = h;
+        self.line_cur = 0;
+        let k = self.s.steps[step].hunks[h];
+        let id = self.s.hunks[k].id.clone();
+        if self.collapsed(k) {
+            self.unfolded.insert(id);
+        }
+        self.follow = true;
     }
 
     /// CI check runs of the PR under review, in the background.
@@ -1991,9 +2163,14 @@ impl AppView {
                         view.submitted = Some(Submitted {
                             pr: sent_pr,
                             event: done.event.clone(),
-                            comments: done.comment_count,
+                            comments: Some(done.comment_count),
                             notice: done.notice.clone(),
+                            at: None,
+                            commits: 0,
+                            new: 0,
                         });
+                        view.again = None;
+                        view.round_refresh = true;
                         // It leaves "Waiting for you" on GitHub's side.
                         view.refresh_queue(cx);
                         let mut m = format!(
@@ -2647,6 +2824,23 @@ impl AppView {
                 if let Some(job) = job {
                     view.spawn_planning(job, cx);
                 }
+                // T-117: the review on screen is of an older head (the cached
+                // detail opened it): switch to the new one, same tab.
+                if let Screen::Workspace { tab, .. } = view.nav.screen
+                    && view
+                        .s
+                        .pr
+                        .as_ref()
+                        .is_some_and(|d| d.pr == pr && d.head_sha != detail.head_sha)
+                    && matches!(view.prepare, Prepare::Ready(..))
+                {
+                    view.start_pr_review();
+                    view.nav.set_tab(tab);
+                    view.show_toast(
+                        format!("{} pushed new commits · showing the latest", detail.author),
+                        cx,
+                    );
+                }
                 if std::env::var("REVIEW_AUTOSTART").as_deref() == Ok("1")
                     && matches!(view.nav.screen, Screen::Description { .. })
                 {
@@ -2755,6 +2949,9 @@ impl AppView {
             return;
         };
         let previous = std::mem::replace(&mut self.s, *session);
+        // Your last review of it and what changed since (T-117).
+        self.round = None;
+        self.round_refresh = true;
         if self.local_stash.is_none() {
             // Only the local review is worth keeping; an old PR session is dropped.
             if !previous.key.starts_with("local/") || previous.hunks.is_empty() {
@@ -5334,6 +5531,7 @@ impl AppView {
                 };
                 diffview::HunkState {
                     k,
+                    new_since: self.is_new_since(&h.id),
                     scope: self.s.scope(&h.path, h.new.start),
                     approved: self.approved.contains(&h.id),
                     category: self.s.category(k),
@@ -6134,10 +6332,44 @@ impl AppView {
             _ => (Icon::MessageSquare, t.colors.brand, "You commented"),
         };
         let with = match x.comments {
-            0 => String::new(),
-            1 => " with 1 line comment".to_string(),
-            n => format!(" with {n} line comments"),
+            None | Some(0) => String::new(),
+            Some(1) => " with 1 line comment".to_string(),
+            Some(n) => format!(" with {n} line comments"),
         };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let sent_line = match &x.at {
+            Some(at) => format!("Sent {}{with}.", queue::relative_time(at, now)),
+            None => format!("Sent{with}. GitHub lets {author} know."),
+        };
+        // T-117: the author pushed after your review.
+        let news = (x.commits > 0).then(|| {
+            let commits = match x.commits {
+                1 => "1 commit".to_string(),
+                n => format!("{n} commits"),
+            };
+            let changes = match x.new {
+                0 => "none of the changes you saw".to_string(),
+                1 => "1 change".to_string(),
+                n => format!("{n} changes"),
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(10.))
+                .bg(rgba(components::with_alpha(t.colors.brand, 0x1a)))
+                .border_1()
+                .border_color(rgba(components::with_alpha(t.colors.brand, 0x55)))
+                .text_size(px(15.))
+                .child(components::icon(Icon::RefreshCw, 16., t.colors.brand))
+                .child(format!(
+                    "{author} pushed {commits} since your review, touching {changes}."
+                ))
+        });
         self.card()
             .p(px(20.))
             .flex()
@@ -6174,7 +6406,7 @@ impl AppView {
                                 div()
                                     .text_size(px(15.))
                                     .text_color(rgb(t.colors.muted))
-                                    .child(format!("Sent{with}. GitHub lets {author} know.")),
+                                    .child(sent_line),
                             )
                             .children(x.notice.as_ref().map(|n| {
                                 div()
@@ -6184,16 +6416,35 @@ impl AppView {
                             })),
                     ),
             )
+            .children(news)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(10.))
+                    // With new changes, reviewing them is the next thing.
+                    .when(x.new > 0, |d| {
+                        d.child(
+                            components::button(
+                                t,
+                                "sent-new",
+                                ButtonKind::Primary,
+                                Some(Icon::ArrowRight),
+                                "Review what's new",
+                                Some("↵"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
+                        )
+                    })
                     .child(
                         components::button(
                             t,
                             "sent-queue",
-                            ButtonKind::Primary,
+                            if x.new > 0 {
+                                ButtonKind::Secondary
+                            } else {
+                                ButtonKind::Primary
+                            },
                             Some(Icon::Inbox),
                             "Back to the queue",
                             Some("Q"),
@@ -6211,17 +6462,19 @@ impl AppView {
                         )
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenGithubBtn), cx)),
                     )
-                    .child(
-                        components::button(
-                            t,
-                            "sent-again",
-                            ButtonKind::Ghost,
-                            None,
-                            "Write another review",
-                            Some("↵"),
+                    .when(x.new == 0, |d| {
+                        d.child(
+                            components::button(
+                                t,
+                                "sent-again",
+                                ButtonKind::Ghost,
+                                None,
+                                "Write another review",
+                                Some("↵"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
                         )
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
-                    ),
+                    }),
             )
     }
 
@@ -6511,11 +6764,8 @@ impl AppView {
                     .child(div().flex_1())
                     .children(actions),
             );
-        let sent = self
-            .submitted
-            .as_ref()
-            .filter(|x| self.s.pr.as_ref().is_some_and(|d| d.pr == x.pr));
-        let verdict = match sent {
+        let sent = self.sent_view();
+        let verdict = match &sent {
             Some(x) => self.render_sent(x),
             None => verdict_form,
         };
@@ -6543,7 +6793,9 @@ impl AppView {
                                 .text_size(px(34.))
                                 .line_height(px(40.))
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .child(if sent.is_some() {
+                                .child(if sent.as_ref().is_some_and(|x| x.new > 0) {
+                                    "New changes since your review".to_string()
+                                } else if sent.is_some() {
                                     "Review sent".to_string()
                                 } else if p.is_complete() {
                                     "All changes reviewed".to_string()
@@ -7299,6 +7551,9 @@ impl Render for AppView {
         // State only changes between frames: the cards are rebuilt once per frame.
         self.frame_cards.get_mut().clear();
         self.tick_motion(window);
+        if std::mem::take(&mut self.round_refresh) {
+            self.load_round(cx);
+        }
         // T-115: a narrow window shows the step rail instead of the sidebar.
         self.win_w = f32::from(window.viewport_size().width);
         self.narrow = self.win_w < NARROW_W;
@@ -7474,7 +7729,11 @@ impl Render for AppView {
                 this.dispatch(KeyAction::OpenOnGithub, cx);
             }))
             .on_action(cx.listener(|this, _: &ReviewAgainBtn, _w, cx| {
-                this.submitted = None;
+                if this.sent_view().is_some_and(|x| x.new > 0) {
+                    this.go_first_new();
+                } else {
+                    this.review_again();
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CopyForAgentBtn, _w, cx| {
