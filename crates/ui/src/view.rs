@@ -226,6 +226,10 @@ pub struct AppView {
     /// The queue is being fetched again (`r`) since then.
     refreshing: Option<Instant>,
     desc_field: Option<gpui::Entity<TextareaState>>,
+    filter_field: Option<gpui::Entity<TextareaState>>,
+    /// The running queue refresh is the timed one: no toast, no spinner.
+    quiet_refresh: bool,
+    clear_filter: bool,
     fill_desc: Option<String>,
     desc_cancel: Arc<Mutex<Option<agent::acp::Canceller>>>,
     ask_scroll: ScrollHandle,
@@ -323,6 +327,8 @@ enum Field {
     Agent,
     /// The author's description draft (T-114).
     Description,
+    /// The queue's `/` filter (T-117).
+    Filter,
 }
 
 /// Your latest review of the open PR as GitHub has it, and what changed
@@ -715,6 +721,9 @@ impl AppView {
             thread_sel: None,
             refreshing: None,
             desc_field: None,
+            filter_field: None,
+            quiet_refresh: false,
+            clear_filter: false,
             fill_desc: None,
             desc_cancel: Arc::default(),
             ask_scroll: ScrollHandle::new(),
@@ -730,6 +739,24 @@ impl AppView {
                 me.queue.status = QueueStatus::Cached(c.saved_at);
             }
             me.refresh_queue(cx);
+            // T-117: the queue keeps itself fresh, quietly, every 5 minutes.
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(300))
+                        .await;
+                    if this
+                        .update(cx, |view, cx| {
+                            view.quiet_refresh = true;
+                            view.refresh_queue(cx);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
             // T-111: a new user sees what is missing (gh, sign-in, agent).
             me.recheck_setup(cx, true);
         }
@@ -1089,6 +1116,12 @@ impl AppView {
                     }
                 }
                 KeyAction::Refresh => self.refresh_queue(cx),
+                // `/` filters the queue; esc drops the filter (T-117).
+                KeyAction::Filter => {
+                    self.composing = Some(Field::Filter);
+                    self.focus_field = Some(Some(Field::Filter));
+                }
+                KeyAction::Cancel if !self.queue.filter.is_empty() => self.drop_filter(),
                 KeyAction::BackToQueue => cx.quit(),
                 _ => {}
             },
@@ -1469,6 +1502,7 @@ impl AppView {
                 Some(Field::Ask) => self.submit_ask(cx),
                 Some(Field::Agent) => self.save_agent_cmd(cx),
                 Some(Field::Description) => self.save_description(cx),
+                Some(Field::Filter) => return false,
                 // The primary verdict: approve, or comment on your own PR.
                 Some(Field::Verdict) => {
                     let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
@@ -1484,6 +1518,7 @@ impl AppView {
                 None => return false,
             },
             "escape" if self.composing == Some(Field::Comment) => self.cancel_composer(),
+            "escape" if self.composing == Some(Field::Filter) => self.drop_filter(),
             // esc or ⇧⌘P (as on GitHub) from Write back to Preview.
             "escape" if self.composing == Some(Field::Description) => self.desc_to_preview(cx),
             "p" if self.composing == Some(Field::Description)
@@ -2434,6 +2469,34 @@ impl AppView {
         {
             a.update(cx, |r, cx| r.set_value(text, window, cx));
         }
+        if self.filter_field.is_none() {
+            let field = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .submit_on_enter(true)
+                    .placeholder("Filter by title, repository, author or #number")
+            });
+            cx.subscribe(&field, |this, f, ev: &InputEvent, cx| match ev {
+                InputEvent::Change => {
+                    let v = f.read(cx).value().to_string();
+                    this.queue.set_filter(&v);
+                    cx.notify();
+                }
+                // ↵ keeps the filter and gives j/k back to the list.
+                InputEvent::PressEnter { .. } => {
+                    this.composing = None;
+                    this.focus_field = Some(None);
+                    cx.notify();
+                }
+                _ => {}
+            })
+            .detach();
+            self.filter_field = Some(field);
+        }
+        if let Some(f) = self.filter_field.clone()
+            && std::mem::take(&mut self.clear_filter)
+        {
+            f.update(cx, |r, cx| r.set_value("", window, cx));
+        }
         if self.desc_field.is_none() {
             self.desc_field = Some(cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -2685,6 +2748,7 @@ impl AppView {
             Field::Ask => self.ask_field.as_ref(),
             Field::Agent => self.agent_field.as_ref(),
             Field::Description => self.desc_field.as_ref(),
+            Field::Filter => self.filter_field.as_ref(),
         }
     }
 
@@ -3146,7 +3210,9 @@ impl AppView {
                         let n = items.len();
                         view.queue.set_items(items);
                         view.queue.status = QueueStatus::Fresh;
-                        if matches!(view.nav.screen, Screen::Queue) {
+                        if matches!(view.nav.screen, Screen::Queue)
+                            && !std::mem::take(&mut view.quiet_refresh)
+                        {
                             let msg = match n {
                                 1 => "Up to date · 1 pull request".to_string(),
                                 n => format!("Up to date · {n} pull requests"),
@@ -3307,6 +3373,16 @@ impl AppView {
             34.
         } else {
             0.
+        }
+    }
+
+    /// esc on the queue filter: everything shows again.
+    fn drop_filter(&mut self) {
+        self.queue.set_filter("");
+        self.clear_filter = true;
+        if self.composing == Some(Field::Filter) {
+            self.composing = None;
+            self.focus_field = Some(None);
         }
     }
 
@@ -3756,7 +3832,19 @@ impl AppView {
                             .flex()
                             .gap(px(10.))
                             .text_size(px(15.))
-                            .child(div().text_color(rgb(t.colors.muted)).child(subtitle))
+                            .child(div().text_color(rgb(t.colors.muted)).child(
+                                if self.queue.filter.trim().is_empty() {
+                                    subtitle
+                                } else {
+                                    let n = self
+                                        .queue
+                                        .rows()
+                                        .iter()
+                                        .filter(|r| matches!(r, QueueRow::Item(_)))
+                                        .count();
+                                    format!("{n} matching \"{}\"", self.queue.filter.trim())
+                                },
+                            ))
                             .when(!status.is_empty(), |d| {
                                 d.child(div().text_color(rgb(status_color)).child(status))
                             }),
@@ -3764,7 +3852,7 @@ impl AppView {
             )
             // T-116: the spinner while GitHub answers (settings and refresh
             // live in the bottom bar now).
-            .when(self.refreshing.is_some(), |d| {
+            .when(self.refreshing.is_some() && !self.quiet_refresh, |d| {
                 d.child(
                     div()
                         .flex()
@@ -3872,6 +3960,25 @@ impl AppView {
                     .flex_col()
                     .pb(px(64.))
                     .child(header)
+                    .when(
+                        self.composing == Some(Field::Filter) || !self.queue.filter.is_empty(),
+                        |d| {
+                            d.child(
+                                div()
+                                    .mt(px(12.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(components::icon(Icon::Search, 16., t.colors.muted))
+                                    .child(
+                                        div().flex_1().children(
+                                            self.filter_field.as_ref().map(Textarea::new),
+                                        ),
+                                    )
+                                    .child(self.hint("esc", "clear")),
+                            )
+                        },
+                    )
                     .when_some(self.queue_placeholder(), |d, p| d.child(p))
                     .children(rows),
             )
@@ -3881,6 +3988,7 @@ impl AppView {
                         .gap(px(16.))
                         .child(self.hint("J K", "move"))
                         .child(self.hint("↵", "review"))
+                        .child(self.hint("/", "filter"))
                         .when(self.github, |d| {
                             d.child(
                                 div()
@@ -7768,6 +7876,7 @@ impl Render for AppView {
                     Field::Comment,
                     Field::Ask,
                     Field::Description,
+                    Field::Filter,
                 ]
                 .into_iter()
                 .find(|&f| {

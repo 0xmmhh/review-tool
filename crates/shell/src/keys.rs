@@ -99,6 +99,8 @@ pub enum KeyAction {
     /// `]t` / `[t` the next / previous comment thread in Comments (T-117).
     NextThread,
     PrevThread,
+    /// `/` filter the queue (T-117).
+    Filter,
 }
 
 impl KeyAction {
@@ -152,6 +154,7 @@ impl KeyAction {
             KeyAction::OtherSide => "← →",
             KeyAction::NextThread => "]t",
             KeyAction::PrevThread => "[t",
+            KeyAction::Filter => "/",
         }
     }
 }
