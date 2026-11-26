@@ -3006,6 +3006,7 @@ impl AppView {
             }
             KeyAction::MoveDown => self.move_cursor(1),
             KeyAction::MoveUp => self.move_cursor(-1),
+            KeyAction::OtherSide => self.switch_side(),
             KeyAction::HalfPageDown | KeyAction::HalfPageUp => {
                 let half = (f32::from(self.scroll.bounds().size.height) / 2. / rows::LINE_H).max(1.)
                     as isize;
@@ -3198,6 +3199,10 @@ impl AppView {
         if self.current_hunk().is_none() {
             return;
         }
+        // Side by side, j/k walk the rows (T-117).
+        if crate::settings::split_view() && !self.collapsed(self.step_hunks()[self.hunk_cur]) {
+            return self.move_split(d);
+        }
         let n = self.stops(self.hunk_cur);
         let next = self.line_cur as isize + d;
         if next >= 0 && (next as usize) < n {
@@ -3208,6 +3213,52 @@ impl AppView {
         } else if next >= n as isize && self.hunk_cur + 1 < self.step_hunks().len() {
             self.hunk_cur += 1;
             self.line_cur = 0;
+        }
+    }
+
+    /// j/k in split view: one row up or down, the new side when a row has
+    /// one, spilling into the next hunk at the ends.
+    fn move_split(&mut self, d: isize) {
+        let cards = self.card_models(self.nav.step);
+        let order = rows::split_order(&cards, self.hunk_cur);
+        let here =
+            rows::split_place(&cards, self.hunk_cur, self.line_cur).map_or(0, |(stop, _)| stop);
+        let next = here as isize + d;
+        if next >= 0 && (next as usize) < order.len() {
+            self.line_cur = order[next as usize];
+            return;
+        }
+        let n = self.step_hunks().len();
+        let to = if next < 0 {
+            self.hunk_cur.checked_sub(1)
+        } else {
+            Some(self.hunk_cur + 1).filter(|&h| h < n)
+        };
+        let Some(h) = to else {
+            return;
+        };
+        self.hunk_cur = h;
+        let k = self.step_hunks()[h];
+        if self.collapsed(k) {
+            self.line_cur = 0;
+            return;
+        }
+        let order = rows::split_order(&cards, h);
+        self.line_cur = if next < 0 {
+            order.last().copied().unwrap_or(0)
+        } else {
+            order.first().copied().unwrap_or(0)
+        };
+    }
+
+    /// ← / → in split view: the line on the other side of the cursor row.
+    fn switch_side(&mut self) {
+        if !crate::settings::split_view() {
+            return;
+        }
+        let cards = self.card_models(self.nav.step);
+        if let Some((_, Some(other))) = rows::split_place(&cards, self.hunk_cur, self.line_cur) {
+            self.line_cur = other;
         }
     }
 
@@ -5242,7 +5293,8 @@ impl AppView {
         }
         // T-106: old and new side by side.
         if crate::settings::split_view() {
-            rows::split(&mut cards);
+            let cols = diffview::split_cols(f32::from(self.scroll.bounds().size.width));
+            rows::split(&mut cards, cols);
         }
         cards
     }
