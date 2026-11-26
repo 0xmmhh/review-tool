@@ -17,7 +17,13 @@ pub enum EntryKind {
     /// A submitted review: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`.
     Review { state: String },
     /// An inline comment of a review, on `path` at `line` (None when outdated).
-    Inline { path: String, line: Option<u32> },
+    /// `id` is GitHub's id for replying in its thread (T-117).
+    Inline {
+        path: String,
+        line: Option<u32>,
+        #[serde(default)]
+        id: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +41,7 @@ const CONVERSATION_QUERY: &str = r#"query($owner: String!, $name: String!, $numb
       comments(first: 100) { nodes { author { login } body createdAt } }
       reviews(first: 100) { nodes {
         author { login } body state submittedAt
-        comments(first: 100) { nodes { author { login } body createdAt path line } }
+        comments(first: 100) { nodes { author { login } body createdAt path line databaseId } }
       } }
     }
   }
@@ -62,6 +68,26 @@ impl<R: Runner> GithubRest<R> {
             None,
         )?;
         parse_conversation(&json)
+    }
+
+    /// Reply to inline comment `id` in its thread. Outward-facing: callers
+    /// must have the user's go-ahead.
+    pub fn reply_inline(&self, pr: &PrRef, id: u64, body: &str) -> Result<(), GitError> {
+        if body.trim().is_empty() {
+            return Err(GitError::Parse("empty reply".to_string()));
+        }
+        let endpoint = format!(
+            "repos/{}/{}/pulls/{}/comments/{id}/replies",
+            pr.owner, pr.repo, pr.number
+        );
+        let body = format!("body={body}");
+        self.runner.run(
+            "gh",
+            &["api", endpoint.as_str(), "-f", body.as_str()],
+            None,
+            None,
+        )?;
+        Ok(())
     }
 
     /// Post `body` as a comment on the PR. Outward-facing: callers must have
@@ -143,6 +169,7 @@ pub fn parse_conversation(json: &str) -> Result<Vec<Entry>, GitError> {
                     line: lookup(c, &["line"])
                         .and_then(serde_json::Value::as_u64)
                         .and_then(|n| u32::try_from(n).ok()),
+                    id: lookup(c, &["databaseId"]).and_then(serde_json::Value::as_u64),
                 },
             });
         }
@@ -165,7 +192,7 @@ mod tests {
       "reviews":{"nodes":[
         {"author":{"login":"bob"},"body":"","state":"COMMENTED","submittedAt":"2026-11-03T08:00:00Z",
          "comments":{"nodes":[
-           {"author":{"login":"bob"},"body":"nit","createdAt":"2026-11-03T08:00:00Z","path":"src/a.rs","line":12},
+           {"author":{"login":"bob"},"body":"nit","createdAt":"2026-11-03T08:00:00Z","path":"src/a.rs","line":12,"databaseId":77},
            {"author":{"login":"bob"},"body":"old","createdAt":"2026-11-03T08:00:01Z","path":"src/b.rs","line":null}
          ]}},
         {"author":{"login":"cat"},"body":"","state":"APPROVED","submittedAt":"2026-11-04T08:00:00Z",
@@ -191,14 +218,16 @@ mod tests {
                     "bob".into(),
                     EntryKind::Inline {
                         path: "src/a.rs".into(),
-                        line: Some(12)
+                        line: Some(12),
+                        id: Some(77)
                     }
                 ),
                 (
                     "bob".into(),
                     EntryKind::Inline {
                         path: "src/b.rs".into(),
-                        line: None
+                        line: None,
+                        id: None
                     }
                 ),
                 (

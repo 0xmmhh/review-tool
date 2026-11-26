@@ -221,6 +221,8 @@ pub struct AppView {
     round_refresh: bool,
     /// "Write another review" on this PR: the sent card steps aside.
     again: Option<PrRef>,
+    /// The thread on a line picked in Comments (`]t`): ↵ replies in it.
+    thread_sel: Option<usize>,
     /// The queue is being fetched again (`r`) since then.
     refreshing: Option<Instant>,
     desc_field: Option<gpui::Entity<TextareaState>>,
@@ -710,6 +712,7 @@ impl AppView {
             round: None,
             round_refresh: false,
             again: None,
+            thread_sel: None,
             refreshing: None,
             desc_field: None,
             fill_desc: None,
@@ -2225,12 +2228,62 @@ impl AppView {
                 self.focus_field = Some(Some(Field::Reply));
                 return true;
             }
+            // `]t` / `[t`: the next / previous thread on a line (T-117).
+            KeyAction::NextThread | KeyAction::PrevThread => {
+                let places = self.thread_places();
+                if places.is_empty() {
+                    return true;
+                }
+                let n = places.len();
+                self.thread_sel = Some(match (self.thread_sel, action) {
+                    (None, KeyAction::NextThread) => 0,
+                    (None, _) => n - 1,
+                    (Some(i), KeyAction::NextThread) => (i + 1).min(n - 1),
+                    (Some(i), _) => i.saturating_sub(1),
+                });
+                let offset = usize::from(self.conversation_error.is_some());
+                if let Some((item, _, _)) = places.get(self.thread_sel.unwrap_or(0)) {
+                    self.conv_scroll.scroll_to_item(*item + offset);
+                }
+                return true;
+            }
+            KeyAction::Cancel if self.thread_sel.is_some() => {
+                self.thread_sel = None;
+                return true;
+            }
             _ => return false,
         };
         let max = f32::from(self.conv_scroll.max_offset().y);
         let y = (-f32::from(self.conv_scroll.offset().y) + step).clamp(0., max);
         self.conv_scroll.set_offset(gpui::point(px(0.), px(-y)));
         true
+    }
+
+    /// Threads on lines in the Comments timeline: (item index, the id to
+    /// reply to, "path:line").
+    fn thread_places(&self) -> Vec<(usize, Option<u64>, String)> {
+        let Some((_, entries)) = &self.conversation else {
+            return Vec::new();
+        };
+        crate::timeline::timeline(entries)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| match item {
+                crate::timeline::Item::Thread {
+                    path,
+                    line,
+                    entries,
+                } => {
+                    let id = entries.iter().find_map(|e| match &e.kind {
+                        git::EntryKind::Inline { id, .. } => *id,
+                        _ => None,
+                    });
+                    let place = line.map_or(path.to_string(), |l| format!("{path}:{l}"));
+                    Some((i, id, place))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The conversation of the PR under review: from the cache at once,
@@ -2291,9 +2344,17 @@ impl AppView {
         }
         self.posting = true;
         let job_pr = pr.clone();
-        let job = cx
-            .background_executor()
-            .spawn(async move { GithubRest::new(SystemRunner).add_comment(&job_pr, &body) });
+        // A selected thread gets the reply in it (T-117).
+        let thread = self
+            .thread_sel
+            .and_then(|i| self.thread_places().get(i).and_then(|(_, id, _)| *id));
+        let job = cx.background_executor().spawn(async move {
+            let gh = GithubRest::new(SystemRunner);
+            match thread {
+                Some(id) => gh.reply_inline(&job_pr, id, &body),
+                None => gh.add_comment(&job_pr, &body),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
@@ -2984,6 +3045,7 @@ impl AppView {
     /// Per-session view state that must not leak between reviews.
     fn reset_review_state(&mut self) {
         self.seen_sig = None;
+        self.thread_sel = None;
         self.ask_msgs.clear();
         self.checks = None;
         self.approved = self.s.approvals();
@@ -5950,7 +6012,7 @@ impl AppView {
     /// first, and a reply composer at the bottom.
     /// One timeline item of the Comments tab (T-115): a comment bubble, a
     /// review event, or a thread of inline comments on one line.
-    fn timeline_item(&self, item: &crate::timeline::Item, now: i64) -> gpui::Div {
+    fn timeline_item(&self, item: &crate::timeline::Item, now: i64, selected: bool) -> gpui::Div {
         use crate::timeline::Item;
         let t = &self.theme;
         let when = |e: &git::Entry| {
@@ -6013,7 +6075,20 @@ impl AppView {
                 .text_color(rgb(t.colors.ink))
                 .child(who.to_string())
         };
-        let row = || div().flex().items_start().gap(px(12.));
+        // Each item draws its piece of the timeline's thread behind the
+        // markers, so the items stay direct children of the scroll view
+        // (T-117: `]t` scrolls to a thread by index).
+        let row = || {
+            div().relative().flex().items_start().gap(px(12.)).child(
+                div()
+                    .absolute()
+                    .top(px(14.))
+                    .bottom(px(-18.))
+                    .left(px(15.))
+                    .w(px(2.))
+                    .bg(rgba(t.colors.hairline)),
+            )
+        };
         match item {
             Item::Comment(e) => row().child(marker(self.user_avatar(&e.author, 28.))).child(
                 bubble()
@@ -6074,6 +6149,9 @@ impl AppView {
                     .child(marker(dot(Icon::MessageSquare, t.colors.brand)))
                     .child(
                         bubble()
+                            .when(selected, |d| {
+                                d.border_color(rgba(components::with_alpha(t.colors.brand, 0xcc)))
+                            })
                             .child(
                                 bubble_head()
                                     .child(
@@ -6205,10 +6283,20 @@ impl AppView {
                     .text_color(rgb(t.colors.faint))
                     .child("No comments yet."),
             ],
-            Some(entries) => crate::timeline::timeline(entries)
-                .into_iter()
-                .map(|item| self.timeline_item(&item, now))
-                .collect(),
+            Some(entries) => {
+                let mut thread = 0;
+                crate::timeline::timeline(entries)
+                    .into_iter()
+                    .map(|item| {
+                        let selected = matches!(item, crate::timeline::Item::Thread { .. })
+                            && self.thread_sel == Some(thread);
+                        if matches!(item, crate::timeline::Item::Thread { .. }) {
+                            thread += 1;
+                        }
+                        self.timeline_item(&item, now, selected)
+                    })
+                    .collect()
+            }
         };
         self.card()
             .size_full()
@@ -6254,27 +6342,13 @@ impl AppView {
                     .py(px(18.))
                     .text_size(px(15.))
                     .line_height(px(22.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.))
                     .when_some(self.conversation_error.clone(), |d, err| {
                         d.child(div().text_color(rgb(t.colors.deletion)).child(err))
                     })
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .gap(px(18.))
-                            // The timeline's thread behind the avatars.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(14.))
-                                    .bottom(px(14.))
-                                    .left(px(15.))
-                                    .w(px(2.))
-                                    .bg(rgba(t.colors.hairline)),
-                            )
-                            .children(list),
-                    ),
+                    .children(list),
             )
             .child(
                 div()
@@ -6298,12 +6372,33 @@ impl AppView {
                             .map(|d| {
                                 if self.posting {
                                     d.child("Posting…")
-                                } else if self.composing == Some(Field::Reply) {
-                                    d.child(self.hint("⌘↵", "comment on GitHub"))
-                                        .child(self.hint("esc", "stop writing"))
                                 } else {
-                                    d.child(self.hint("↵", "reply"))
+                                    // T-117: replies go into a picked thread.
+                                    let place = self.thread_sel.and_then(|i| {
+                                        self.thread_places().get(i).map(|(_, _, p)| p.clone())
+                                    });
+                                    let target = match &place {
+                                        Some(p) => format!("reply on {p}"),
+                                        None => "comment on GitHub".to_string(),
+                                    };
+                                    if self.composing == Some(Field::Reply) {
+                                        d.child(self.hint("⌘↵", &target))
+                                            .child(self.hint("esc", "stop writing"))
+                                    } else {
+                                        d.child(self.hint(
+                                            "↵",
+                                            if place.is_some() {
+                                                "reply in thread"
+                                            } else {
+                                                "reply"
+                                            },
+                                        ))
+                                        .child(self.hint("]t [t", "threads"))
+                                        .when(place.is_some(), |d| {
+                                            d.child(self.hint("esc", "whole conversation"))
+                                        })
                                         .child(self.hint("J K", "scroll"))
+                                    }
                                 }
                             }),
                     ),
