@@ -87,6 +87,8 @@ pub struct HunkState<'a> {
     /// M6: body height factor while collapsing into / out of "Looks good"
     /// (1 = full card, 0 = header only). `None` = at rest.
     pub body: Option<f32>,
+    /// Changed since your last review (T-117).
+    pub new_since: bool,
 }
 
 /// Everything the cards of one step share.
@@ -728,6 +730,19 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 .child(div().text_color(rgb(t.colors.muted)).child(dir))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(file)),
         )
+        // T-117: changed since your last review.
+        .when(card.hunks.iter().any(|&i| cx.hunks[i].new_since), |d| {
+            d.child(
+                div()
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgba(components::with_alpha(t.colors.brand, 0x80)))
+                    .text_xs()
+                    .text_color(rgb(t.colors.brand))
+                    .child("New since your review"),
+            )
+        })
         .child(
             div()
                 .flex_1()
