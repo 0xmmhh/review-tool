@@ -158,12 +158,20 @@ pub struct CardModel {
     /// Step indices of the hunks in this card, in order.
     pub hunks: Vec<usize>,
     pub rows: Vec<Row>,
+    /// Whether the card draws its own header row. The step's first card
+    /// doesn't: the diff frame's fixed header shows it (T-120).
+    pub header: bool,
 }
 
 impl CardModel {
     /// Height of the rows under the header.
     pub fn body_height(&self) -> f32 {
         self.rows.iter().map(Row::height).sum()
+    }
+
+    /// Height of the card's own header row (0 without one).
+    pub fn header_h(&self) -> f32 {
+        if self.header { HEADER_H } else { 0. }
     }
 }
 
@@ -217,6 +225,7 @@ pub fn build(sections: &[Section]) -> Vec<CardModel> {
                 status: h.status,
                 hunks: vec![s.step_i],
                 rows: Vec::new(),
+                header: true,
             });
         }
         let rows = &mut cards.last_mut().expect("pushed above").rows;
@@ -466,7 +475,7 @@ pub fn split_place(
 /// (collapsed) reports its card's top.
 pub fn cursor_offset(cards: &[CardModel], hunk: usize, line: usize) -> Option<(usize, f32)> {
     let c = cards.iter().position(|c| c.hunks.contains(&hunk))?;
-    let mut y = HEADER_H;
+    let mut y = cards[c].header_h();
     for row in &cards[c].rows {
         if row.bodies().contains(&(hunk, line)) {
             return Some((c, y));
@@ -515,7 +524,7 @@ pub fn visible_lines(
         let (Some(Some(card_top)), Some(true)) = (tops.get(c), open.get(c)) else {
             continue;
         };
-        let mut y = card_top + HEADER_H;
+        let mut y = card_top + card.header_h();
         for row in &card.rows {
             let h = row.height();
             if y >= top && y + h <= bottom {
@@ -913,6 +922,7 @@ mod tests {
             status: FileStatus::Modified,
             hunks: vec![0],
             rows,
+            header: true,
         }];
         split(&mut cards, 0);
         assert_eq!(
