@@ -54,6 +54,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-116 | Narrow layout, sent review, reviewer stats, thread snippets | done (Opus) |
 | T-117 | Second round, review state from GitHub, split view, thread replies, queue filter | done (Opus) |
 | T-118 | Button review: proposal + first fixes (Approved label, header hides cursor, Comment now) | done (Opus) |
+| T-120 | Fixed diff frame with a pinned file header; sidebar narrows with the window | done (Opus) |
 | T-119 | Design pass 1 (Impeccable critique): queue order + contrast, agent status, wording, Submit/Comments | done (Opus) |
 
 ## Later waves: cards written after the previous wave is reviewed

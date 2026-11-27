@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-119). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-120). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -164,7 +164,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - `emil-design-eng`, `break-ui`, `improve-animations`, `animate`;
        - since 2026-11-28 also `impeccable` (no hooks), `design-taste-frontend` and `transitions-dev`/`transitions-polish`. These are web-oriented, so use their principles, not their code.
 
-       First pass done: T-119 (Impeccable critique 26/40 → fixes). Next: re-run the critique, then `break-ui` / `improve-animations`.
+       First pass done: T-119 (Impeccable critique 26/40 → fixes); T-120 fixed diff frame (user feedback). Next: re-run the critique, then `break-ui` / `improve-animations`.
     3. **More languages:** syntax highlighting beyond today's grammars (C# first: the user asked for it before).
     4. **Release.** No Developer ID needed: Gatekeeper only blocks files with the quarantine flag (set by browsers, Homebrew casks), and `curl` and source builds do not set it. Plan:
        - a public GitHub repo with Releases holding an ad-hoc signed `Review.app` (arm64 + x86_64);
