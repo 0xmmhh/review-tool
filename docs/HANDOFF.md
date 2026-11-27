@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-120). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-121). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -146,6 +146,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 23. ~~T-111~~ first-run checklist (gh, sign-in via `gh auth login --web`, agent), auto-opens when something is missing; `W` in settings.
 24. **Backlog from the user (2026-11-27), not started:**
     - **AI summary card:** a short agent-written intro to the PR in the sidebar card under the title (today it is the PR body's excerpt). The user liked the idea; later.
+    - **Accent colour:** the user dislikes the mint (2026-11-28): pick a new accent in the design pass (try Impeccable `colorize`), ask with options.
     - **Redesign away from the video:** first step done in T-112 (graphite + mint, Code/Comments/Submit, rail). Further look changes: ask the user.
     - Distribution: a signed/notarized .app or Homebrew cask (needs a Developer ID).
 25. ~~T-112~~ graphite + mint palette, outlined pills, Code / Comments / Submit, ⌘B collapses to a rail.
