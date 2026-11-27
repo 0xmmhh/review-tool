@@ -83,6 +83,8 @@ pub enum Row {
         left: Option<(Line, Option<usize>)>,
         right: Option<(Line, Option<usize>)>,
         reveal: Option<Reveal>,
+        /// Text rows the longer side wraps to (T-117; 1 = one line).
+        wrap: u8,
     },
     /// The open comment composer, under hunk line `body`.
     Composer { hunk: usize, body: usize },
@@ -139,7 +141,8 @@ impl Row {
     pub fn height(&self) -> f32 {
         match self {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
-            Row::Line { .. } | Row::Split { .. } => LINE_H,
+            Row::Line { .. } => LINE_H,
+            Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { .. } => COMPOSER_H,
             Row::Draft { .. } => DRAFT_H,
             Row::Note { .. } => NOTE_H,
@@ -293,7 +296,48 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
 /// Turn each card's line rows into split rows (T-106): context on both
 /// sides, and within each change run the n-th deleted line beside the n-th
 /// added one (the longer side gets blank partners). Other rows stay.
-pub fn split(cards: &mut [CardModel]) {
+/// Most text rows one split line wraps to; longer lines are cut.
+pub const MAX_WRAP: u8 = 8;
+
+/// Text rows `text` needs at `cols` characters per row (0 = no wrapping).
+pub fn wrap_rows(text: &str, cols: usize) -> u8 {
+    if cols == 0 {
+        return 1;
+    }
+    // GPUI wraps at spaces and breaks only words longer than a row, so a
+    // plain `len / cols` comes out short; play the same greedy wrap (with a
+    // column to spare for rounding).
+    let cols = cols.saturating_sub(1).max(1);
+    let width = |w: &str| -> usize { w.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum() };
+    let (mut rows, mut col) = (1usize, 0usize);
+    for word in text.split_inclusive(' ') {
+        let (full, ink) = (width(word), width(word.trim_end_matches(' ')));
+        if col > 0 && col + ink > cols {
+            rows += 1;
+            col = 0;
+        }
+        if col == 0 && ink > cols {
+            rows += (ink - 1) / cols;
+            col = ink % cols;
+        } else {
+            col += full;
+        }
+    }
+    u8::try_from(rows).unwrap_or(MAX_WRAP).clamp(1, MAX_WRAP)
+}
+
+/// Lay `cards` out side by side: old lines on the left, new on the right,
+/// a run of deletions paired with the additions after it. Lines longer
+/// than `cols` characters wrap (0 = never).
+pub fn split(cards: &mut [CardModel], cols: usize) {
+    let wrap_of = |l: &Option<(Line, Option<usize>)>, r: &Option<(Line, Option<usize>)>| {
+        [l, r]
+            .into_iter()
+            .flatten()
+            .map(|(line, _)| wrap_rows(&line.text, cols))
+            .max()
+            .unwrap_or(1)
+    };
     for card in cards {
         let mut out = Vec::with_capacity(card.rows.len());
         let mut dels: Vec<(usize, Line, Option<usize>)> = Vec::new();
@@ -305,11 +349,17 @@ pub fn split(cards: &mut [CardModel]) {
             for _ in 0..n {
                 let (l, r): (Option<(usize, Line, Option<usize>)>, _) = (d.next(), a.next());
                 let hunk = l.as_ref().or(r.as_ref()).map_or(0, |x| x.0);
+                let (left, right) = (
+                    l.map(|(_, line, b)| (line, b)),
+                    r.map(|(_, line, b)| (line, b)),
+                );
+                let wrap = wrap_of(&left, &right);
                 out.push(Row::Split {
                     hunk,
-                    left: l.map(|(_, line, b)| (line, b)),
-                    right: r.map(|(_, line, b)| (line, b)),
+                    left,
+                    right,
                     reveal: None,
+                    wrap,
                 });
             }
         };
@@ -331,11 +381,13 @@ pub fn split(cards: &mut [CardModel]) {
                     LineKind::Add => adds.push((hunk, line, body)),
                     LineKind::Context => {
                         flush(&mut out, &mut dels, &mut adds);
+                        let wrap = wrap_rows(&line.text, cols);
                         out.push(Row::Split {
                             hunk,
                             left: Some((line.clone(), body)),
                             right: Some((line, body)),
                             reveal,
+                            wrap,
                         });
                     }
                 },
@@ -348,6 +400,65 @@ pub fn split(cards: &mut [CardModel]) {
         flush(&mut out, &mut dels, &mut adds);
         card.rows = out;
     }
+}
+
+/// The cursor's stops in step hunk `hunk` of a split layout, top to
+/// bottom: one per row, the new side when it has a line (T-117: walking
+/// the hunk's own line order jumped left and right, and up again).
+pub fn split_order(cards: &[CardModel], hunk: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    for row in cards.iter().flat_map(|c| &c.rows) {
+        if let Row::Split {
+            hunk: h,
+            left,
+            right,
+            ..
+        } = row
+            && *h == hunk
+        {
+            let pick = right
+                .as_ref()
+                .and_then(|(_, b)| *b)
+                .or_else(|| left.as_ref().and_then(|(_, b)| *b));
+            if let Some(b) = pick
+                && !v.contains(&b)
+            {
+                v.push(b);
+            }
+        }
+    }
+    v
+}
+
+/// The split row holding line `body` of step hunk `hunk`: its stop in
+/// [`split_order`] and the line on the other side, if any.
+pub fn split_place(
+    cards: &[CardModel],
+    hunk: usize,
+    body: usize,
+) -> Option<(usize, Option<usize>)> {
+    let order = split_order(cards, hunk);
+    for row in cards.iter().flat_map(|c| &c.rows) {
+        if let Row::Split {
+            hunk: h,
+            left,
+            right,
+            ..
+        } = row
+            && *h == hunk
+        {
+            let (l, r) = (
+                left.as_ref().and_then(|(_, b)| *b),
+                right.as_ref().and_then(|(_, b)| *b),
+            );
+            if l == Some(body) || r == Some(body) {
+                let stop = r.or(l)?;
+                let other = if l == Some(body) { r } else { l }.filter(|o| *o != body);
+                return Some((order.iter().position(|&b| b == stop)?, other));
+            }
+        }
+    }
+    None
 }
 
 /// Card index and y offset (from the card's top, header included) of the
@@ -803,14 +914,30 @@ mod tests {
             hunks: vec![0],
             rows,
         }];
-        split(&mut cards);
+        split(&mut cards, 0);
         assert_eq!(
             kinds(&cards[0]),
             ["1|1", "2|2", "3|_", "4|3", "_|4", "draft1"]
         );
+        // j/k walk the rows, new side first; the old side is one ← away.
+        assert_eq!(split_order(&cards, 0), vec![0, 3, 2, 4, 5]);
+        assert_eq!(split_place(&cards, 0, 1), Some((1, Some(3))));
+        assert_eq!(split_place(&cards, 0, 3), Some((1, Some(1))));
+        assert_eq!(split_place(&cards, 0, 0), Some((0, None)));
         // The cursor finds a line on either side; both sides count as seen.
         assert_eq!(cursor_offset(&cards, 0, 3), Some((0, HEADER_H + LINE_H)));
         assert_eq!(cards[0].rows[1].bodies(), vec![(0, 1), (0, 3)]);
         assert_eq!(cards[0].rows[0].bodies(), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn long_lines_wrap_to_more_rows() {
+        assert_eq!(wrap_rows("short", 41), 1);
+        assert_eq!(wrap_rows(&"x".repeat(81), 41), 3);
+        // Words move whole to the next row, as GPUI wraps them.
+        assert_eq!(wrap_rows("aaaa bbbb cccc", 11), 2);
+        assert_eq!(wrap_rows("aaaa bbbbbb cccc", 11), 3);
+        assert_eq!(wrap_rows(&"x".repeat(5000), 41), MAX_WRAP);
+        assert_eq!(wrap_rows(&"x".repeat(500), 0), 1);
     }
 }

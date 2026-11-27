@@ -94,6 +94,13 @@ pub enum KeyAction {
     NoteDismiss,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
+    /// `←` / `→` the other side of the row in split view (T-117).
+    OtherSide,
+    /// `]t` / `[t` the next / previous comment thread in Comments (T-117).
+    NextThread,
+    PrevThread,
+    /// `/` filter the queue (T-117).
+    Filter,
 }
 
 impl KeyAction {
@@ -144,6 +151,10 @@ impl KeyAction {
             KeyAction::NoteComment => "⇧M",
             KeyAction::NoteDismiss => "X",
             KeyAction::DraftDescription => "gd",
+            KeyAction::OtherSide => "← →",
+            KeyAction::NextThread => "]t",
+            KeyAction::PrevThread => "[t",
+            KeyAction::Filter => "/",
         }
     }
 }
