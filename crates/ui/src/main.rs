@@ -47,6 +47,10 @@ fn main() {
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
+        // GPUI hides the pointer on every key that types a letter (j, R…)
+        // until the mouse moves; in a keyboard-driven app it kept vanishing
+        // (user, 2026-11-28).
+        cx.set_cursor_hide_mode(gpui::CursorHideMode::Never);
         cx.bind_keys([
             gpui::KeyBinding::new("tab", view::NextTabKey, Some(view::KEY_CONTEXT)),
             gpui::KeyBinding::new("shift-tab", view::PrevTabKey, Some(view::KEY_CONTEXT)),
