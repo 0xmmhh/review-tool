@@ -85,7 +85,7 @@ Source documents (in `../review-tool-handoff/`):
 Verified end to end on graftui#72: 24 hunks, 9 steps.
 
 ## 5. How to verify UI work (lessons learned)
-- **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. The app bundle comes from `./scripts/bundle.sh` (`--install` puts it in `~/Applications`). **For the user to test, launch `target/release/review`** (`cargo build --release -p ui`). Debug is noticeably slower.
+- **Run:** `cargo run -p ui --bin review` (GitHub queue), `-- --demo`, `-- <repo>`. The app bundle comes from `./scripts/bundle.sh` (`--install` puts it in `~/Applications`). **For the user to test, run `./scripts/bundle.sh --install`:** the user opens Review.app from `~/Applications`, so a bare `target/release/review` left them on an old build (2026-11-28). Debug is noticeably slower.
 - `REVIEW_PROFILE=1` logs frame build times and intervals, plus per frame the cursor's screen y, scroll offset/target and card layout vs. model heights.
 - `REVIEW_ASK="question"` opens the Ask panel and asks the real agent about the cursor line after autostart (spends tokens).
 - `REVIEW_DRAFT="text"` holds a comment on the cursor line after autostart (local DB only). **Delete test drafts afterwards** (`sqlite3 …/review.db "delete from drafts where …"`), or they would go into the user's real review.
