@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-27 (after T-112). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-118). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -159,7 +159,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 32. ~~T-116~~ narrow layout (lights inset, Ask folds the sidebar or overlays), sent-review card, reviewer stats with time spent, thread code snippets, queue bottom bar with refresh feedback, composer drawer close.
 33. ~~T-117~~ functional finish: review state and second round from GitHub (New since your review, Review what's new), open review switches to the latest head, split view wrap/divider/row cursor (← → other side), `]t` thread replies, `/` queue filter, quiet 5-min queue refresh. Merge from the app: dropped (user: reviewers don't merge). **Next: the cosmetic phase (29: button review, design skills, languages, release).**
 29. **Road to release (user, 2026-11-27), in this order:**
-    1. **Button review:** go over every button in the UI (labels, keycaps, primary/secondary, placement, which ones are still needed) and propose changes to the user.
+    1. **Button review:** done as a proposal (T-118); fixes 1–4 merged. Proposals 5–11 in `tasks/T-118.md` await the user's decision.
     2. **Design polish with the design skills** (the installed skills `emil-design-eng`, `break-ui`, `improve-animations`, `animate`) over all screens.
     3. **More languages:** syntax highlighting beyond today's grammars (C# first: the user asked for it before).
     4. **Release.** No Developer ID needed: Gatekeeper only blocks files with the quarantine flag (set by browsers, Homebrew casks), and `curl` and source builds do not set it. Plan:
