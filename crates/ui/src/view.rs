@@ -220,6 +220,8 @@ pub struct AppView {
     round: Option<Round>,
     /// Load `round` at the next frame (a review started or was sent).
     round_refresh: bool,
+    /// `R` in the workspace: reload the open PR (T-121).
+    refresh_requested: bool,
     /// "Write another review" on this PR: the sent card steps aside.
     again: Option<PrRef>,
     /// The thread on a line picked in Comments (`]t`): ↵ replies in it.
@@ -295,6 +297,41 @@ fn plan_job(s: &mut Session) -> Option<PlanJob> {
         cwd: s.repo.clone(),
         req: s.plan_request(),
     })
+}
+
+/// The signed-in GitHub login, asked once per run (T-121).
+fn my_login(gh: &GithubRest<SystemRunner>) -> Option<String> {
+    static LOGIN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    LOGIN.get_or_init(|| gh.viewer_login().ok()).clone()
+}
+
+/// What others added to a PR's conversation since `before`, as one toast
+/// line ("0xjjdd approved", "2 new comments"), or None (T-121).
+fn activity_toast(before: &[git::Entry], after: &[git::Entry], me: Option<&str>) -> Option<String> {
+    let last = before
+        .iter()
+        .map(|e| e.created_at.as_str())
+        .max()
+        .unwrap_or("");
+    let new: Vec<&git::Entry> = after
+        .iter()
+        .filter(|e| e.created_at.as_str() > last && Some(e.author.as_str()) != me)
+        .collect();
+    // A review says the most: approve / request changes first.
+    let review = new.iter().rev().find_map(|e| match &e.kind {
+        git::EntryKind::Review { state } => match state.as_str() {
+            "APPROVED" => Some(format!("{} approved", e.author)),
+            "CHANGES_REQUESTED" => Some(format!("{} requested changes", e.author)),
+            _ => None,
+        },
+        _ => None,
+    });
+    match (review, new.as_slice()) {
+        (Some(r), _) => Some(r),
+        (None, []) => None,
+        (None, [one]) => Some(format!("{} commented", one.author)),
+        (None, many) => Some(format!("{} new comments", many.len())),
+    }
 }
 
 /// A step's diff, ready to draw (T-120): the file sections that scroll
@@ -725,6 +762,7 @@ impl AppView {
             submitted: None,
             round: None,
             round_refresh: false,
+            refresh_requested: false,
             again: None,
             thread_sel: None,
             refreshing: None,
@@ -757,6 +795,30 @@ impl AppView {
                         .update(cx, |view, cx| {
                             view.quiet_refresh = true;
                             view.refresh_queue(cx);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            // T-121: an open PR stays fresh too (comments, reviews, commits),
+            // every minute, unless a field has the keys.
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(60))
+                        .await;
+                    if this
+                        .update(cx, |view, cx| {
+                            let on_pr = matches!(
+                                view.nav.screen,
+                                Screen::Workspace { .. } | Screen::Description { .. }
+                            );
+                            if on_pr && view.composing.is_none() {
+                                view.refresh_open_pr(false, cx);
+                            }
                         })
                         .is_err()
                     {
@@ -1154,6 +1216,7 @@ impl AppView {
                     scroll_by(&self.desc_scroll, action)
                 }
                 KeyAction::Cancel if self.desc_draft.is_some() => self.discard_description(),
+                KeyAction::Refresh => self.refresh_requested = true,
                 KeyAction::Confirm => self.confirm_description(),
                 KeyAction::MoveDown
                 | KeyAction::MoveUp
@@ -1201,6 +1264,9 @@ impl AppView {
                 }
                 None => self.show_toast(format!("Marked {level}"), cx),
             }
+        }
+        if std::mem::take(&mut self.refresh_requested) {
+            self.refresh_open_pr(true, cx);
         }
         if std::mem::take(&mut self.conv_refresh) {
             self.load_conversation(cx);
@@ -2342,6 +2408,12 @@ impl AppView {
     /// The conversation of the PR under review: from the cache at once,
     /// then from GitHub in the background.
     fn load_conversation(&mut self, cx: &mut Context<Self>) {
+        self.fetch_conversation(false, cx);
+    }
+
+    /// Reload the open PR's comments and reviews. With `announce`, what
+    /// others added since the last load is said in a toast (T-121).
+    fn fetch_conversation(&mut self, announce: bool, cx: &mut Context<Self>) {
         let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
             return;
         };
@@ -2361,9 +2433,11 @@ impl AppView {
         }
         self.conversation_error = None;
         let fetch_pr = pr.clone();
-        let fetch = cx
-            .background_executor()
-            .spawn(async move { GithubRest::new(SystemRunner).conversation(&fetch_pr) });
+        let fetch = cx.background_executor().spawn(async move {
+            let gh = GithubRest::new(SystemRunner);
+            let me = if announce { my_login(&gh) } else { None };
+            gh.conversation(&fetch_pr).map(|e| (e, me))
+        });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
             let _ = this.update(cx, |view, cx| {
@@ -2371,9 +2445,19 @@ impl AppView {
                     return;
                 }
                 match result {
-                    Ok(entries) => {
+                    Ok((entries, me)) => {
                         let _ = JsonCache::new(JsonCache::default_dir())
                             .save(&git::conversation_key(&pr), &entries);
+                        let before = view
+                            .conversation
+                            .as_ref()
+                            .filter(|(p, _)| *p == pr)
+                            .map(|(_, e)| e.clone());
+                        if let (true, Some(before)) = (announce, before)
+                            && let Some(msg) = activity_toast(&before, &entries, me.as_deref())
+                        {
+                            view.show_toast(msg, cx);
+                        }
                         view.conversation = Some((pr, entries));
                     }
                     Err(err) => view.conversation_error = Some(err.to_string()),
@@ -3191,6 +3275,30 @@ impl AppView {
         .detach();
     }
 
+    /// The open PR, fresh from GitHub (T-121): comments and reviews (new
+    /// ones from others get a toast), the head (new commits switch the review
+    /// to them, T-117), your last review and CI. `loud` is `R`; the quiet one
+    /// runs every minute while a PR is open.
+    fn refresh_open_pr(&mut self, loud: bool, cx: &mut Context<Self>) {
+        let Some(Target::Pr(pr)) = self.open.clone() else {
+            return;
+        };
+        eprintln!(
+            "review: refreshing {} ({})",
+            pr.key(),
+            if loud { "R" } else { "timer" }
+        );
+        if loud {
+            self.show_toast("Checking GitHub for updates…".to_string(), cx);
+        }
+        if self.s.pr.as_ref().is_some_and(|d| d.pr == pr) {
+            self.fetch_conversation(true, cx);
+            self.round_refresh = true;
+            self.load_checks(cx);
+        }
+        self.load_detail(pr, cx);
+    }
+
     /// `Queue · N` in the sidebar: open PRs plus the local review.
     fn sync_queue_count(&mut self) {
         self.nav.queue_count = self.queue.count() + usize::from(self.queue.has_local);
@@ -3293,17 +3401,8 @@ impl AppView {
                     }
                 }
             }
-            // `r` reloads what the tab shows from GitHub.
-            KeyAction::Refresh => match self.nav.screen {
-                Screen::Workspace {
-                    tab: Tab::Conversation,
-                    ..
-                } => self.conv_refresh = true,
-                Screen::Workspace {
-                    tab: Tab::Verdict, ..
-                } => self.checks_refresh = true,
-                _ => {}
-            },
+            // `r` reloads the PR from GitHub, on any tab (T-121).
+            KeyAction::Refresh => self.refresh_requested = true,
             KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.sidebar = !self.sidebar,
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
@@ -3822,6 +3921,10 @@ impl AppView {
             .map_or(0, |d| d.as_secs() as i64);
         let (status, status_color) = match &self.queue.status {
             QueueStatus::Loading => ("Loading pull requests…".to_string(), t.colors.muted),
+            // The spinner on the right already says it (T-121).
+            QueueStatus::Cached(_) if self.refreshing.is_some() && !self.quiet_refresh => {
+                (String::new(), t.colors.faint)
+            }
             QueueStatus::Cached(_) => ("Refreshing…".to_string(), t.colors.faint),
             QueueStatus::Fresh | QueueStatus::Offline => (String::new(), t.colors.faint),
             QueueStatus::Failed(e) => (queue::friendly_error(e), t.colors.deletion),
@@ -8096,6 +8199,43 @@ fn scroll_by(handle: &ScrollHandle, a: KeyAction) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn entry(author: &str, at: &str, kind: git::EntryKind) -> git::Entry {
+        git::Entry {
+            author: author.to_string(),
+            body: String::new(),
+            created_at: at.to_string(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn activity_toast_names_new_activity_by_others() {
+        let c = || git::EntryKind::Comment;
+        let old = vec![entry("ann", "2026-11-28T10:00:00Z", c())];
+        assert_eq!(activity_toast(&old, &old, Some("me")), None);
+        let mine = [old.clone(), vec![entry("me", "2026-11-28T11:00:00Z", c())]].concat();
+        assert_eq!(activity_toast(&old, &mine, Some("me")), None);
+        let one = [old.clone(), vec![entry("ann", "2026-11-28T11:00:00Z", c())]].concat();
+        assert_eq!(
+            activity_toast(&old, &one, Some("me")).as_deref(),
+            Some("ann commented")
+        );
+        let two = [one.clone(), vec![entry("bob", "2026-11-28T12:00:00Z", c())]].concat();
+        assert_eq!(
+            activity_toast(&old, &two, Some("me")).as_deref(),
+            Some("2 new comments")
+        );
+        let approve = git::EntryKind::Review {
+            state: "APPROVED".to_string(),
+        };
+        let rev = [two, vec![entry("bob", "2026-11-28T13:00:00Z", approve)]].concat();
+        assert_eq!(
+            activity_toast(&old, &rev, Some("me")).as_deref(),
+            Some("bob approved")
+        );
+    }
     use super::{files_label, next_change};
 
     #[test]
