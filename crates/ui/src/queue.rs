@@ -63,10 +63,11 @@ pub fn section_title(section: Option<QueueSection>) -> &'static str {
     }
 }
 
-/// Display order: yours first, as in v1-01.
+/// Display order: what waits for your review first (user's choice,
+/// 2026-11-28; the video had yours first).
 const ORDER: [QueueSection; 3] = [
-    QueueSection::Yours,
     QueueSection::WaitingForYou,
+    QueueSection::Yours,
     QueueSection::Involved,
 ];
 
@@ -305,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_group_sections_in_video_order_and_limit_to_five() {
+    fn rows_put_waiting_first_and_limit_to_five() {
         let mut q = QueueModel::new(true, QueueStatus::Fresh);
         let mut items = vec![item(1, QueueSection::WaitingForYou)];
         items.extend((10..17).map(|n| item(n, QueueSection::Yours)));
@@ -322,22 +323,22 @@ mod tests {
         assert_eq!(
             rows[2],
             Row::Section {
+                section: Some(QueueSection::WaitingForYou),
+                count: 1
+            }
+        );
+        assert_eq!(
+            rows[4],
+            Row::Section {
                 section: Some(QueueSection::Yours),
                 count: 7
             }
         );
         assert_eq!(
-            rows[8],
+            rows[10],
             Row::ShowOlder {
                 section: QueueSection::Yours,
                 hidden: 2
-            }
-        );
-        assert_eq!(
-            rows[9],
-            Row::Section {
-                section: Some(QueueSection::WaitingForYou),
-                count: 1
             }
         );
         q.expand(QueueSection::Yours);

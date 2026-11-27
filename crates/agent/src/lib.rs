@@ -162,7 +162,7 @@ pub fn fallback_plan(req: &PlanRequest) -> Plan {
             Step {
                 title: format!("Review {path}"),
                 instruction: format!(
-                    "Read the changed hunks in {path} and check they behave as described."
+                    "Read the changes in {path} and check they do what the description says."
                 ),
                 hunks,
             }
