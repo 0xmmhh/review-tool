@@ -117,7 +117,7 @@ impl Theme {
                 brand_fg: 0x0b1f1c,
                 ink: 0xf2f3f5,
                 muted: 0xc4c8cf,
-                faint: 0x7c818b,
+                faint: 0x8b909a,
                 surface: 0x18191c,
                 sunken: 0x111214,
                 sunken2: 0x2a2c31,
