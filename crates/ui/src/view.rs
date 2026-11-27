@@ -1496,6 +1496,15 @@ impl AppView {
                 };
                 self.submit_review(verdict, cx)
             }
+            // ⌥⌘↵ in the line composer posts the comment at once (T-118).
+            "enter"
+                if k.modifiers.platform
+                    && k.modifiers.alt
+                    && self.composing == Some(Field::Comment)
+                    && self.s.pr.is_some() =>
+            {
+                self.comment_now(cx)
+            }
             "enter" if k.modifiers.platform => match self.composing {
                 Some(Field::Reply) => self.post_reply(cx),
                 Some(Field::Comment) => self.add_to_review(cx),
@@ -2047,6 +2056,7 @@ impl AppView {
         self.clear_comment = true;
         self.composing = Some(Field::Comment);
         self.focus_field = Some(Some(Field::Comment));
+        self.follow = true;
     }
 
     /// The composer's text and the line it is about, if open.
@@ -3514,7 +3524,9 @@ impl AppView {
         self.visual = None;
         self.hunk_cur = 0;
         self.line_cur = 0;
-        self.scroll.scroll_to_item(0);
+        // The very top, not `scroll_to_item(0)`: that puts the first card's
+        // top at the viewport's, under the floating step header (T-118).
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
     }
 
     /// j/k walk lines inside a hunk, then spill into the neighbouring hunk of the step.
@@ -5878,11 +5890,7 @@ impl AppView {
         };
         // Room above the first card for the floating header (last frame's
         // height; a first guess before it was laid out).
-        let head_h = self
-            .head_spot
-            .get()
-            .map_or(130., |b| f32::from(b.size.height))
-            + 12.;
+        let head_h = self.head_room();
         div()
             .relative()
             .flex()
@@ -6791,7 +6799,7 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .gap(px(14.))
-                            .child(row("Looks good", "by you", c.good_lines, t.colors.success))
+                            .child(row("Approved", "by you", c.good_lines, t.colors.success))
                             .child(row("Read", "on screen", c.read_lines, t.colors.brand))
                             .child(row("Not seen", "to go", c.unseen_lines, t.colors.faint)),
                     ),
@@ -7506,6 +7514,15 @@ impl AppView {
         Some(f32::from(card.top() - self.scroll.bounds().top()))
     }
 
+    /// Room above the first card for the floating step header: last
+    /// frame's height (a first guess before it was laid out).
+    fn head_room(&self) -> f32 {
+        self.head_spot
+            .get()
+            .map_or(130., |b| f32::from(b.size.height))
+            + 12.
+    }
+
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
     fn tick_motion(&mut self, window: &mut Window) {
         let now = std::time::Instant::now();
@@ -7526,11 +7543,17 @@ impl AppView {
         if self.follow {
             self.follow = false;
             if let Some(line_top) = self.cursor_line_top() {
+                // The floating step header covers the top of the column:
+                // follow inside the part below it, and keep an open
+                // composer under the line in view too (T-118).
+                let inset = self.head_room();
+                let composer =
+                    self.composer_at == Some((self.nav.step, self.hunk_cur, self.line_cur));
                 let target = motion::follow_offset(
                     self.smooth.heading(&self.scroll),
-                    line_top,
-                    rows::LINE_H,
-                    f32::from(self.scroll.bounds().size.height),
+                    line_top - inset,
+                    rows::LINE_H + if composer { rows::COMPOSER_H } else { 0. },
+                    f32::from(self.scroll.bounds().size.height) - inset,
                     f32::from(self.scroll.max_offset().y),
                     0.25,
                 );
