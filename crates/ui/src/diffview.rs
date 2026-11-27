@@ -695,7 +695,8 @@ fn draft_row(t: &Theme, text: &str) -> gpui::Div {
 /// The card header: badge, path, scope or hunk count, and the hunk's state
 /// (v1-03, v1-07): a folded category row, the approved "Looks good" row,
 /// or the comment/approve actions.
-fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
+/// A file card's header row: status, path, scope and the card's actions.
+pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
     let (dir, file) = card
         .path
         .rsplit_once('/')
@@ -801,30 +802,24 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         })
 }
 
-/// Render one file card.
+/// Render one file of the step inside the diff frame (T-120): a flat
+/// section, not a rounded card. Its header row (when it has one) opens it
+/// with a hairline; the frame's fixed header stands in for the first's.
 /// `window` is the part of the card's rows (px below its header) to build;
 /// the rest is kept as empty space of the same height (T-092).
 pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> gpui::Div {
-    let focus = card
-        .hunks
-        .iter()
-        .map(|&i| cx.hunks[i].focus_mix)
-        .fold(0., f32::max);
     let shell = div()
         .flex()
         .flex_col()
         .min_w_0()
         .flex_none()
-        .rounded(px(scale::RADIUS_2XL))
-        .overflow_hidden()
-        .bg(rgba(t.colors.card))
-        .border_1()
-        .border_color(rgba(mix_rgba(
-            t.colors.hairline_strong,
-            components::with_alpha(t.colors.accent_border, 0xff),
-            focus,
-        )))
-        .child(header(t, card, cx));
+        .when(card.header, |d| {
+            d.child(
+                header(t, card, cx)
+                    .border_t_1()
+                    .border_color(rgba(t.colors.hairline_strong)),
+            )
+        });
     let only = (card.hunks.len() == 1).then(|| &cx.hunks[card.hunks[0]]);
     let folded = only.is_some_and(|s| s.collapsed && s.body.is_none());
     if folded {
@@ -837,26 +832,14 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
         .flex_col()
         .when(before > 0., |d| d.child(div().flex_none().h(px(before))))
         .children({
-            // The card's last row follows its rounded corners: GPUI clips
-            // to a plain rectangle, so a square row background would poke
-            // out past the border (T-115).
-            let last = (after <= 0.).then(|| shown.end.saturating_sub(1));
-            let start = shown.start;
-            card.rows[shown].iter().enumerate().map(move |(i, row)| {
-                let el = match row {
-                    Row::Gap { .. } => gap_row(t, row, cursor_hunk),
-                    Row::Scope { row, .. } => scope_row(t, row),
-                    Row::Line { .. } => line_row(t, cx, row),
-                    Row::Split { .. } => split_row(t, cx, row),
-                    Row::Composer { .. } => composer_row(t, cx),
-                    Row::Draft { text, .. } => draft_row(t, text),
-                    Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
-                };
-                if Some(start + i) == last {
-                    el.rounded_b(px(scale::RADIUS_2XL - 1.)).overflow_hidden()
-                } else {
-                    el
-                }
+            card.rows[shown].iter().map(move |row| match row {
+                Row::Gap { .. } => gap_row(t, row, cursor_hunk),
+                Row::Scope { row, .. } => scope_row(t, row),
+                Row::Line { .. } => line_row(t, cx, row),
+                Row::Split { .. } => split_row(t, cx, row),
+                Row::Composer { .. } => composer_row(t, cx),
+                Row::Draft { text, .. } => draft_row(t, text),
+                Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
             })
         })
         .when(after > 0., |d| d.child(div().flex_none().h(px(after))));
