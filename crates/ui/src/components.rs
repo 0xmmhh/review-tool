@@ -91,14 +91,12 @@ pub fn section_label(t: &Theme, text: &str) -> Div {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Navy accent fill, brand-blue text ("Start the review", "Commit 6 files").
+    /// Accent fill, the screen's one main action ("Start the review", "Approve").
     Primary,
-    /// Flat dark grey fill, light text ("Amend", "Undo").
+    /// Flat grey fill ("Comment now", "Request changes").
     Secondary,
-    /// No fill until hovered.
+    /// No fill until hovered ("Cancel", "Discard").
     Ghost,
-    /// Green-tinted ("Looks good").
-    Success,
 }
 
 /// A 28px button: optional leading icon, label, optional trailing keycap.
@@ -120,12 +118,6 @@ pub fn button(
         ),
         ButtonKind::Secondary => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.ink, None),
         ButtonKind::Ghost => (None, rgba(c.glass_hover), c.muted, None),
-        ButtonKind::Success => (
-            Some(rgba(with_alpha(c.success, 0x24))),
-            rgba(with_alpha(c.success, 0x38)),
-            c.success,
-            None,
-        ),
     };
     div()
         .id(id)
