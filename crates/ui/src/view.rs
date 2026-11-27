@@ -3882,7 +3882,7 @@ impl AppView {
                 .flex()
                 .gap_2()
                 .px(px(12.))
-                .pt(px(26.))
+                .pt(px(20.))
                 .pb(px(8.))
                 .child(components::section_label(t, queue::section_title(*section)))
                 .child(
@@ -3992,7 +3992,21 @@ impl AppView {
                         },
                     )
                     .when_some(self.queue_placeholder(), |d, p| d.child(p))
-                    .children(rows),
+                    // T-119: the rows sit on the same dark glass as the
+                    // header, so they read on any wallpaper.
+                    .when(self.queue.count() > 0 || !self.github, |d| {
+                        d.child(
+                            div()
+                                .mt(px(12.))
+                                .px(px(8.))
+                                .pb(px(8.))
+                                .rounded(px(CARD_RADIUS))
+                                .bg(rgba(t.colors.glass_surface))
+                                .border_1()
+                                .border_color(rgba(t.colors.hairline_strong))
+                                .children(rows),
+                        )
+                    }),
             )
             .child(
                 div().absolute().left(px(10.)).bottom(px(10.)).child(
@@ -4597,16 +4611,33 @@ impl AppView {
                             .pl(px(12.))
                             .pr(px(12.))
                             .text_size(px(16.))
-                            .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
                             .map(|bar| match &self.prepare {
-                                // Only a plan still on its way is worth a
-                                // word here (T-115).
+                                // Only a plan on its way, or one that failed,
+                                // is worth a word here (T-115). A bare icon
+                                // said nothing (T-119).
                                 Prepare::Ready(p, session) if p == pr => bar
                                     .when(
                                         self.planning
                                             .as_ref()
                                             .is_some_and(|(k, _)| *k == session.key),
-                                        |bar| bar.child(self.plan_status(session)),
+                                        |bar| {
+                                            bar.child(components::icon(
+                                                Icon::Sparkles,
+                                                20.,
+                                                t.colors.muted,
+                                            ))
+                                            .child(self.plan_status(session))
+                                        },
+                                    )
+                                    .when(
+                                        self.plan_error.is_some() && !session.planned_by_agent,
+                                        |bar| {
+                                            bar.child(
+                                                div()
+                                                    .text_color(rgb(t.colors.muted))
+                                                    .child(self.plan_status(session)),
+                                            )
+                                        },
                                     )
                                     .child(components::button(
                                         t,
@@ -5331,7 +5362,14 @@ impl AppView {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .child(format!("From {}", home_relative(&self.s.repo))),
+                                    // A PR names its repo and branch, not the
+                                    // worktree path on disk (T-119).
+                                    .child(match &self.s.pr {
+                                        Some(d) => {
+                                            format!("{}/{} · {}", d.pr.owner, d.pr.repo, d.head_ref)
+                                        }
+                                        None => format!("From {}", home_relative(&self.s.repo)),
+                                    }),
                             ),
                     ),
             )
@@ -6046,7 +6084,8 @@ impl AppView {
                                             .child(if all_good {
                                                 format!("{done} of {total} · all good")
                                             } else {
-                                                format!("{done} of {total}")
+                                                // T-119: say what is counted.
+                                                format!("{done} of {total} approved")
                                             }),
                                     ),
                             )
@@ -6433,19 +6472,17 @@ impl AppView {
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Comments"),
                     )
+                    // T-119: a mint count like the queue's sections; the PR's
+                    // title is already in the sidebar.
                     .when_some(entries.filter(|e| !e.is_empty()), |d, e| {
-                        d.child(components::badge(t, e.len().to_string()))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(rgb(t.colors.muted))
-                            .child(format!("{} · {}", detail.pr.key(), detail.title)),
-                    ),
+                        d.child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(t.colors.brand))
+                                .child(e.len().to_string()),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -6854,15 +6891,6 @@ impl AppView {
                             "comments to send"
                         },
                         t.colors.brand,
-                    ))
-                    .child(tile(
-                        c.unseen_lines.to_string(),
-                        "lines not seen yet",
-                        if c.unseen_lines > 0 {
-                            t.colors.note_fg
-                        } else {
-                            t.colors.faint
-                        },
                     ))
                     .when(notes > 0, |d| {
                         d.child(tile(

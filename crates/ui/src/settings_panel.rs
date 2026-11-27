@@ -132,7 +132,7 @@ impl Item {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Item::Agent => "Installed ACP agents (‹ ›), or ↵ for any command",
+            Item::Agent => "Pick an installed agent (‹ ›), or ↵ to type a command",
             Item::Model => "Passed as --model; empty = the agent's default",
             Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
             Item::Answers => "How long the agent's answers in Ask are",
