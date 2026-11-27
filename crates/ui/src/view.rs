@@ -334,6 +334,14 @@ fn activity_toast(before: &[git::Entry], after: &[git::Entry], me: Option<&str>)
     }
 }
 
+/// How a markdown block's text is drawn as runs (T-122): its base colour
+/// and weight, and the byte ranges of inline code (monospaced).
+struct TextLook {
+    color: u32,
+    weight: gpui::FontWeight,
+    mono: Vec<std::ops::Range<usize>>,
+}
+
 /// A step's diff, ready to draw (T-120): the file sections that scroll
 /// and the fixed header of the diff frame with its focus (0..1).
 struct StepCards {
@@ -4308,22 +4316,38 @@ impl AppView {
                     .w_full()
                     .flex()
                     .justify_center()
+                    // T-122: no pill inside a pill (see the PR description).
                     .child(
-                        components::glass_bar(t)
-                            .py(px(6.))
-                            .pl(px(10.))
-                            .pr(px(6.))
-                            .text_size(px(16.))
-                            .child(components::icon(Icon::Sparkles, 20., t.colors.muted))
-                            .child(self.plan_status(s))
-                            .child(components::button(
-                                t,
-                                "start-review",
-                                ButtonKind::Primary,
-                                Some(Icon::ArrowRight),
-                                "Start the review",
-                                Some("↵"),
-                            )),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                components::glass_bar(t)
+                                    .h(px(40.))
+                                    .py_0()
+                                    .px(px(16.))
+                                    .gap(px(8.))
+                                    .text_size(px(15.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(components::icon(Icon::Sparkles, 18., t.colors.muted))
+                                    .child(self.plan_status(s)),
+                            )
+                            .child(
+                                components::button(
+                                    t,
+                                    "start-review",
+                                    ButtonKind::Primary,
+                                    Some(Icon::ArrowRight),
+                                    "Start the review",
+                                    Some("↵"),
+                                )
+                                .h(px(40.))
+                                .px(px(18.))
+                                .rounded_full()
+                                .text_size(px(16.))
+                                .shadow_lg(),
+                            ),
                     ),
             )
     }
@@ -4660,7 +4684,8 @@ impl AppView {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(8.))
+                            .gap_x(px(12.))
+                            .gap_y(px(6.))
                             .text_size(px(15.))
                             .text_color(rgb(t.colors.muted))
                             .child(pill(state, state_color))
@@ -4673,36 +4698,42 @@ impl AppView {
                                     queue::short_date(&d.created_at)
                                 ))
                             })
+                            // No "·" separators: one always ended up hanging at
+                            // a wrap; groups keep apart by the gap (T-122).
                             .when_some(detail, |row, d| {
-                                row.child(div().text_color(rgb(t.colors.faint)).child("·"))
-                                    .child(branch_chip(t, &d.head_ref))
-                                    .child(div().text_color(rgb(t.colors.faint)).child("→"))
-                                    .child(branch_chip(t, &d.base_ref))
+                                row.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(branch_chip(t, &d.head_ref))
+                                        .child(div().text_color(rgb(t.colors.faint)).child("→"))
+                                        .child(branch_chip(t, &d.base_ref)),
+                                )
                             })
                             .when_some(detail.filter(|d| d.changed_files > 0), |row, d| {
-                                row.child(div().text_color(rgb(t.colors.faint)).child("·"))
-                                    .child(
-                                        // One piece, so a wrap never splits it.
-                                        div()
-                                            .flex()
-                                            .gap(px(6.))
-                                            .whitespace_nowrap()
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(t.colors.success))
-                                                    .child(format!("+{}", d.additions)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(t.colors.deletion))
-                                                    .child(format!("−{}", d.deletions)),
-                                            )
-                                            .child(format!(
-                                                "in {} file{}",
-                                                d.changed_files,
-                                                if d.changed_files == 1 { "" } else { "s" }
-                                            )),
-                                    )
+                                row.child(
+                                    // One piece, so a wrap never splits it.
+                                    div()
+                                        .flex()
+                                        .gap(px(6.))
+                                        .whitespace_nowrap()
+                                        .child(
+                                            div()
+                                                .text_color(rgb(t.colors.success))
+                                                .child(format!("+{}", d.additions)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(rgb(t.colors.deletion))
+                                                .child(format!("−{}", d.deletions)),
+                                        )
+                                        .child(format!(
+                                            "in {} file{}",
+                                            d.changed_files,
+                                            if d.changed_files == 1 { "" } else { "s" }
+                                        )),
+                                )
                             }),
                     )
                     .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
@@ -4721,81 +4752,97 @@ impl AppView {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(
-                        components::glass_bar(t)
-                            .py(px(6.))
-                            .pl(px(12.))
-                            .pr(px(12.))
+                    // T-122: the main action floats on its own (no pill
+                    // inside a pill); what is going on sits beside it as a
+                    // quiet caption.
+                    .child({
+                        let caption = |color: u32| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .h(px(40.))
+                                .px(px(16.))
+                                .rounded_full()
+                                .bg(rgba(t.colors.glass_strong))
+                                .border_1()
+                                .border_color(rgba(t.colors.glass_border))
+                                .shadow_lg()
+                                .text_size(px(15.))
+                                .text_color(rgb(color))
+                        };
+                        let main = |id: &'static str, label: &str| {
+                            components::button(
+                                t,
+                                id,
+                                ButtonKind::Primary,
+                                Some(Icon::ArrowRight),
+                                label,
+                                Some("↵"),
+                            )
+                            .h(px(40.))
+                            .px(px(18.))
+                            .rounded_full()
                             .text_size(px(16.))
-                            .map(|bar| match &self.prepare {
-                                // Only a plan on its way, or one that failed,
-                                // is worth a word here (T-115). A bare icon
-                                // said nothing (T-119).
-                                Prepare::Ready(p, session) if p == pr => bar
-                                    .when(
-                                        self.planning
-                                            .as_ref()
-                                            .is_some_and(|(k, _)| *k == session.key),
-                                        |bar| {
-                                            bar.child(components::icon(
-                                                Icon::Sparkles,
-                                                20.,
-                                                t.colors.muted,
-                                            ))
-                                            .child(self.plan_status(session))
-                                        },
-                                    )
-                                    .when(
-                                        self.plan_error.is_some() && !session.planned_by_agent,
-                                        |bar| {
-                                            bar.child(
-                                                div()
-                                                    .text_color(rgb(t.colors.muted))
-                                                    .child(self.plan_status(session)),
-                                            )
-                                        },
-                                    )
-                                    .child(components::button(
-                                        t,
-                                        "start-review",
-                                        ButtonKind::Primary,
-                                        Some(Icon::ArrowRight),
-                                        "Start the review",
-                                        Some("↵"),
-                                    )),
-                                _ if self.can_resume() => bar
-                                    .child(format!(
-                                        "Reviewing · step {} of {}",
-                                        self.nav.step + 1,
-                                        self.nav.total_steps
-                                    ))
-                                    .child(components::button(
-                                        t,
-                                        "resume-review",
-                                        ButtonKind::Primary,
-                                        Some(Icon::ArrowRight),
-                                        "Back to the review",
-                                        Some("↵"),
-                                    )),
-                                Prepare::Failed(p, err) if p == pr => bar.child(
+                            .shadow_lg()
+                        };
+                        let bar = div().flex().items_center().gap(px(10.));
+                        match &self.prepare {
+                            // Only a plan on its way, or one that failed, is
+                            // worth a word here (T-115, T-119).
+                            Prepare::Ready(p, session) if p == pr => bar
+                                .when(
+                                    self.planning
+                                        .as_ref()
+                                        .is_some_and(|(k, _)| *k == session.key),
+                                    |bar| {
+                                        bar.child(
+                                            caption(t.colors.muted)
+                                                .child(components::icon(
+                                                    Icon::Sparkles,
+                                                    18.,
+                                                    t.colors.muted,
+                                                ))
+                                                .child(self.plan_status(session)),
+                                        )
+                                    },
+                                )
+                                .when(
+                                    self.plan_error.is_some() && !session.planned_by_agent,
+                                    |bar| {
+                                        bar.child(
+                                            caption(t.colors.muted)
+                                                .child(self.plan_status(session)),
+                                        )
+                                    },
+                                )
+                                .child(main("start-review", "Start the review")),
+                            _ if self.can_resume() => bar
+                                .child(caption(t.colors.muted).child(format!(
+                                    "Reviewing · step {} of {}",
+                                    self.nav.step + 1,
+                                    self.nav.total_steps
+                                )))
+                                .child(main("resume-review", "Back to the review")),
+                            Prepare::Failed(p, err) if p == pr => bar.child(
+                                caption(t.colors.deletion).child(
                                     div()
                                         .max_w(px(640.))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .text_color(rgb(t.colors.deletion))
                                         .child(format!(
                                             "Checkout failed: {}",
                                             err.lines().next().unwrap_or("")
                                         )),
                                 ),
-                                _ => bar.child(
-                                    div()
-                                        .text_color(rgb(t.colors.muted))
-                                        .child(format!("Checking out {}…", pr.key())),
-                                ),
-                            }),
-                    ),
+                            ),
+                            _ => bar.child(
+                                caption(t.colors.muted)
+                                    .child(format!("Checking out {}…", pr.key())),
+                            ),
+                        }
+                    }),
             )
     }
 
@@ -4870,11 +4917,14 @@ impl AppView {
     }
 
     /// `text` with its highlights, and every `path:line` into a file of the
-    /// diff underlined and clickable (T-074).
+    /// diff underlined and clickable (T-074); optionally drawn as runs so inline
+    /// code can be monospaced (T-122): `look` is the block's base colour and
+    /// weight plus the byte ranges set in the code font.
     fn linked_text(
         &self,
         text: String,
         hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+        look: Option<TextLook>,
     ) -> gpui::AnyElement {
         let t = &self.theme;
         let links: Vec<crate::refs::Ref> = crate::refs::find(&text)
@@ -4886,11 +4936,12 @@ impl AppView {
                     .any(|h| crate::refs::same_file(&h.path, &r.path))
             })
             .collect();
-        let (Some(on_ref), false) = (self.ref_handler.clone(), links.is_empty()) else {
+        let on_ref = self.ref_handler.clone().filter(|_| !links.is_empty());
+        if on_ref.is_none() && look.is_none() {
             return gpui::StyledText::new(text)
                 .with_highlights(hl)
                 .into_any_element();
-        };
+        }
         let link_style = gpui::HighlightStyle {
             color: Some(rgb(t.colors.brand).into()),
             underline: Some(gpui::UnderlineStyle {
@@ -4907,6 +4958,11 @@ impl AppView {
         cuts.extend(links.iter().flat_map(|l| [l.range.start, l.range.end]));
         cuts.sort_unstable();
         cuts.dedup();
+        if let Some(look) = &look {
+            cuts.extend(look.mono.iter().flat_map(|r| [r.start, r.end]));
+            cuts.sort_unstable();
+            cuts.dedup();
+        }
         let pieces: Vec<_> = cuts
             .windows(2)
             .filter_map(|w| {
@@ -4919,6 +4975,8 @@ impl AppView {
                     .iter()
                     .any(|l| l.range.start <= piece.start && piece.end <= l.range.end);
                 match (run, linked) {
+                    // Runs must cover every byte; highlights only the styled.
+                    (None, false) if look.is_some() => Some((piece, Default::default())),
                     (None, false) => None,
                     (Some(st), false) => Some((piece, st)),
                     (run, true) => Some((piece, run.unwrap_or_default().highlight(link_style))),
@@ -4931,8 +4989,45 @@ impl AppView {
             text.hash(&mut h);
             gpui::ElementId::Name(format!("md-links-{:x}", h.finish()).into())
         };
+        let styled = match &look {
+            Some(look) => {
+                let runs = pieces
+                    .iter()
+                    .filter(|(r, _)| !r.is_empty())
+                    .map(|(r, st)| {
+                        let mono = look
+                            .mono
+                            .iter()
+                            .any(|m| m.start <= r.start && r.end <= m.end);
+                        gpui::TextRun {
+                            len: r.len(),
+                            font: gpui::Font {
+                                weight: st.font_weight.unwrap_or(look.weight),
+                                style: st.font_style.unwrap_or_default(),
+                                ..gpui::font(if mono {
+                                    diffview::mono()
+                                } else {
+                                    crate::settings::ui_font()
+                                        .unwrap_or_else(|| ".SystemUIFont".to_string())
+                                        .into()
+                                })
+                            },
+                            color: st.color.unwrap_or_else(|| rgb(look.color).into()),
+                            background_color: st.background_color,
+                            underline: st.underline,
+                            strikethrough: None,
+                        }
+                    })
+                    .collect();
+                gpui::StyledText::new(text).with_runs(runs)
+            }
+            None => gpui::StyledText::new(text).with_highlights(pieces),
+        };
+        let Some(on_ref) = on_ref else {
+            return styled.into_any_element();
+        };
         let ranges = links.iter().map(|l| l.range.clone()).collect();
-        gpui::InteractiveText::new(id, gpui::StyledText::new(text).with_highlights(pieces))
+        gpui::InteractiveText::new(id, styled)
             .on_click(ranges, move |i, _window, cx| {
                 let l = &links[i];
                 on_ref(l.path.clone(), l.line, cx);
@@ -4995,12 +5090,18 @@ impl AppView {
     ) -> gpui::Div {
         use markdown::Block;
         let t = &self.theme;
-        let styled = |runs: &[markdown::Run]| {
+        // Inline code is monospaced and brighter than the prose. No tint:
+        // GPUI fills a run's whole line height, which read as blocks (T-122).
+        let styled = |runs: &[markdown::Run], color: u32, weight: gpui::FontWeight| {
             let mut text = String::new();
             let mut hl = Vec::new();
+            let mut mono = Vec::new();
             for r in runs {
                 let start = text.len();
                 text.push_str(&r.text);
+                if r.style.code {
+                    mono.push(start..text.len());
+                }
                 let st = &r.style;
                 if st.bold || st.italic || st.code || st.link {
                     hl.push((
@@ -5011,18 +5112,26 @@ impl AppView {
                             color: if st.link {
                                 Some(rgb(t.colors.brand).into())
                             } else if st.code {
-                                Some(rgb(t.diff.text).into())
+                                Some(rgb(t.colors.ink).into())
                             } else {
                                 None
                             },
-                            background_color: st.code.then(|| rgba(t.colors.glass_hover).into()),
                             ..Default::default()
                         },
                     ));
                 }
             }
-            self.linked_text(text, hl)
+            self.linked_text(
+                text,
+                hl,
+                Some(TextLook {
+                    color,
+                    weight,
+                    mono,
+                }),
+            )
         };
+        let body = (t.colors.muted, gpui::FontWeight::NORMAL);
         let block = |b: &Block| -> gpui::Div {
             match b {
                 // H1/H2 get a hairline under them, as on GitHub.
@@ -5045,8 +5154,8 @@ impl AppView {
                     }))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(t.colors.ink))
-                    .child(styled(runs)),
-                Block::Paragraph(runs) => div().child(styled(runs)),
+                    .child(styled(runs, t.colors.ink, gpui::FontWeight::BOLD)),
+                Block::Paragraph(runs) => div().child(styled(runs, body.0, body.1)),
                 Block::Item {
                     depth,
                     ordinal,
@@ -5093,7 +5202,12 @@ impl AppView {
                                 .text_color(rgb(color))
                                 .child(marker),
                         )
-                        .child(div().flex_1().min_w_0().child(styled(&runs)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(styled(&runs, body.0, body.1)),
+                        )
                 }
                 Block::Code(code) => div()
                     .rounded(px(10.))
@@ -5112,7 +5226,7 @@ impl AppView {
                     .border_l_2()
                     .border_color(rgba(t.colors.accent_border))
                     .text_color(rgb(t.colors.muted))
-                    .child(styled(runs)),
+                    .child(styled(runs, body.0, body.1)),
                 Block::Rule => div()
                     .my(px(4.))
                     .h(px(1.))
@@ -5140,10 +5254,12 @@ impl AppView {
             }
         }
         groups.extend(list);
+        // A readable measure (~80 characters) however wide the sheet (T-122).
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
+            .max_w(px(720.))
             .text_color(rgb(t.colors.muted))
             .children(groups)
     }

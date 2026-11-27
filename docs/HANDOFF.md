@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-121). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-122). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -31,7 +31,7 @@ Source documents (in `../review-tool-handoff/`):
 - Workflow history: first Opus planned and DeepSeek implemented via cards and prompts (`../prompts/`). **Since T-005 Opus implements directly.** Don't write DeepSeek prompts unless asked.
 
 ## 3. Repo and conventions
-- Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`).
+- Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`). Remote: **private** `github.com/0xmmhh/review` (since 2026-11-28; push `main` after merges; what goes public is decided later with the user).
 - Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (about 210 tests now).
 - One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Per task, write `tasks/T-xxx.md` (what was done + how it was verified), plus `T-xxx.review.md` when there are findings. Update `tasks/INDEX.md` status to `done (Opus)`. Save a screenshot `tasks/T-xxx-*.png` for UI work.
@@ -146,6 +146,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 23. ~~T-111~~ first-run checklist (gh, sign-in via `gh auth login --web`, agent), auto-opens when something is missing; `W` in settings.
 24. **Backlog from the user (2026-11-27), not started:**
     - **AI summary card:** a short agent-written intro to the PR in the sidebar card under the title (today it is the PR body's excerpt). The user liked the idea; later.
+    - **Theme colour settings** (user, 2026-11-28): let the user pick theme colours in settings. Do it at the very end.
     - **Accent colour:** the user dislikes the mint (2026-11-28): pick a new accent in the design pass (try Impeccable `colorize`), ask with options.
     - **Redesign away from the video:** first step done in T-112 (graphite + mint, Code/Comments/Submit, rail). Further look changes: ask the user.
     - Distribution: a signed/notarized .app or Homebrew cask (needs a Developer ID).
