@@ -17,7 +17,7 @@ Source documents (in `../review-tool-handoff/`):
 ## 2. The user (important)
 - Writes in **Polish**; answer in Polish. Code, docs, commits and task files are in English.
 - **Look since T-112 (user's choice):** graphite glass + mint accent, tabs Code / Comments / Submit, ⌘B collapses the sidebar to a rail. MOTION.md still holds for motion, no longer for colours and names.
-- **User decisions that override the videos (2026-11-27):** no keycaps inside words ("Queue", not "[Q]ueue"); `tab` cycles the sidebar tabs; "Low risk" instead of "Plumbing"; "Approved" instead of "Looks good"; "expand" instead of "unfold"; ⌘J/⌘K for steps; GitHub avatars of PR authors; fonts Helvetica Neue + JetBrains Mono 13 (settings).
+- **User decisions that override the videos (2026-11-27):** no keycaps inside words ("Queue", not "[Q]ueue"); `tab` cycles the sidebar tabs; "Low risk" instead of "Plumbing"; "Approved" instead of "Looks good"; "expand" instead of "unfold"; ⌘J/⌘K for steps; GitHub avatars of PR authors; fonts Helvetica Neue + JetBrains Mono 13 (settings). 2026-11-28: the queue lists "Waiting for you" first.
 - **Wants it 1:1 like the videos.** The 1git look was dropped on 2026-11-26 (D16).
 - **The feel (animations, transitions, smoothness) is the selling point.** Every UI change should eventually get its motion from MOTION.md.
 - **Current priority (2026-11-27): functionality first, look and motion later** (user: "Na razie najważniejsza jest funkcjonalność, potem skupimy się na wyglądzie"). Go task by task, in the order of §6.
@@ -147,7 +147,6 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 24. **Backlog from the user (2026-11-27), not started:**
     - **AI summary card:** a short agent-written intro to the PR in the sidebar card under the title (today it is the PR body's excerpt). The user liked the idea; later.
     - **Redesign away from the video:** first step done in T-112 (graphite + mint, Code/Comments/Submit, rail). Further look changes: ask the user.
-    - Queue order since T-119: Waiting for you first (user, 2026-11-28).
     - Distribution: a signed/notarized .app or Homebrew cask (needs a Developer ID).
 25. ~~T-112~~ graphite + mint palette, outlined pills, Code / Comments / Submit, ⌘B collapses to a rail.
 27. ~~T-113~~ keyboard-only pass + vim keys: `]n`/`[n`/`⇧M`/`x` for notes, `⇧⌘↵`/`⌥⌘↵` verdicts, setup checklist keys, `^N/^P/^F/^B/gt/gT/za`, j/k on the description; note card no longer clipped. **Rule from the user: everything must be doable from the keyboard from launch on; new UI gets a key and a keycap.**
