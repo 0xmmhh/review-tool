@@ -53,6 +53,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-115 | Feedback batch: draft editor, Comments timeline, layout fixes | done (Opus) |
 | T-116 | Narrow layout, sent review, reviewer stats, thread snippets | done (Opus) |
 | T-117 | Second round, review state from GitHub, split view, thread replies, queue filter | done (Opus) |
+| T-118 | Button review: proposal + first fixes (Approved label, header hides cursor, Comment now) | done (Opus) |
 
 ## Later waves: cards written after the previous wave is reviewed
 

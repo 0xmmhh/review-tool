@@ -72,24 +72,16 @@ impl Render for Gallery {
                         "g-secondary",
                         ButtonKind::Secondary,
                         None,
-                        "Amend",
-                        None,
+                        "Comment now",
+                        Some("⌥⌘↵"),
                     ))
                     .child(c::button(
                         t,
                         "g-ghost",
                         ButtonKind::Ghost,
-                        Some(Icon::Undo2),
-                        "Undo",
-                        Some("U"),
-                    ))
-                    .child(c::button(
-                        t,
-                        "g-success",
-                        ButtonKind::Success,
-                        Some(Icon::Check),
-                        "Looks good",
-                        Some("L"),
+                        None,
+                        "Cancel",
+                        Some("esc"),
                     ))
                     .child(
                         c::icon_button(t, "g-icon", Icon::SlidersHorizontal, false)

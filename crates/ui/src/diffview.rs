@@ -504,6 +504,18 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                             )
                             .on_click(|_, w, cx| w.dispatch_action(Box::new(CancelComment), cx)),
                         )
+                        // T-118: post this one comment at once (pull requests only).
+                        .when(cx.s.pr.is_some(), |d| {
+                            d.child(
+                                button(
+                                    "comment-now",
+                                    components::ButtonKind::Secondary,
+                                    "Comment now",
+                                    Some("⌥⌘↵"),
+                                )
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(CommentNow), cx)),
+                            )
+                        })
                         .child(
                             button(
                                 "comment-add",
