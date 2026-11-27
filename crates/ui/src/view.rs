@@ -84,7 +84,10 @@ const ASK_W: f32 = 440.;
 /// Space between the file cards of a step.
 const CARD_GAP: f32 = 12.;
 /// Sidebar width in the videos (logical px).
-const SIDEBAR_WIDTH: f32 = 375.;
+/// The sidebar's width range: it narrows with the window (a quarter of
+/// it) between these, and below `NARROW_W` gives way to the rail (T-120).
+const SIDEBAR_MIN_W: f32 = 280.;
+const SIDEBAR_MAX_W: f32 = 375.;
 /// Below this window width the sidebar gives way to the rail (T-115).
 const NARROW_W: f32 = 1000.;
 /// A pause longer than this does not count as time spent reviewing.
@@ -142,8 +145,6 @@ pub struct AppView {
     last_tab: Option<Tab>,
     tab_spots: [crate::transitions::Spot; 3],
     tabs_spot: crate::transitions::Spot,
-    /// The floating step header over the diff (T-115).
-    head_spot: crate::transitions::Spot,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
     pill_spot: crate::transitions::Spot,
@@ -294,6 +295,14 @@ fn plan_job(s: &mut Session) -> Option<PlanJob> {
         cwd: s.repo.clone(),
         req: s.plan_request(),
     })
+}
+
+/// A step's diff, ready to draw (T-120): the file sections that scroll
+/// and the fixed header of the diff frame with its focus (0..1).
+struct StepCards {
+    cards: Vec<gpui::Div>,
+    head: Option<gpui::Div>,
+    focus: f32,
 }
 
 /// The agent's display name: the command's first word (`omp`).
@@ -657,7 +666,6 @@ impl AppView {
             last_tab: None,
             tab_spots: Default::default(),
             tabs_spot: Default::default(),
-            head_spot: Default::default(),
             pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
@@ -3399,7 +3407,7 @@ impl AppView {
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
     fn sidebar_shown(&self) -> bool {
         let ask = self.ask_open || self.fx.ask_dock.is_some();
-        self.sidebar && !self.narrow && !(ask && self.win_w - SIDEBAR_WIDTH - ASK_W < MAIN_MIN_W)
+        self.sidebar && !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
     }
 
     /// The Ask panel lies over the diff: even beside the rail the diff
@@ -3518,6 +3526,11 @@ impl AppView {
         // Lines appear above the cursor: keep the cursor line where it is.
         self.smooth
             .anchor(&self.scroll, (target - cur) as f32 * rows::LINE_H);
+    }
+
+    /// The sidebar's width for this window (T-120).
+    fn sidebar_w(&self) -> f32 {
+        (self.win_w * 0.25).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
     }
 
     fn reset_cursor(&mut self) {
@@ -5195,7 +5208,7 @@ impl AppView {
                 )
         });
         div()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(self.sidebar_w()))
             .flex_none()
             .h_full()
             .flex()
@@ -5658,6 +5671,10 @@ impl AppView {
             })
             .collect();
         let mut cards = rows::build(&sections);
+        // The diff frame's fixed header shows the first card's (T-120).
+        if let Some(first) = cards.first_mut() {
+            first.header = false;
+        }
         // Held comments and the open composer hang under their lines (T-080).
         let local: HashMap<usize, usize> = ks.iter().enumerate().map(|(i, &k)| (k, i)).collect();
         for d in self.s.drafts() {
@@ -5725,13 +5742,7 @@ impl AppView {
 
     /// The file cards of `step`; `cur` is the focused hunk (None while the
     /// step is leaving), `enter` the M7 entry progress.
-    fn step_cards(
-        &self,
-        step: usize,
-        cur: Option<usize>,
-        enter: f32,
-        now: Instant,
-    ) -> Vec<gpui::Div> {
+    fn step_cards(&self, step: usize, cur: Option<usize>, enter: f32, now: Instant) -> StepCards {
         let t = &self.theme;
         let ks = self
             .s
@@ -5828,8 +5839,8 @@ impl AppView {
                     .then(|| self.card_top(c))
                     .flatten()
                     .unwrap_or(model_top);
-                model_top = top + rows::HEADER_H + card.body_height() + 2. + CARD_GAP;
-                let body_top = top + rows::HEADER_H;
+                model_top = top + card.header_h() + card.body_height();
+                let body_top = top + card.header_h();
                 (view_top - margin - body_top)..(view_top + view_h + margin - body_top)
             })
             .collect();
@@ -5839,7 +5850,35 @@ impl AppView {
             .iter()
             .position(|c| c.hunks.contains(&cur_i))
             .unwrap_or(usize::MAX);
-        cards
+        // The frame's fixed header names the file at the top of the view:
+        // the last one whose own header has scrolled out of sight (T-120).
+        let top_card = if scrolling {
+            (1..cards.len())
+                .rev()
+                .find(|&c| {
+                    self.card_top(c)
+                        .is_some_and(|y| y + cards[c].header_h() <= view_top + 0.5)
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let head = cards.get(top_card).map(|card| {
+            let dim = if top_card > focus_card {
+                AFTER_FOCUS
+            } else {
+                1.
+            };
+            diffview::header(t, card, &cx).opacity(enter * dim)
+        });
+        let focus = cards.get(top_card).map_or(0., |card| {
+            card.hunks
+                .iter()
+                .filter_map(|&i| cx.hunks.get(i))
+                .map(|h| h.focus_mix)
+                .fold(0., f32::max)
+        });
+        let cards = cards
             .iter()
             .enumerate()
             .map(|(c, card)| {
@@ -5850,7 +5889,8 @@ impl AppView {
                     .opacity(enter * dim)
                     .child(diffview::file_card(t, card, &cx, windows[c].clone()))
             })
-            .collect()
+            .collect();
+        StepCards { cards, head, focus }
     }
 
     fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
@@ -5926,94 +5966,24 @@ impl AppView {
             ),
             _ => (1., 1.),
         };
-        // Room above the first card for the floating header (last frame's
-        // height; a first guess before it was laid out).
-        let head_h = self.head_room();
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_w_0()
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("diff")
-                            .track_scroll(&self.scroll)
-                            .flex_1()
-                            // Without this a flex child grows to its content and never scrolls.
-                            .min_h_0()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(px(CARD_GAP))
-                            .pt(px(head_h))
-                            .children(cards),
-                    )
-                    .when_some(leaving, |d, (prev, alpha)| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .overflow_hidden()
-                                .flex()
-                                .flex_col()
-                                .gap(px(CARD_GAP))
-                                .pt(px(head_h))
-                                .opacity(alpha)
-                                .children(self.step_cards(prev, None, 1., now)),
-                        )
-                    })
-                    .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
-                        d.child(
-                            div().absolute().bottom(px(16.)).right(px(16.)).child(
-                                components::glass_bar(t)
-                                    .relative()
-                                    .child(crate::transitions::probe(&self.pill_spot))
-                                    .id("ask-pill")
-                                    .cursor_pointer()
-                                    .py(px(6.))
-                                    .text_size(px(15.))
-                                    .child(components::agent_icon(t, &agent_name(), 18.))
-                                    .child(format!("Ask {}", agent_name()))
-                                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
-                            ),
-                        )
-                    })
-                    .when_some(self.bottom_pill(now), |d, pill| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .bottom(px(16.))
-                                .left_0()
-                                .w_full()
-                                .flex()
-                                .justify_center()
-                                .child(pill),
-                        )
-                    }),
-            )
-            // T-115: the step header floats over the diff, so cards slide
-            // under its rounded corners instead of being cut square.
+        let StepCards { cards, head, focus } = cards;
+        // T-120: one fixed frame under the step header. Its top row names
+        // the file at the top of the view; only the code below it scrolls,
+        // so nothing shows through the frame's rounded corners.
+        let frame_border = diffview::mix_rgba(
+            t.colors.hairline_strong,
+            components::with_alpha(t.colors.accent_border, 0xff),
+            focus,
+        );
+        let root = div().relative().flex().flex_col().size_full().min_w_0();
+        root
+            // T-120: the step header sits above the diff frame; nothing
+            // scrolls under it any more.
             .child(
                 self.card()
-                    .absolute()
-                    .top_0()
-                    .left_0()
+                    .flex_none()
                     .w_full()
                     .bg(rgba(t.colors.glass_strong | 0xff))
-                    .child(crate::transitions::probe(&self.head_spot))
                     .px(px(16.))
                     .py(px(12.))
                     .flex()
@@ -6114,6 +6084,97 @@ impl AppView {
                                 )
                             }),
                     ),
+            )
+            .child(div().h(px(CARD_GAP)).flex_none())
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .rounded_t(px(scale::RADIUS_2XL))
+                            .border_1()
+                            .border_b_0()
+                            .border_color(rgba(frame_border))
+                            .bg(rgba(t.colors.card))
+                            .children(head)
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .id("diff")
+                                            .track_scroll(&self.scroll)
+                                            .flex_1()
+                                            // Without this a flex child grows to its content and never scrolls.
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .overflow_y_scroll()
+                                            .flex()
+                                            .flex_col()
+                                            .children(cards),
+                                    )
+                                    .when_some(leaving, |d, (prev, alpha)| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .left_0()
+                                                .size_full()
+                                                .overflow_hidden()
+                                                .flex()
+                                                .flex_col()
+                                                .opacity(alpha)
+                                                .children(
+                                                    self.step_cards(prev, None, 1., now).cards,
+                                                ),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
+                        d.child(
+                            div().absolute().bottom(px(16.)).right(px(16.)).child(
+                                components::glass_bar(t)
+                                    .relative()
+                                    .child(crate::transitions::probe(&self.pill_spot))
+                                    .id("ask-pill")
+                                    .cursor_pointer()
+                                    .py(px(6.))
+                                    .text_size(px(15.))
+                                    .child(components::agent_icon(t, &agent_name(), 18.))
+                                    .child(format!("Ask {}", agent_name()))
+                                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
+                            ),
+                        )
+                    })
+                    .when_some(self.bottom_pill(now), |d, pill| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(16.))
+                                .left_0()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .child(pill),
+                        )
+                    }),
             )
     }
 
@@ -7542,15 +7603,6 @@ impl AppView {
         Some(f32::from(card.top() - self.scroll.bounds().top()))
     }
 
-    /// Room above the first card for the floating step header: last
-    /// frame's height (a first guess before it was laid out).
-    fn head_room(&self) -> f32 {
-        self.head_spot
-            .get()
-            .map_or(130., |b| f32::from(b.size.height))
-            + 12.
-    }
-
     /// Per frame: start a cursor-follow scroll if asked, then advance it.
     fn tick_motion(&mut self, window: &mut Window) {
         let now = std::time::Instant::now();
@@ -7571,17 +7623,14 @@ impl AppView {
         if self.follow {
             self.follow = false;
             if let Some(line_top) = self.cursor_line_top() {
-                // The floating step header covers the top of the column:
-                // follow inside the part below it, and keep an open
-                // composer under the line in view too (T-118).
-                let inset = self.head_room();
+                // Keep an open composer under the line in view too (T-118).
                 let composer =
                     self.composer_at == Some((self.nav.step, self.hunk_cur, self.line_cur));
                 let target = motion::follow_offset(
                     self.smooth.heading(&self.scroll),
-                    line_top - inset,
+                    line_top,
                     rows::LINE_H + if composer { rows::COMPOSER_H } else { 0. },
-                    f32::from(self.scroll.bounds().size.height) - inset,
+                    f32::from(self.scroll.bounds().size.height),
                     f32::from(self.scroll.max_offset().y),
                     0.25,
                 );
@@ -7606,7 +7655,7 @@ impl AppView {
                         c,
                         f32::from(b.top() - viewport.top()),
                         f32::from(b.size.height),
-                        rows::HEADER_H + cards[c].body_height()
+                        cards[c].header_h() + cards[c].body_height()
                     ))
                 })
                 .collect();
