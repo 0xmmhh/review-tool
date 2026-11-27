@@ -46,6 +46,18 @@ pub fn code_px() -> gpui::Pixels {
 gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
+
+/// Characters that fit one side of a split row in a diff column `width`
+/// px wide (T-117): the half, less gutter, bar, marker, gaps and padding.
+/// Monospace advance is ~0.6 em.
+pub fn split_cols(width: f32) -> usize {
+    let text = (width - 3.) / 2. - GUTTER_W - 3. - 10. - 3. * 8. - 12.;
+    let char_w = f32::from(code_px()) * 0.6;
+    if width <= 0. || text <= char_w {
+        return 0;
+    }
+    (text / char_w).floor() as usize
+}
 /// Opacity of revealed context lines (C.3a "rendered dimmer").
 const DIM: f32 = 0.55;
 /// The character under the block cursor (dark on the light block).
@@ -75,6 +87,8 @@ pub struct HunkState<'a> {
     /// M6: body height factor while collapsing into / out of "Looks good"
     /// (1 = full card, 0 = header only). `None` = at rest.
     pub body: Option<f32>,
+    /// Changed since your last review (T-117).
+    pub new_since: bool,
 }
 
 /// Everything the cards of one step share.
@@ -242,7 +256,7 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
     else {
         return div();
     };
-    line_cell(t, cx, *hunk, line, *body, *reveal, Gutter::Both)
+    line_cell(t, cx, *hunk, line, *body, *reveal, Gutter::Both, 1)
 }
 
 /// Split view (T-106): the old side and the new side next to each other;
@@ -253,30 +267,47 @@ fn split_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         left,
         right,
         reveal,
+        wrap,
     } = row
     else {
         return div();
     };
-    let half = |side: &Option<(diff::Line, Option<usize>)>, gutter: Gutter| match side {
-        Some((line, body)) => line_cell(t, cx, *hunk, line, *body, *reveal, gutter)
-            .flex_1()
-            .min_w_0(),
-        None => div()
-            .flex_1()
-            .min_w_0()
-            .h(px(LINE_H))
-            .bg(rgba(t.colors.glass_subtle)),
+    let h = LINE_H * f32::from((*wrap).max(1));
+    // Each side is exactly half (T-117: `flex_1` let a long line widen its
+    // side, so the divider wandered from row to row).
+    let half = |side: &Option<(diff::Line, Option<usize>)>, gutter: Gutter| {
+        div()
+            .w(gpui::relative(0.5))
+            .flex_none()
+            .h(px(h))
+            .overflow_hidden()
+            .map(|d| match side {
+                Some((line, body)) => {
+                    d.child(line_cell(t, cx, *hunk, line, *body, *reveal, gutter, *wrap))
+                }
+                None => d.bg(rgba(t.colors.glass_subtle)),
+            })
     };
     div()
-        .h(px(LINE_H))
+        .relative()
+        .h(px(h))
         .flex_none()
         .flex()
         .child(half(left, Gutter::Old))
-        .child(div().w(px(1.)).h_full().bg(rgba(t.colors.hairline_strong)))
         .child(half(right, Gutter::New))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(gpui::relative(0.5))
+                .w(px(1.))
+                .h_full()
+                .bg(rgba(t.colors.hairline_strong)),
+        )
 }
 
 /// One code line: gutters, change bar, marker and the highlighted text.
+#[allow(clippy::too_many_arguments)]
 fn line_cell(
     t: &Theme,
     cx: &Ctx,
@@ -285,8 +316,10 @@ fn line_cell(
     body: Option<usize>,
     reveal: Option<Reveal>,
     gutter: Gutter,
+    wrap: u8,
 ) -> gpui::Div {
     let (hunk, body, reveal) = (&hunk, &body, &reveal);
+    let rows_h = LINE_H * f32::from(wrap.max(1));
     let st = &cx.hunks[*hunk];
     let h = &cx.s.hunks[st.k];
     let (line_bg, word_bg, bar, marker) = match line.kind {
@@ -361,12 +394,14 @@ fn line_cell(
         None => 1.,
     };
     div()
-        .h(px(LINE_H))
+        .h(px(rows_h))
         .flex_none()
         .flex()
-        .items_center()
+        .when(wrap <= 1, |d| d.items_center())
+        .when(wrap > 1, |d| d.items_start())
         .font_family(mono())
         .text_size(code_px())
+        .line_height(px(LINE_H))
         .gap_2()
         .pr_3()
         .when_some(line_bg, |d, c| d.bg(rgb(c)))
@@ -380,7 +415,7 @@ fn line_cell(
             div()
                 .flex()
                 .gap_2()
-                .h_full()
+                .h(px(LINE_H))
                 .items_center()
                 .opacity(opacity)
                 .when(gutter != Gutter::New, |d| d.child(num(line.old_no)))
@@ -390,7 +425,7 @@ fn line_cell(
             div()
                 .w(px(3.))
                 .flex_none()
-                .h_full()
+                .h(px(rows_h))
                 .when_some(bar, |d, c| d.bg(rgb(c))),
         )
         .child(div().w(px(10.)).flex_none().child(marker))
@@ -398,8 +433,9 @@ fn line_cell(
             div()
                 .flex_1()
                 .min_w_0()
+                .h(px(rows_h))
                 .overflow_hidden()
-                .whitespace_nowrap()
+                .when(wrap <= 1, |d| d.whitespace_nowrap())
                 .text_color(rgb(t.diff.text))
                 .opacity(opacity)
                 .child(StyledText::new(text).with_highlights(highlights)),
@@ -578,14 +614,24 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                         .items_center()
                         .gap(px(20.))
                         .text_size(px(14.))
-                        .child(action(
-                            "note-comment",
-                            "Comment with this",
-                            "⇧M",
-                            Some(Icon::MessageSquare),
-                            true,
-                        ))
-                        .child(action("note-dismiss", "Dismiss", "X", None, false)),
+                        // While a field has the keys the actions don't apply:
+                        // the row keeps its height but stays empty (T-117).
+                        .when(!cx.typing, |d| {
+                            d.child(action(
+                                "note-comment",
+                                "Comment with this",
+                                "⇧M",
+                                Some(Icon::MessageSquare),
+                                true,
+                            ))
+                            .child(action(
+                                "note-dismiss",
+                                "Dismiss",
+                                "X",
+                                None,
+                                false,
+                            ))
+                        }),
                 ),
         )
 }
@@ -684,6 +730,19 @@ fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 .child(div().text_color(rgb(t.colors.muted)).child(dir))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(file)),
         )
+        // T-117: changed since your last review.
+        .when(card.hunks.iter().any(|&i| cx.hunks[i].new_since), |d| {
+            d.child(
+                div()
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgba(components::with_alpha(t.colors.brand, 0x80)))
+                    .text_xs()
+                    .text_color(rgb(t.colors.brand))
+                    .child("New since your review"),
+            )
+        })
         .child(
             div()
                 .flex_1()
