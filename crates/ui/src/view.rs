@@ -6459,7 +6459,16 @@ impl AppView {
             };
             diffview::header(t, card, &cx).opacity(enter * dim)
         });
+        // A folded row outlines itself (T-124); the frame around the table
+        // must not outline too, or the two borders overlap (T-129).
         let focus = cards.get(top_card).map_or(0., |card| {
+            if card.hunks.len() == 1
+                && states
+                    .get(card.hunks[0])
+                    .is_some_and(|h| h.collapsed && h.body.is_none())
+            {
+                return 0.;
+            }
             card.hunks
                 .iter()
                 .filter_map(|&i| cx.hunks.get(i))
