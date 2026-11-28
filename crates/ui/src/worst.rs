@@ -160,6 +160,112 @@ pub fn summary() -> String {
     .concat()
 }
 
+/// The agent's plan, stretched: a step with a 140-character title and a long
+/// instruction, one in CJK with emoji and no instruction, a one-letter one;
+/// notes with long prose and an unbreakable identifier.
+pub fn plan(steps: &mut [crate::session::StepInfo], notes: &mut [agent::Note]) {
+    let long_title = "Check that the incremental path-shortening cache evicts before it inserts, \
+                      and that every caller of `PathCache::evict_many` moved to `truncate`";
+    let long_instruction = "Read `PathCache::evict` first, then every call site of the old \
+        `evict_many_entries_by_least_recently_used_timestamp_and_size_class`. The question is \
+        whether anything still relies on eviction happening after the insert: a caller that \
+        reads the map right after `insert` can now miss its own key. Look at the three call \
+        sites in `crates/fff-nvim/src/path_shortening.rs`, the benchmark in `benches/cache.rs`, \
+        and the `--legacy-eviction` flag, which should restore the old order exactly. Then \
+        decide whether the 4% slowdown the author measured is acceptable for the 4.0 release.";
+    if let Some(st) = steps.get_mut(0) {
+        st.title = long_title.into();
+        st.instruction = long_instruction.into();
+    }
+    if let Some(st) = steps.get_mut(1) {
+        st.title = "修正: エビクション順序の確認 🚀 עברית العربية".into();
+        st.instruction = String::new();
+    }
+    if let Some(st) = steps.get_mut(2) {
+        st.title = "x".into();
+        st.instruction = "ok".into();
+    }
+    for (i, n) in notes.iter_mut().enumerate() {
+        n.text = match i % 2 {
+            0 => long_instruction.into(),
+            _ => format!(
+                "`{}` is never read after this line.",
+                "very_long_identifier_".repeat(8)
+            ),
+        };
+    }
+}
+
+/// A long Ask conversation: a question anchored to a deep path, an answer
+/// with prose, a code block, long tool commands and `path:line` links, and
+/// an answer that stopped with a long error.
+pub fn ask() -> Vec<crate::ask::Msg> {
+    let all = ask_all();
+    // REVIEW_WORST_ASK=2: only the end of it, to see the error without scrolling.
+    if std::env::var("REVIEW_WORST_ASK").is_ok_and(|v| v == "2") {
+        let n = all.len();
+        return all.into_iter().skip(n.saturating_sub(2)).collect();
+    }
+    all
+}
+
+fn ask_all() -> Vec<crate::ask::Msg> {
+    use crate::ask::{Msg, Part, ToolLine};
+    let deep = "crates/very-long-crate-name-for-testing/src/some/deeply/nested/module/with_a_really_long_file_name.rs";
+    let tool = |id: &str, title: &str, done| {
+        Part::Tool(ToolLine {
+            id: id.into(),
+            title: title.into(),
+            done,
+        })
+    };
+    vec![
+        Msg::User {
+            anchor: format!("{deep}:4821"),
+            text: "Why does evict run before the insert now, and what happens to a caller that \
+                   reads the map right after insert when the cache is already at its limit and \
+                   the key it just wrote is the oldest one?"
+                .into(),
+        },
+        Msg::Agent {
+            parts: vec![
+                Part::Text("I'll look at the call sites first.".into()),
+                tool(
+                    "1",
+                    &format!(
+                        "grep -rn 'evict_many_entries_by_least_recently_used' {deep} crates/ benches/ tests/ --include=*.rs"
+                    ),
+                    Some(true),
+                ),
+                tool("2", &format!("read {deep}"), Some(false)),
+                Part::Text(format!(
+                    "**Short answer:** the key can be evicted by its own insert.\n\n\
+                     In `{deep}:4821` the limit check now runs first, so a full cache drops its \
+                     oldest entry before the new one is written. Nothing reads the map between \
+                     the two, so the key survives. The risk is the one you named: see \
+                     `crates/fff-nvim/src/path_shortening.rs:118` where `get` follows `insert`.\n\n\
+                     ```rust\nlet n = self.cache.len().saturating_sub(limit.saturating_sub(1));\nself.cache.drain_oldest(n);\nself.cache.insert(key, value);\n```\n\n{}",
+                    "It is also worth checking the benchmark. ".repeat(14)
+                )),
+            ],
+            running: false,
+            error: None,
+        },
+        Msg::User {
+            anchor: "a.rs:1".into(),
+            text: "ok".into(),
+        },
+        Msg::Agent {
+            parts: vec![Part::Text("Starting".into())],
+            running: false,
+            error: Some(format!(
+                "The agent stopped: acp request failed: {}",
+                "provider returned 529 overloaded_error, retry later; ".repeat(6)
+            )),
+        },
+    ]
+}
+
 /// A conversation of hostile-but-real comments, one per shape.
 pub fn conversation() -> Vec<Entry> {
     let long = "This is a very long review comment that goes on and on because the reviewer wrote a whole essay about the eviction order, the lock contention, the benchmark numbers and why the old code did it differently. ".repeat(40);

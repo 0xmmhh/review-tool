@@ -42,11 +42,16 @@ fn opened_ago(rel: &str) -> String {
 }
 
 /// A branch name in a small monospace chip.
-fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
+fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
     // Cut in the middle: branches share their start (`dependabot/cargo/…`)
     // and differ at the end (T-123).
     let shown = queue::middle(name, 40);
+    let whole = name.to_string();
     div()
+        .id(gpui::ElementId::Name(format!("branch-{name}").into()))
+        .when(shown != whole, |d| {
+            d.tooltip(components::tooltip(t, &whole, None))
+        })
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
@@ -57,6 +62,12 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
         .text_size(px(13.))
         .text_color(rgb(t.colors.muted))
         .child(shown)
+}
+
+/// Text this long can be cut by an ellipsis somewhere: it gets a tooltip
+/// with the whole value (T-126).
+fn can_be_cut(text: &str) -> bool {
+    text.chars().count() > 36
 }
 
 /// Scroll `scroll` the least that brings `row` (painted bounds) fully into
@@ -977,6 +988,11 @@ impl AppView {
     fn after_start_hooks(&mut self, cx: &mut Context<Self>) {
         // REVIEW_ASK="question" opens the Ask panel and asks it
         // about the cursor line (dev; runs the real agent).
+        // REVIEW_WORST_ASK=1: a long made-up conversation in the panel (dev).
+        if crate::worst::enabled() && std::env::var_os("REVIEW_WORST_ASK").is_some() {
+            self.ask_open = true;
+            self.ask_msgs = crate::worst::ask();
+        }
         if let Ok(q) = std::env::var("REVIEW_ASK") {
             self.ask_open = true;
             self.ask_question(q, cx);
@@ -4345,8 +4361,12 @@ impl AppView {
         draft: bool,
     ) -> gpui::Div {
         let t = &self.theme;
+        let whole = format!("{title}\n{}{}", meta.0, meta.1);
         div().child(
             components::list_row(t, id, false)
+                .when(can_be_cut(&whole), |d| {
+                    d.tooltip(components::tooltip(t, &whole, None))
+                })
                 .rounded(px(12.))
                 .px(px(12.))
                 .py(px(10.))
@@ -5586,6 +5606,9 @@ impl AppView {
             div()
                 .id(("step", i))
                 .cursor_pointer()
+                .when(can_be_cut(&st.title), |d| {
+                    d.tooltip(components::tooltip(t, &st.title, None))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.go_step(i as isize - this.nav.step as isize);
                     cx.notify();
@@ -6567,16 +6590,27 @@ impl AppView {
                                     .text_size(px(19.))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .opacity(header_in)
-                                    .child(st.title.clone()),
+                                    .child(queue::plain_title(&st.title)),
                             )
                             .child(
+                                // Four lines; the whole text on hover (T-126).
                                 div()
+                                    .id("step-instruction")
+                                    .when(st.instruction.chars().count() > 200, |d| {
+                                        d.tooltip(components::tooltip(
+                                            t,
+                                            &queue::plain_title(&st.instruction),
+                                            None,
+                                        ))
+                                    })
                                     .pt(px(3.))
                                     .text_size(px(16.))
                                     .line_height(px(23.))
+                                    .line_clamp(4)
+                                    .text_ellipsis()
                                     .text_color(rgb(t.colors.muted))
                                     .opacity(header_in)
-                                    .child(st.instruction.clone()),
+                                    .child(queue::plain_title(&st.instruction)),
                             ),
                     )
                     .child(
@@ -7889,6 +7923,20 @@ impl AppView {
                                 .top_0()
                                 .right_0()
                                 .h_full()
+                                .w(px(ASK_W))
+                                // The panel is glass; over the diff it needs a
+                                // solid layer or the text underneath shows
+                                // through (T-126).
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(12.))
+                                        .bottom(px(12.))
+                                        .left_0()
+                                        .right(px(12.))
+                                        .rounded(px(CARD_RADIUS))
+                                        .bg(rgb(self.theme.colors.surface)),
+                                )
                                 .child(self.render_ask()),
                         )
                     }),
@@ -8025,29 +8073,37 @@ impl AppView {
                                     .entry(tool.id.clone())
                                     .or_insert(now);
                                 let p = eased(appeared, motion::dur::MICRO, now);
-                                div()
-                                    .relative()
-                                    .top(px(4. * (1. - p)))
-                                    .opacity(p)
-                                    .flex()
-                                    .gap(px(8.))
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded(px(8.))
-                                    .bg(rgba(t.colors.glass_subtle))
-                                    .font_family(diffview::mono())
-                                    .text_size(px(13.))
-                                    .child(div().text_color(rgb(color)).child(icon))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_color(rgb(t.colors.muted))
-                                            .child(tool.title.clone()),
-                                    )
+                                div().child(
+                                    div()
+                                        .id(gpui::ElementId::Name(
+                                            format!("tool-{}", tool.id).into(),
+                                        ))
+                                        .when(can_be_cut(&tool.title), |d| {
+                                            d.tooltip(components::tooltip(t, &tool.title, None))
+                                        })
+                                        .relative()
+                                        .top(px(4. * (1. - p)))
+                                        .opacity(p)
+                                        .flex()
+                                        .gap(px(8.))
+                                        .px(px(10.))
+                                        .py(px(4.))
+                                        .rounded(px(8.))
+                                        .bg(rgba(t.colors.glass_subtle))
+                                        .font_family(diffview::mono())
+                                        .text_size(px(13.))
+                                        .child(div().text_color(rgb(color)).child(icon))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_color(rgb(t.colors.muted))
+                                                .child(tool.title.clone()),
+                                        ),
+                                )
                             }
                         }
                     }))

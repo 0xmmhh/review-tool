@@ -363,6 +363,9 @@ impl Session {
             })
             .collect();
         self.notes = plan.notes.clone();
+        if crate::worst::enabled() {
+            crate::worst::plan(&mut self.steps, &mut self.notes);
+        }
         self.summary = plan.summary.clone();
         if crate::worst::enabled() {
             self.summary = crate::worst::summary();
