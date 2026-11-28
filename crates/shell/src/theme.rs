@@ -266,7 +266,7 @@ impl Theme {
                 accent_pressed: 0x14b8a6,
                 accent_border: 0x2a9d8f,
                 success: 0x2ecc71,
-                deletion: 0xe0466f,
+                deletion: 0xf2708f,
                 note_fg: 0xe3b341,
                 note_bg: 0x3a2f1a,
                 tooltip_bg: 0x1a1b1ef0,
@@ -317,8 +317,8 @@ impl Theme {
                 accent_hover: 0x406bde,
                 accent_pressed: 0x406bde,
                 accent_border: 0x406bde,
-                success: 0x1a7f37,
-                deletion: 0xb2676b,
+                success: 0x16712f,
+                deletion: 0xa8434b,
                 note_fg: 0x8a6420,
                 note_bg: 0xf6ecd9,
                 tooltip_bg: 0xfffffff0,
@@ -750,6 +750,10 @@ mod tests {
                 ink(c.deletion, bg, 3., "deletion");
             }
             ink(c.faint, c.surface, 3., "faint");
+            // Status badges: coloured text on its own 12 % tint (file M/A/D/R).
+            for fg in [c.note_fg, c.success, c.deletion, c.brand] {
+                ink(fg, mix(c.surface, fg, 0.12), 4.5, "badge text on its tint");
+            }
             // Text on a filled accent (primary buttons).
             ink(c.brand_fg, c.accent, 4.5, "brand_fg on accent");
             // The diff: code text on added / removed lines.
