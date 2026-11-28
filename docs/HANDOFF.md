@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-134). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-136). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -181,6 +181,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-135/T-136: Impeccable colorize and the second critique's fixes (29/40); the diff has a keys bar that reads the keymap. **Next, in order (user):** hints that follow changed keys (the rest of the sites), Settings search, palette preview, full themes, then themes from files; C# highlighting; release. Open decisions: T-118 buttons 5–11, T-127 animation proposals, rename 'New since your review', Impeccable telemetry;
        - T-134: the rail/⌘B button opens the sidebar over the diff when the window is too narrow;
        - T-133: `?` is a keybinding editor (`Keymap::with_overrides`, `keys` in settings). **Open:** make the hint sites follow changed keys (they are literal text today);
        - T-132: after the palettes: settings own the keys, solid panel, tinted palettes, Markdown step instructions, keycaps show the real key (lower case; upper only with Shift);

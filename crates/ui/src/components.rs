@@ -39,7 +39,8 @@ pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
         .text_size(px(scale::text("sm").0))
         .line_height(px(KEYCAP_HEIGHT - 2.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(t.colors.faint))
+        // muted, not faint: a key hint is read at a glance (T-136)
+        .text_color(rgb(t.colors.muted))
         .child(label.into())
 }
 
