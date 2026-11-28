@@ -20,6 +20,9 @@ pub struct Run {
     pub style: Style,
 }
 
+/// The cells of one table row.
+type Cells = Vec<Vec<Run>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     Heading {
@@ -36,6 +39,11 @@ pub enum Block {
     Code(String),
     Quote(Vec<Run>),
     Rule,
+    /// A GFM table: the header cells and the body rows (T-124).
+    Table {
+        header: Vec<Vec<Run>>,
+        rows: Vec<Vec<Vec<Run>>>,
+    },
 }
 
 /// Plain text of runs.
@@ -53,7 +61,7 @@ pub fn excerpt(src: &str) -> String {
             | Block::Paragraph(runs)
             | Block::Item { runs, .. }
             | Block::Quote(runs) => Some(plain(runs)),
-            Block::Code(_) | Block::Rule => None,
+            Block::Code(_) | Block::Rule | Block::Table { .. } => None,
         })
         .collect();
     text.join(" ")
@@ -72,6 +80,7 @@ pub fn parse(src: &str) -> Vec<Block> {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_TABLES);
     let mut blocks = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
     let mut style = Style::default();
@@ -82,6 +91,9 @@ pub fn parse(src: &str) -> Vec<Block> {
     let mut heading: Option<u8> = None;
     let mut quote = 0usize;
     let mut code: Option<String> = None;
+    // The open table: header cells, body rows, and the row being read.
+    let mut table: Option<(Cells, Vec<Cells>)> = None;
+    let mut row: Cells = Vec::new();
 
     let flush = |runs: &mut Vec<Run>,
                  blocks: &mut Vec<Block>,
@@ -209,6 +221,24 @@ pub fn parse(src: &str) -> Vec<Block> {
                 style,
             }),
             Event::Rule => blocks.push(Block::Rule),
+            Event::Start(Tag::Table(_)) => table = Some((Vec::new(), Vec::new())),
+            Event::Start(Tag::TableCell) => runs.clear(),
+            Event::End(TagEnd::TableCell) => row.push(std::mem::take(&mut runs)),
+            Event::End(TagEnd::TableHead) => {
+                if let Some((header, _)) = table.as_mut() {
+                    *header = std::mem::take(&mut row);
+                }
+            }
+            Event::End(TagEnd::TableRow) => {
+                if let Some((_, rows)) = table.as_mut() {
+                    rows.push(std::mem::take(&mut row));
+                }
+            }
+            Event::End(TagEnd::Table) => {
+                if let Some((header, rows)) = table.take() {
+                    blocks.push(Block::Table { header, rows });
+                }
+            }
             _ => {}
         }
     }
@@ -218,6 +248,22 @@ pub fn parse(src: &str) -> Vec<Block> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_table_becomes_header_and_rows() {
+        let b = parse("| a | b |\n|---|---|\n| 1 | `x` |\n| 2 | y |\n");
+        let Block::Table { header, rows } = &b[0] else {
+            panic!("expected a table, got {b:?}");
+        };
+        assert_eq!(plain(&header[0]), "a");
+        assert_eq!(plain(&header[1]), "b");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(plain(&rows[0][1]), "x");
+        assert!(rows[0][1][0].style.code);
+        assert_eq!(plain(&rows[1][0]), "2");
+        // A table is not prose: the sidebar excerpt skips it.
+        assert_eq!(excerpt("intro\n\n| a |\n|---|\n| 1 |\n"), "intro");
+    }
+
     use super::*;
 
     #[test]

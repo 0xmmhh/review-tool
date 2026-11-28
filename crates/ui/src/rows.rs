@@ -73,6 +73,8 @@ pub enum Row {
         body: Option<usize>,
         /// Revealed context, and where: a reveal fades in only its new lines.
         reveal: Option<Reveal>,
+        /// Text rows the line wraps to when long lines wrap (T-124; 1 = one).
+        wrap: u8,
     },
     /// Split view (T-106): the old side on the left, the new on the right.
     /// Context shows on both sides; a deleted line pairs with the added one
@@ -141,7 +143,7 @@ impl Row {
     pub fn height(&self) -> f32 {
         match self {
             Row::Gap { .. } | Row::Scope { .. } => GAP_H,
-            Row::Line { .. } => LINE_H,
+            Row::Line { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { .. } => COMPOSER_H,
             Row::Draft { .. } => DRAFT_H,
@@ -249,12 +251,14 @@ pub fn build(sections: &[Section]) -> Vec<CardModel> {
             line: context(s.file, n, shift),
             body: None,
             reveal: Some(Reveal::Above((n - first_line) as usize)),
+            wrap: 1,
         }));
         rows.extend(h.lines.iter().enumerate().map(|(k, l)| Row::Line {
             hunk: s.step_i,
             line: l.clone(),
             body: Some(k),
             reveal: None,
+            wrap: 1,
         }));
         // Below: into the gap only as far as the next hunk of this card.
         let joins_next = sections.get(i + 1).is_some_and(|n| {
@@ -266,6 +270,7 @@ pub fn build(sections: &[Section]) -> Vec<CardModel> {
             line: context(s.file, n, shift),
             body: None,
             reveal: Some(Reveal::Below((h.new.end + below - 1 - n) as usize)),
+            wrap: 1,
         }));
         if !joins_next && s.max_below > below {
             rows.push(Row::Gap {
@@ -335,6 +340,16 @@ pub fn wrap_rows(text: &str, cols: usize) -> u8 {
     u8::try_from(rows).unwrap_or(MAX_WRAP).clamp(1, MAX_WRAP)
 }
 
+/// Long lines wrap in the unified view (T-124): each line row gets the
+/// text rows it needs at `cols` characters per row (0 = never wraps).
+pub fn wrap_lines(cards: &mut [CardModel], cols: usize) {
+    for row in cards.iter_mut().flat_map(|c| c.rows.iter_mut()) {
+        if let Row::Line { line, wrap, .. } = row {
+            *wrap = wrap_rows(&line.text, cols);
+        }
+    }
+}
+
 /// Lay `cards` out side by side: old lines on the left, new on the right,
 /// a run of deletions paired with the additions after it. Lines longer
 /// than `cols` characters wrap (0 = never).
@@ -379,6 +394,7 @@ pub fn split(cards: &mut [CardModel], cols: usize) {
                     line,
                     body,
                     reveal,
+                    ..
                 } => match line.kind {
                     // A deletion after additions starts a new run.
                     LineKind::Del => {
@@ -841,6 +857,7 @@ mod tests {
     fn plain_rows(n: usize) -> Vec<Row> {
         (0..n)
             .map(|k| Row::Line {
+                wrap: 1,
                 hunk: 0,
                 line: Line {
                     kind: LineKind::Context,
@@ -905,6 +922,7 @@ mod tests {
         .into_iter()
         .enumerate()
         .map(|(k, l)| Row::Line {
+            wrap: 1,
             hunk: 0,
             line: l,
             body: Some(k),

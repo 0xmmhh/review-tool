@@ -55,6 +55,7 @@ pub enum Item {
     DescStyle,
     DescInstructions,
     DiffView,
+    DiffWrap,
     UiFont,
     CodeFont,
     CodeSize,
@@ -63,7 +64,7 @@ pub enum Item {
     Motion,
 }
 
-pub const ITEMS: [Item; 14] = [
+pub const ITEMS: [Item; 15] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -72,6 +73,7 @@ pub const ITEMS: [Item; 14] = [
     Item::DescStyle,
     Item::DescInstructions,
     Item::DiffView,
+    Item::DiffWrap,
     Item::UiFont,
     Item::CodeFont,
     Item::CodeSize,
@@ -121,6 +123,7 @@ impl Item {
             Item::DescStyle => "PR descriptions",
             Item::DescInstructions => "Description instructions",
             Item::DiffView => "Diff view",
+            Item::DiffWrap => "Long lines",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
             Item::CodeSize => "Code size",
@@ -142,6 +145,7 @@ impl Item {
                 "Only for descriptions, e.g. \"Use our template: Why / What / Risk\""
             }
             Item::DiffView => "One column, or old and new side by side (S)",
+            Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
@@ -236,6 +240,10 @@ impl Panel {
                 s.diff_view = Some(toggle_view(s.diff_view.as_deref()).into());
                 true
             }
+            Item::DiffWrap => {
+                s.diff_wrap = Some(s.diff_wrap != Some(true));
+                true
+            }
             Item::UiFont => {
                 s.ui_font = cycle(&self.ui_fonts, &s.ui_font, d);
                 true
@@ -328,6 +336,12 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("split") => "Split".into(),
             _ => "Unified".into(),
         },
+        Item::DiffWrap => if s.diff_wrap == Some(true) {
+            "Wrap"
+        } else {
+            "Scroll"
+        }
+        .into(),
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
