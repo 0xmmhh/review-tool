@@ -187,6 +187,9 @@ pub struct AppView {
     last_tab: Option<Tab>,
     /// Whether the full sidebar showed last frame (T-124).
     last_side: Option<bool>,
+    /// The sidebar open over the diff, from the rail, when the window has no
+    /// room for it beside the diff (T-134).
+    side_overlay: bool,
     /// Whether an overlay (settings, setup, keys) showed last frame (T-127).
     last_overlay: bool,
     /// The agent summary shown whole, not in four lines (T-124).
@@ -781,6 +784,7 @@ impl AppView {
             ws_spot: Default::default(),
             last_tab: None,
             last_side: None,
+            side_overlay: false,
             last_overlay: false,
             summary_open: false,
             tab_spots: Default::default(),
@@ -981,19 +985,28 @@ impl AppView {
         if let Ok(keys) = std::env::var("REVIEW_KEYS") {
             me.replay_keys(&keys, cx);
         }
-        // REVIEW_KEYS_LATE="jjj" replays keys 9 s after launch, once GitHub's
-        // data is in (dev; with REVIEW_WORST screenshots).
+        // REVIEW_KEYS_LATE="jjj|⌘b" replays keys after REVIEW_LATE_S seconds
+        // (default 9, once GitHub's data is in; dev, for screenshots). `|`
+        // separates groups, played 200 ms apart; a group is played whole, so
+        // `⌘b` keeps its modifier.
         if let Ok(keys) = std::env::var("REVIEW_KEYS_LATE") {
             let keys = keys.replace("\\n", "\n").replace("\\e", "\u{1b}");
+            let wait = std::env::var("REVIEW_LATE_S")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(9);
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(9)).await;
-                for k in keys.chars() {
+                cx.background_executor()
+                    .timer(Duration::from_secs(wait))
+                    .await;
+                for group in keys.split('|') {
+                    let group = group.to_string();
                     let _ = this.update(cx, |view, cx| {
-                        view.replay_keys(&k.to_string(), cx);
+                        view.replay_keys(&group, cx);
                         cx.notify();
                     });
                     cx.background_executor()
-                        .timer(Duration::from_millis(60))
+                        .timer(Duration::from_millis(200))
                         .await;
                 }
             })
@@ -1285,6 +1298,10 @@ impl AppView {
                 Some(Target::Pr(pr)) => cx.open_url(&pr_url(&pr)),
                 _ => self.show_toast("A local review has no GitHub page".into(), cx),
             }
+            return cx.notify();
+        }
+        if self.side_overlay && action == KeyAction::Cancel {
+            self.side_overlay = false;
             return cx.notify();
         }
         match self.nav.screen.clone() {
@@ -3742,7 +3759,7 @@ impl AppView {
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
             KeyAction::ReadDescription => self.nav.read_description(),
-            KeyAction::ToggleSidebar => self.sidebar = !self.sidebar,
+            KeyAction::ToggleSidebar => self.toggle_sidebar(),
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
             KeyAction::ExpandGapAlt => self.expand_current(Some(100)),
             KeyAction::LoadFunction => self.expand_current(None),
@@ -3841,10 +3858,26 @@ impl AppView {
         }
     }
 
+    /// Room for the full sidebar beside the diff (and the Ask panel).
+    fn sidebar_room(&self) -> bool {
+        let ask = self.ask_open || self.fx.ask_dock.is_some();
+        !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
+    }
+
     /// The full sidebar, not the rail: wanted (⌘B) and room for it.
     fn sidebar_shown(&self) -> bool {
-        let ask = self.ask_open || self.fx.ask_dock.is_some();
-        self.sidebar && !self.narrow && !(ask && self.win_w - self.sidebar_w() - ASK_W < MAIN_MIN_W)
+        self.sidebar && self.sidebar_room()
+    }
+
+    /// ⌘B and the rail's button: show or hide the sidebar beside the diff, or,
+    /// with no room for that, open it over the diff and close it again
+    /// (T-134: the button used to do nothing in a narrow window).
+    fn toggle_sidebar(&mut self) {
+        if self.sidebar_room() {
+            self.sidebar = !self.sidebar;
+        } else {
+            self.side_overlay = !self.side_overlay;
+        }
     }
 
     /// The Ask panel lies over the diff: even beside the rail the diff
@@ -3854,6 +3887,7 @@ impl AppView {
     }
 
     fn go_step(&mut self, d: isize) {
+        self.side_overlay = false;
         // A step is code: from Comments or Submit, picking one (a click, ⌘J,
         // ⌘K) goes to the Code tab at that step (T-124).
         if let Screen::Workspace { tab, .. } = self.nav.screen
@@ -5927,7 +5961,11 @@ impl AppView {
                             .rounded(px(6.))
                             .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar = false;
+                                if this.side_overlay {
+                                    this.side_overlay = false;
+                                } else {
+                                    this.sidebar = false;
+                                }
                                 cx.notify();
                             }))
                             .child(components::icon(Icon::PanelLeft, 15., t.colors.faint)),
@@ -6154,7 +6192,11 @@ impl AppView {
             .child(
                 icon_button("rail-open", Icon::PanelLeft).on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.sidebar = true;
+                        if this.sidebar_room() {
+                            this.sidebar = true;
+                        } else {
+                            this.side_overlay = true;
+                        }
                         cx.notify();
                     },
                 )),
@@ -8130,6 +8172,36 @@ impl AppView {
                     .pt(px(12.))
                     .child(main),
             )
+            // No room beside the diff: the sidebar opens over it, from the
+            // rail; a click outside, esc or picking a step closes it (T-134).
+            .when(self.side_overlay && !self.sidebar_shown(), |d| {
+                d.child(
+                    div()
+                        .id("side-backdrop")
+                        .absolute()
+                        .top_0()
+                        .left(px(RAIL_W))
+                        .right_0()
+                        .h_full()
+                        .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.side_overlay = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(RAIL_W))
+                        .h_full()
+                        .bg(rgb(self.theme.colors.surface))
+                        .border_r_1()
+                        .border_color(rgba(self.theme.colors.hairline_strong))
+                        .shadow_lg()
+                        .child(self.render_sidebar(tab, step, cx)),
+                )
+            })
             // The Ask panel docks on the right; the diff narrows (D). With
             // no room for both, it lies over the diff instead (T-116).
             .map(|d| {
@@ -8848,6 +8920,9 @@ impl Render for AppView {
         // T-115: a narrow window shows the step rail instead of the sidebar.
         self.win_w = f32::from(window.viewport_size().width);
         self.narrow = self.win_w < NARROW_W;
+        if self.sidebar_room() || !matches!(self.nav.screen, Screen::Workspace { .. }) {
+            self.side_overlay = false;
+        }
         if self.refreshing.is_some() {
             window.request_animation_frame();
         }

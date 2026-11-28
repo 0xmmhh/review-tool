@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-133). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-134). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -99,6 +99,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 - `REVIEW_HOLD="j:90"` presses a key N times at key-repeat pace (33 ms) after autostart: tests held keys without touching the user's keyboard (FIX-002).
 - GPUI pitfall: `ScrollHandle::bounds_for_item` is **unscrolled** (content) position + container origin. Don't subtract the offset.
 - Git network calls use `gh`'s token (`git::GIT_AUTH_ARGS`) and never prompt. A credential-manager prompt once hung checkouts (FIX-001).
+- **Never address windows by process name** (`first process whose name is "review"`): it hits the user's installed Review.app. Use the debug build's PID (`pgrep -f target/debug/review`, `unix id`). It once resized the user's window.
 - **Never test `zw` (or anything that saves settings) against the real settings file:** set `REVIEW_HOME=/tmp/x` first (it once wrote `diff_wrap` into the user's file; restored).
 - **Dev hooks:**
   - `REVIEW_WORST=1|2`: GitHub data replaced by worst-case values (long logins/titles/branches/comments, non-Latin text, huge counts); never cached or sent. `2` puts the odd rows first. `REVIEW_KEYS_LATE="jj"` replays keys one by one 9 s after launch. With `REVIEW_AGENT_CMD=false` the UI shows "false" as the agent name; ignore it.
@@ -180,6 +181,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-134: the rail/⌘B button opens the sidebar over the diff when the window is too narrow;
        - T-133: `?` is a keybinding editor (`Keymap::with_overrides`, `keys` in settings). **Open:** make the hint sites follow changed keys (they are literal text today);
        - T-132: after the palettes: settings own the keys, solid panel, tinted palettes, Markdown step instructions, keycaps show the real key (lower case; upper only with Shift);
        - T-131: palettes (`Theme::palette`, `PALETTES`, Settings → Colours, `REVIEW_PALETTE`), mint removed, light kept, more fonts. **Next in the user's theme plan:** full themes (palette + fonts + style + icons, built-in first, then from files). New colours go through `shell::theme` tokens, never hex in `ui`;
