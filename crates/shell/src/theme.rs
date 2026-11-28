@@ -143,10 +143,11 @@ pub struct Choice {
     pub accent: u32,
 }
 
-/// Every theme the user can pick: the themes ported from editors
-/// (`themes::PORTED`), the default first.
+/// Every theme the user can pick: the themes ported 1:1 from editors
+/// (`ported::PORTED`, the default first), then the full themes of
+/// `themes::THEMES` (colours, syntax and fonts together).
 pub fn catalog() -> Vec<Choice> {
-    crate::themes::PORTED
+    crate::ported::PORTED
         .iter()
         .map(|d| Choice {
             id: d.id,
@@ -154,25 +155,71 @@ pub fn catalog() -> Vec<Choice> {
             appearance: d.appearance,
             accent: d.brand,
         })
+        .chain(crate::themes::THEMES.iter().map(|d| Choice {
+            id: d.id,
+            name: d.name,
+            appearance: d.appearance,
+            accent: d.accent,
+        }))
         .collect()
 }
 
 /// The catalog id for `id` (the default when unknown).
 pub fn resolve_id(id: &str) -> &'static str {
-    crate::themes::find(id).map_or(crate::themes::DEFAULT_ID, |d| d.id)
+    catalog()
+        .into_iter()
+        .find(|c| c.id == id)
+        .map_or(crate::ported::DEFAULT_ID, |c| c.id)
 }
 
-/// The code and interface fonts a theme comes with (none of the ported
-/// themes sets one).
-pub fn fonts_of(_id: &str) -> (Option<&'static str>, Option<&'static str>) {
-    (None, None)
+/// The code and interface fonts a theme comes with.
+pub fn fonts_of(id: &str) -> (Option<&'static str>, Option<&'static str>) {
+    crate::themes::find(id).map_or((None, None), |d| (d.code_font, d.ui_font))
 }
 
 impl Theme {
     /// The theme called `id` (the default theme for an unknown id).
     pub fn palette(id: &str) -> Self {
-        let def = crate::themes::find(id).unwrap_or_else(crate::themes::default_theme);
-        crate::themes::build(def)
+        if let Some(d) = crate::ported::find(id) {
+            return crate::ported::build(d);
+        }
+        if let Some(d) = crate::themes::find(id) {
+            return crate::themes::build(d);
+        }
+        crate::ported::build(crate::ported::default_theme())
+    }
+
+    /// The "Solid" look: opaque VS Code (Dark+/Light+) greys instead of
+    /// glass. The palette keeps its accent and syntax colours.
+    pub fn solid(mut self) -> Self {
+        let dark = self.appearance == Appearance::Dark;
+        let c = &mut self.colors;
+        // (editor, side bar, raised, hover, selected, border)
+        let (editor, side, raised, hover, selected, border) = if dark {
+            (0x1e1e1e, 0x252526, 0x2d2d30, 0x2a2d2e, 0x37373d, 0x3c3c3c)
+        } else {
+            (0xffffff, 0xf3f3f3, 0xececec, 0xe8e8e8, 0xe4e6f1, 0xd4d4d4)
+        };
+        let opaque = |v: u32| (v << 8) | 0xff;
+        c.surface = side;
+        c.sunken = editor;
+        c.sunken2 = raised;
+        c.code_bg = editor;
+        c.frame = editor;
+        c.glass_base = editor;
+        c.hairline = opaque(border);
+        c.hairline_strong = opaque(border);
+        c.glass_subtle = opaque(hover);
+        c.glass_surface = opaque(side);
+        c.glass_hover = opaque(selected);
+        c.glass_strong = opaque(side);
+        c.glass_border = opaque(border);
+        c.tooltip_bg = opaque(raised);
+        c.card = opaque(side);
+        c.panel = opaque(side);
+        self.diff.hunk_bg = editor;
+        self.diff.border = border;
+        self
     }
 
     /// The built-in Indigo base, kept as the neutral dark theme for tests,
@@ -597,7 +644,7 @@ mod tests {
         assert_eq!(t.colors.card, tint_rgba(0x18191cf0, 0x818cf8, 0.07));
         assert_eq!(t.colors.frame, mix(0x111214, 0x818cf8, 0.07));
         // A palette with another accent changes them.
-        assert_ne!(Theme::palette("omarchy").colors.surface, t.colors.surface);
+        assert_ne!(Theme::palette("dracula").colors.surface, t.colors.surface);
         assert_eq!(t.repo_color, None);
         assert_eq!(t.diff.add_bg, 0x1c2a25);
         assert_eq!(t.diff.del_rail, 0xd94174);
@@ -715,32 +762,63 @@ mod tests {
     }
 
     #[test]
-    fn every_ported_theme_reads() {
+    fn every_theme_reads() {
+        assert_eq!(catalog()[0].id, crate::ported::DEFAULT_ID);
         let mut ids: Vec<_> = catalog().iter().map(|p| p.id).collect();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), catalog().len(), "theme ids are unique");
-        assert_eq!(catalog()[0].id, crate::themes::DEFAULT_ID);
-        assert_eq!(resolve_id("no-such"), crate::themes::DEFAULT_ID);
-        assert_eq!(resolve_id("indigo"), crate::themes::DEFAULT_ID);
+        assert!(
+            catalog().iter().any(|p| p.appearance == Appearance::Light),
+            "light themes stay"
+        );
+        assert!(catalog().len() >= 20, "a real choice of themes");
         for p in catalog() {
             let t = Theme::palette(p.id);
             assert_eq!(t.appearance, p.appearance);
             let c = &t.colors;
-            // The authors' colours are kept as they are (a pink accent is
-            // 2.9:1 on cream), so only the text itself is held to AA.
+            if crate::ported::find(p.id).is_some() {
+                // The authors' colours are kept as they are (a pink accent is
+                // 2.9:1 on cream; Omarchy's text on its added line is 4.49):
+                // only the text itself is held to AA.
+                for bg in [c.surface, c.sunken, c.code_bg] {
+                    assert!(contrast(c.ink, bg) >= 4.5, "{}: ink on {bg:#08x}", p.id);
+                }
+                for bg in [t.diff.add_bg, t.diff.del_bg, t.diff.hunk_bg] {
+                    assert!(contrast(t.diff.text, bg) >= 4.4, "{}: diff text", p.id);
+                }
+                continue;
+            }
             let ink = |fg: u32, bg: u32, min: f32, what: &str| {
                 let r = contrast(fg, bg);
                 assert!(r >= min, "{}: {what} {fg:#08x} on {bg:#08x} = {r:.2}", p.id);
             };
             for bg in [c.surface, c.sunken, c.code_bg] {
-                ink(c.ink, bg, 4.5, "ink");
+                ink(c.ink, bg, 7., "ink");
+                ink(c.muted, bg, 4.5, "muted");
+                ink(c.brand, bg, 4.5, "brand");
+                ink(c.success, bg, 3., "success");
+                ink(c.deletion, bg, 3., "deletion");
             }
-            // Omarchy's text on its added-line tint is 4.49, as the author set it.
+            ink(c.faint, c.surface, 3., "faint");
+            // Status badges: coloured text on its own 12 % tint (file M/A/D/R).
+            for fg in [c.note_fg, c.success, c.deletion, c.brand] {
+                ink(fg, mix(c.surface, fg, 0.12), 4.5, "badge text on its tint");
+            }
+            // Text on a filled accent (primary buttons).
+            ink(c.brand_fg, c.accent, 4.5, "brand_fg on accent");
+            // The diff: code text on added / removed lines.
             for bg in [t.diff.add_bg, t.diff.del_bg, t.diff.hunk_bg] {
-                ink(t.diff.text, bg, 4.4, "diff text");
+                ink(t.diff.text, bg, 7., "diff text");
+            }
+            for role in ROLES {
+                // Comments are meant to recede (the videos' Tokyo Night).
+                let min = if role == SyntaxRole::Comment { 2.5 } else { 3. };
+                ink(t.syntax(role), t.diff.hunk_bg, min, "syntax");
             }
         }
+        assert_eq!(resolve_id("no-such"), crate::ported::DEFAULT_ID);
+        assert_eq!(resolve_id("indigo"), crate::ported::DEFAULT_ID);
     }
 
     #[test]
