@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-131). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-132). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -180,6 +180,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-132: after the palettes: settings own the keys, solid panel, tinted palettes, Markdown step instructions, keycaps show the real key (lower case; upper only with Shift);
        - T-131: palettes (`Theme::palette`, `PALETTES`, Settings → Colours, `REVIEW_PALETTE`), mint removed, light kept, more fonts. **Next in the user's theme plan:** full themes (palette + fonts + style + icons, built-in first, then from files). New colours go through `shell::theme` tokens, never hex in `ui`;
        - T-128: the flicker was a layout feedback loop (a view sized from last frame's measurement of itself). **Never decide layout from `scroll.bounds()` of the thing being laid out.** Verify with byte-compared burst screenshots, not one screenshot;
        - T-127: motion audit; overlays, tab switch and toasts fixed, six proposals (step change 250 ms, asymmetric sidebar fold, …) waiting for the user's feel check in `tasks/T-127.md`;
@@ -211,6 +212,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 
          About 2–3 tasks, plus tests on real machines.
        - **What goes into the public repo:** decide with the user before release (today it is private: `0xmmhh/review`).
+    4b. **Settings search** (user, 2026-11-28, later, not now): type in Settings to filter the rows ("mod" shows Model and anything containing it).
     5. **Theme colour settings** (user, 2026-11-28): choosing theme colours in settings, at the very end.
 26. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 

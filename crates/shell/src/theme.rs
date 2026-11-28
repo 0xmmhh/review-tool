@@ -196,6 +196,22 @@ impl Theme {
                 c.accent_pressed = mix(mid, 0x000000, 0.2);
                 c.accent_border = mix(mid, c.surface, 0.35);
                 c.aurora = [0x141518, 0x16181b, mix(0x101114, mid, 0.22)];
+                // The accent colours the surfaces too, so a palette changes
+                // the whole window, not only the highlights (T-132).
+                let tint = |v: u32, a: f32| mix(v, mid, a);
+                c.surface = tint(c.surface, 0.07);
+                c.sunken = tint(c.sunken, 0.07);
+                c.sunken2 = tint(c.sunken2, 0.12);
+                c.code_bg = tint(c.code_bg, 0.06);
+                c.frame = tint(c.frame, 0.07);
+                c.glass_base = tint(c.glass_base, 0.14);
+                c.card = tint_rgba(c.card, mid, 0.07);
+                c.panel = tint_rgba(c.panel, mid, 0.14);
+                c.glass_strong = tint_rgba(c.glass_strong, mid, 0.07);
+                c.glass_surface = tint_rgba(c.glass_surface, mid, 0.10);
+                c.tooltip_bg = tint_rgba(c.tooltip_bg, mid, 0.07);
+                t.diff.hunk_bg = tint(t.diff.hunk_bg, 0.06);
+                t.diff.border = tint(t.diff.border, 0.12);
                 t
             }
             Appearance::Light => {
@@ -207,6 +223,14 @@ impl Theme {
                 c.accent_hover = a;
                 c.accent_pressed = a;
                 c.accent_border = a;
+                let tint = |v: u32, k: f32| mix(v, a, k);
+                c.sunken = tint(c.sunken, 0.05);
+                c.sunken2 = tint(c.sunken2, 0.08);
+                c.code_bg = tint(c.code_bg, 0.05);
+                c.frame = tint(c.frame, 0.12);
+                c.glass_base = tint(c.glass_base, 0.10);
+                c.panel = tint_rgba(c.panel, a, 0.08);
+                t.diff.hunk_bg = tint(t.diff.hunk_bg, 0.05);
                 t
             }
         }
@@ -408,6 +432,11 @@ fn light_syntax(role: SyntaxRole) -> u32 {
     }
 }
 
+/// [`mix`] for an `0xRRGGBBAA` colour: the tint changes the RGB, the alpha stays.
+pub fn tint_rgba(color: u32, tint: u32, amount: f32) -> u32 {
+    (mix(color >> 8, tint, amount) << 8) | (color & 0xff)
+}
+
 /// Linear blend of two RGB colors: `round(b + (t - b) * amount)` per channel.
 pub fn mix(base: u32, tint: u32, amount: f32) -> u32 {
     let channel = |shift: u32| {
@@ -571,10 +600,13 @@ mod tests {
         assert_eq!(t.appearance, Appearance::Dark);
         // Graphite and the default palette's indigo (T-131); the diff rails
         // keep the videos' hues.
-        assert_eq!(t.colors.surface, 0x18191c);
+        // Surfaces carry a little of the accent (T-132).
+        assert_eq!(t.colors.surface, mix(0x18191c, 0x818cf8, 0.07));
         assert_eq!(t.colors.brand, 0xa5b4fc);
-        assert_eq!(t.colors.card, 0x18191cf0);
-        assert_eq!(t.colors.frame, 0x111214);
+        assert_eq!(t.colors.card, tint_rgba(0x18191cf0, 0x818cf8, 0.07));
+        assert_eq!(t.colors.frame, mix(0x111214, 0x818cf8, 0.07));
+        // A palette with another accent changes them.
+        assert_ne!(Theme::palette("rose").colors.surface, t.colors.surface);
         assert_eq!(t.repo_color, None);
         assert_eq!(t.diff.add_bg, 0x1c2a25);
         assert_eq!(t.diff.del_rail, 0xd94174);

@@ -2795,7 +2795,9 @@ impl AppView {
             ("e", false) => Event::OpenFile,
             ("w", false) => Event::Setup,
             ("escape", _) | ("q", false) | (",", true) => Event::Close,
-            _ => return false,
+            // The panel has the keys: nothing else reaches the screen
+            // behind it (T-132).
+            _ => return true,
         };
         self.settings_event(ev, cx);
         true
@@ -4202,16 +4204,27 @@ impl AppView {
         let rows = self.queue.rows().into_iter().map(|row| match &row {
             QueueRow::Section { section, count } => div()
                 .flex()
-                .gap_2()
+                .items_center()
+                .gap(px(8.))
                 .px(px(12.))
                 .pt(px(20.))
                 .pb(px(8.))
                 .child(components::section_label(t, queue::section_title(*section)))
+                // A small pill with the count: one size, centred, readable
+                // (a bare coloured digit sat on its own baseline, T-132).
                 .child(
                     div()
-                        .text_size(px(scale::text("sm").0))
+                        .min_w(px(20.))
+                        .h(px(18.))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(rgba(t.colors.glass_hover))
+                        .text_size(px(12.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(t.colors.brand))
+                        .text_color(rgb(t.colors.ink))
                         .child(count.to_string()),
                 ),
             QueueRow::Local => {
@@ -4354,7 +4367,7 @@ impl AppView {
                 div().absolute().left(px(10.)).bottom(px(10.)).child(
                     components::glass_bar(t)
                         .gap(px(16.))
-                        .child(self.hint("J K", "move"))
+                        .child(self.hint("j k", "move"))
                         .child(self.hint("↵", "review"))
                         .child(self.hint("/", "filter"))
                         .when(self.github, |d| {
@@ -4362,7 +4375,7 @@ impl AppView {
                                 div()
                                     .id("queue-refresh")
                                     .cursor_pointer()
-                                    .child(self.hint("R", "refresh"))
+                                    .child(self.hint("r", "refresh"))
                                     .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
                             )
                         })
@@ -4377,7 +4390,7 @@ impl AppView {
                                 })),
                         )
                         .child(self.hint("?", "all keys"))
-                        .child(self.hint("Q", "quit")),
+                        .child(self.hint("q", "quit")),
                 ),
             )
     }
@@ -4911,7 +4924,7 @@ impl AppView {
                                     ButtonKind::Secondary,
                                     Some(Icon::Github),
                                     "Open on GitHub",
-                                    Some("O"),
+                                    Some("o"),
                                 )
                                 .on_click({
                                     let url = pr_url(pr);
@@ -6101,7 +6114,7 @@ impl AppView {
                                 .text_color(rgb(t.colors.brand))
                                 .child("Read the description"),
                         )
-                        .child(self.keycap("D")),
+                        .child(self.keycap("d")),
                 )
         };
         let meta = div()
@@ -6653,11 +6666,15 @@ impl AppView {
                                     .pt(px(3.))
                                     .text_size(px(16.))
                                     .line_height(px(23.))
-                                    .line_clamp(4)
-                                    .text_ellipsis()
+                                    // About four lines (tall enough for a
+                                    // paragraph), the rest on hover.
+                                    .max_h(px(23. * 4. + 2.))
+                                    .overflow_hidden()
                                     .text_color(rgb(t.colors.muted))
                                     .opacity(header_in)
-                                    .child(queue::plain_title(&st.instruction)),
+                                    // The agent writes Markdown: code spans,
+                                    // bold, lists (T-132).
+                                    .child(self.render_markdown(&markdown::parse(&st.instruction))),
                             ),
                     )
                     .child(
@@ -7271,7 +7288,7 @@ impl AppView {
                                         .when(place.is_some(), |d| {
                                             d.child(self.hint("esc", "whole conversation"))
                                         })
-                                        .child(self.hint("J K", "scroll"))
+                                        .child(self.hint("j k", "scroll"))
                                     }
                                 }
                             }),
@@ -7416,7 +7433,7 @@ impl AppView {
                             },
                             Some(Icon::Inbox),
                             "Back to the queue",
-                            Some("Q"),
+                            Some("q"),
                         )
                         .on_click(chrome::back_to_queue),
                     )
@@ -7427,7 +7444,7 @@ impl AppView {
                             ButtonKind::Secondary,
                             Some(Icon::Github),
                             "Open on GitHub",
-                            Some("O"),
+                            Some("o"),
                         )
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenGithubBtn), cx)),
                     )
@@ -8226,7 +8243,7 @@ impl AppView {
                             .child(if writing {
                                 self.hint("esc", "Back").into_any_element()
                             } else {
-                                self.hint("A", "Ask").into_any_element()
+                                self.hint("a", "Ask").into_any_element()
                             }),
                     )
                     .child(
