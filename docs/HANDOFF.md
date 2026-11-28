@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-127). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-128). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -180,6 +180,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-128: the flicker was a layout feedback loop (a view sized from last frame's measurement of itself). **Never decide layout from `scroll.bounds()` of the thing being laid out.** Verify with byte-compared burst screenshots, not one screenshot;
        - T-127: motion audit; overlays, tab switch and toasts fixed, six proposals (step change 250 ms, asymmetric sidebar fold, …) waiting for the user's feel check in `tasks/T-127.md`;
        - T-126: the rest of break-ui: tooltips for cut text, plan / Ask / settings / setup / narrow window tried with worst-case data (`REVIEW_WORST_ASK`);
        - T-124: the user's feedback on T-123 (queue scroll, folded cursor, frame fits, sideways scroll `zh zl` / wrap `zw`, tables, sidebar fold, summary `gs`). T-125 fixed what the first test found (frame blink / empty frame, `gs` link).

@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-127.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-128.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -54,6 +54,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-116 | Narrow layout, sent review, reviewer stats, thread snippets | done (Opus) |
 | T-117 | Second round, review state from GitHub, split view, thread replies, queue filter | done (Opus) |
 | T-118 | Button review: proposal + first fixes (Approved label, header hides cursor, Comment now) | done (Opus) |
+| T-128 | Flicker fix: the diff frame no longer measures itself (feedback loop), layout alone sizes it | done (Opus) |
 | T-127 | Motion audit + fixes: overlay entrance, tab switch without blink, toast fades; proposals in the task file | done (Opus) |
 | T-126 | break-ui, rest: tooltips for cut text, worst-case plan / Ask / settings / setup / narrow window, solid Ask overlay, clamped step instruction | done (Opus) |
 | T-125 | Fixes after testing T-124: frame fit flipped every frame (blink, empty window), row window, `gs` link threshold | done (Opus) |

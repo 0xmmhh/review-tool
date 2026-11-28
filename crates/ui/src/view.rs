@@ -6569,13 +6569,12 @@ impl AppView {
             focus,
             height: content_h,
         } = cards;
-        // T-124: a step whose code is shorter than the frame (all approved, a
-        // small hunk) gets a frame of its own height, not an empty window.
-        // The last frame's viewport says whether the code fits.
-        let viewport_h = f32::from(self.scroll.bounds().size.height);
-        // Once fitted the viewport equals the content, so `<=` is stable (a
-        // strict test flipped every frame and made the frame blink).
-        let fit = leaving.is_none() && viewport_h > 0. && content_h <= viewport_h + 1.;
+        // T-128: the frame is as tall as its code, up to the window (flex
+        // basis auto, may shrink): the layout alone decides, nothing is
+        // measured. T-124 measured last frame's viewport to decide, and that
+        // feedback loop flickered. Only the bottom edge's *style* depends on
+        // the size, and only roughly: short code gets a closed, rounded frame.
+        let fit = leaving.is_none() && content_h < 520.;
         // T-120: one fixed frame under the step header. Its top row names
         // the file at the top of the view; only the code below it scrolls,
         // so nothing shows through the frame's rounded corners.
@@ -6717,13 +6716,8 @@ impl AppView {
                     .flex_col()
                     .child(
                         div()
-                            .when(!fit, |d| d.flex_1())
-                            .when(fit, |d| {
-                                let head_h = if head.is_some() { rows::HEADER_H } else { 0. };
-                                d.flex_none()
-                                    .h(px(content_h + head_h + 2.))
-                                    .rounded_b(px(scale::RADIUS_2XL))
-                            })
+                            .flex_initial()
+                            .when(fit, |d| d.rounded_b(px(scale::RADIUS_2XL)))
                             .min_h_0()
                             .min_w_0()
                             .flex()
@@ -6737,7 +6731,7 @@ impl AppView {
                             .child(
                                 div()
                                     .relative()
-                                    .flex_1()
+                                    .flex_initial()
                                     .min_h_0()
                                     .min_w_0()
                                     .flex()
@@ -6756,7 +6750,7 @@ impl AppView {
                                                     }
                                                 },
                                             ))
-                                            .flex_1()
+                                            .flex_initial()
                                             // Without this a flex child grows to its content and never scrolls.
                                             .min_h_0()
                                             .min_w_0()
