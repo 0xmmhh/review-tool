@@ -153,7 +153,6 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 23. ~~T-111~~ first-run checklist (gh, sign-in via `gh auth login --web`, agent), auto-opens when something is missing; `W` in settings.
 24. **Backlog from the user (2026-11-27), not started:**
     - **AI summary card:** a short agent-written intro to the PR in the sidebar card under the title (today it is the PR body's excerpt). The user liked the idea; later.
-    - **Theme colour settings** (user, 2026-11-28): let the user pick theme colours in settings. Do it at the very end.
     - **Accent colour:** the user dislikes the mint (2026-11-28): pick a new accent in the design pass (try Impeccable `colorize`), ask with options.
     - **Redesign away from the video:** first step done in T-112 (graphite + mint, Code/Comments/Submit, rail). Further look changes: ask the user.
     - Distribution: a signed/notarized .app or Homebrew cask (needs a Developer ID).
@@ -166,20 +165,45 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
     - test repo **0xjjdd/review-playground** (public; main needs 1 approval; 0xmmhh is a collaborator);
     - PRs #1–#3 by 0xjjdd ask 0xmmhh for review.
 32. ~~T-116~~ narrow layout (lights inset, Ask folds the sidebar or overlays), sent-review card, reviewer stats with time spent, thread code snippets, queue bottom bar with refresh feedback, composer drawer close.
-33. ~~T-117~~ functional finish: review state and second round from GitHub (New since your review, Review what's new), open review switches to the latest head, split view wrap/divider/row cursor (← → other side), `]t` thread replies, `/` queue filter, quiet 5-min queue refresh. Merge from the app: dropped (user: reviewers don't merge). **Next: the cosmetic phase (29: button review, design skills, languages, release).**
+33. ~~T-117~~ functional finish: review state and second round from GitHub (New since your review, Review what's new), open review switches to the latest head, split view wrap/divider/row cursor (← → other side), `]t` thread replies, `/` queue filter, quiet 5-min queue refresh. Merge from the app: dropped (user: reviewers don't merge). **Next: item 29 below (design skills in the agreed order).**
 29. **Road to release (user, 2026-11-27), in this order:**
     1. **Button review:** done as a proposal (T-118); fixes 1–4 merged. Proposals 5–11 in `tasks/T-118.md` await the user's decision.
     2. **Design polish with the design skills.** Installed:
        - `emil-design-eng`, `break-ui`, `improve-animations`, `animate`;
        - since 2026-11-28 also `impeccable` (no hooks), `design-taste-frontend` and `transitions-dev`/`transitions-polish`. These are web-oriented, so use their principles, not their code.
 
-       First pass done: T-119 (Impeccable critique 26/40 → fixes); T-120 fixed diff frame (user feedback). Next: re-run the critique, then `break-ui` / `improve-animations`.
+       Done so far:
+       - T-119: Impeccable critique 26/40 → fixes;
+       - T-120: fixed diff frame;
+       - T-121: live PR updates, `R`, the pointer stays visible;
+       - T-122: description formatting, standalone start button.
+
+       **Next, in this order (agreed with the user, 2026-11-28):**
+       1. `break-ui`: worst-case data on every screen (long titles/names/paths, empty states, huge counts, non-Latin text); fix what breaks.
+       2. `improve-animations` + `transitions-polish`: audit the motion against MOTION.md and the transitions.dev token scale, then tune.
+       3. **New accent colour:** the user dislikes the mint. Use Impeccable `colorize`; show 2–3 accents on real screens and let the user pick.
+       4. Re-run Impeccable `critique` and compare with 26/40.
+
+       Open questions for the user (ask when relevant):
+       - button proposals 5–11 in `tasks/T-118.md`;
+       - rename "New since your review" (e.g. "Changed since you reviewed")?
+       - a live test of the activity toasts: post a comment as 0xjjdd on review-playground (outward-facing, needs an OK);
+       - Impeccable telemetry is on (`impeccable telemetry off`)?
     3. **More languages:** syntax highlighting beyond today's grammars (C# first: the user asked for it before).
     4. **Release.** No Developer ID needed: Gatekeeper only blocks files with the quarantine flag (set by browsers, Homebrew casks), and `curl` and source builds do not set it. Plan:
        - a public GitHub repo with Releases holding an ad-hoc signed `Review.app` (arm64 + x86_64);
        - `curl -fsSL …/install.sh | sh`, which puts `Review.app` in `~/Applications` and a `review` command on PATH;
        - a Homebrew tap (`brew install 0xmmhh/tap/review`) as a *formula*, not a cask;
        - later and optionally, a notarized cask (Developer ID, $99/yr) for double-click downloads.
+       - **Windows / Linux** (discussed 2026-11-28, not started): GPUI has both backends. To do:
+         - window glass: Mica/Acrylic on Windows 11, an opaque dark fallback on Linux;
+         - ⌘ → Ctrl in all shortcuts;
+         - platform paths instead of `~/Library/Application Support`, no login-shell PATH lookup, no `runtime_shaders`;
+         - CI builds per OS (GitHub Actions); packages: AppImage/tar.gz, zip via Scoop/winget (unsigned → SmartScreen warning).
+
+         About 2–3 tasks, plus tests on real machines.
+       - **What goes into the public repo:** decide with the user before release (today it is private: `0xmmhh/review`).
+    5. **Theme colour settings** (user, 2026-11-28): choosing theme colours in settings, at the very end.
 26. **Next:** the leftovers listed in T-102b/T-103/T-104/T-105 "Not done", C# highlighting (later), Ask from the composer. The user wants batches of tasks without asking in between (2026-11-27). **C# highlighting: later.**
 
 ### B. Motion backlog (resume when the user says so; spec in MOTION.md)

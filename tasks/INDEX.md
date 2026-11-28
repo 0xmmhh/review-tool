@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next: the user's feedback on the motion batch; leftovers in T-102b/T-103/T-104/T-105; C# highlighting later (see HANDOFF §6).
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `break-ui` → `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-122.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
