@@ -139,7 +139,11 @@ fn scope_kind(node: Node<'_>) -> Option<ScopeKind> {
         }
         "class_definition" => ScopeKind::Class,
         // Go. `func_literal` is deliberately absent.
-        "method_declaration" => ScopeKind::Method,
+        "method_declaration" | "constructor_declaration" => ScopeKind::Method,
+        // C#.
+        "local_function_statement" => ScopeKind::Function,
+        "struct_declaration" | "record_declaration" => ScopeKind::Class,
+        "namespace_declaration" => ScopeKind::Module,
         "type_declaration" => ScopeKind::Class,
         _ => return None,
     })
@@ -319,6 +323,16 @@ mod tests {
         );
         assert_scope(&file, 3, ScopeKind::Method, 2, 3, "def f(self):");
         assert_scope(&file, 6, ScopeKind::Function, 5, 6, "def g():");
+    }
+
+    #[test]
+    fn csharp_scopes() {
+        let file = parse(
+            Lang::CSharp,
+            "class A {\n  void Run() {\n    Go();\n  }\n}\n",
+        );
+        assert_scope(&file, 3, ScopeKind::Method, 2, 4, "void Run() {");
+        assert_scope(&file, 1, ScopeKind::Class, 1, 5, "class A {");
     }
 
     #[test]
