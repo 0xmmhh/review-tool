@@ -56,6 +56,7 @@ pub enum Item {
     DescInstructions,
     DiffView,
     DiffWrap,
+    Palette,
     UiFont,
     CodeFont,
     CodeSize,
@@ -64,7 +65,7 @@ pub enum Item {
     Motion,
 }
 
-pub const ITEMS: [Item; 15] = [
+pub const ITEMS: [Item; 16] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -74,6 +75,7 @@ pub const ITEMS: [Item; 15] = [
     Item::DescInstructions,
     Item::DiffView,
     Item::DiffWrap,
+    Item::Palette,
     Item::UiFont,
     Item::CodeFont,
     Item::CodeSize,
@@ -92,6 +94,16 @@ const UI_FONTS: &[&str] = &[
     "IBM Plex Sans",
     "Source Sans 3",
     "Lato",
+    "Avenir",
+    "Seravek",
+    "Verdana",
+    "Trebuchet MS",
+    "Noto Sans",
+    "DM Sans",
+    "Manrope",
+    "Public Sans",
+    "Plus Jakarta Sans",
+    "Space Grotesk",
 ];
 
 /// Monospace fonts offered when installed.
@@ -107,6 +119,14 @@ const CODE_FONTS: &[&str] = &[
     "Cascadia Code",
     "Source Code Pro",
     "Iosevka",
+    "Andale Mono",
+    "Courier New",
+    "Hack",
+    "Commit Mono",
+    "Monaspace Neon",
+    "Maple Mono",
+    "Victor Mono",
+    "Input Mono",
 ];
 
 /// Glass tint changes in steps of 1/16.
@@ -124,6 +144,7 @@ impl Item {
             Item::DescInstructions => "Description instructions",
             Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
+            Item::Palette => "Colours",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
             Item::CodeSize => "Code size",
@@ -146,6 +167,7 @@ impl Item {
             }
             Item::DiffView => "One column, or old and new side by side (S)",
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
+            Item::Palette => "Accent and light or dark; applies at once",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
@@ -258,6 +280,16 @@ impl Panel {
                 s.code_size = Some(cycle(&settings::CODE_SIZES, &cur, d));
                 true
             }
+            Item::Palette => {
+                let all = shell::theme::PALETTES;
+                let cur = all
+                    .iter()
+                    .position(|p| p.id == settings::palette_id_of(s))
+                    .unwrap_or(0);
+                let next = (cur as isize + d as isize).rem_euclid(all.len() as isize) as usize;
+                s.palette = Some(all[next].id.to_string());
+                true
+            }
             Item::Glass => {
                 let cur = i32::from(s.glass_tint.unwrap_or(crate::chrome::GLASS_TINT));
                 s.glass_tint = Some((cur + d * TINT_STEP).clamp(0, 255) as u8);
@@ -345,6 +377,10 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
+        Item::Palette => {
+            let p = shell::theme::palette(&settings::palette_id_of(s));
+            p.name.to_string()
+        }
         Item::Glass => format!(
             "{}%",
             (f32::from(s.glass_tint.unwrap_or(crate::chrome::GLASS_TINT)) / 2.55).round()
@@ -604,6 +640,26 @@ mod tests {
             &["Menlo".into(), "JetBrains Mono".into(), "Inter".into()],
             vec![("omp", "omp --mode acp"), ("Codex", "codex-acp")],
         )
+    }
+
+    #[test]
+    fn the_palette_cycles_through_all_of_them() {
+        let p = Panel::new(&[], vec![]);
+        let mut s = Settings::defaults();
+        assert_eq!(value(&s, Item::Palette), "Indigo");
+        let n = shell::theme::PALETTES.len();
+        let mut seen = vec![value(&s, Item::Palette)];
+        for _ in 1..n {
+            p.change(&mut s, Item::Palette, 1);
+            seen.push(value(&s, Item::Palette));
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), n);
+        p.change(&mut s, Item::Palette, 1);
+        assert_eq!(value(&s, Item::Palette), "Indigo", "it wraps");
+        p.change(&mut s, Item::Palette, -1);
+        assert_eq!(value(&s, Item::Palette), "Lilac");
     }
 
     #[test]

@@ -47,9 +47,29 @@ impl Backdrop {
 /// Opacity of the dark tint over the blurred desktop in glass mode
 /// (`REVIEW_GLASS_TINT=00..ff` overrides it).
 pub const GLASS_TINT: u8 = 0x80;
-/// Neutral near-black tint, so the desktop's own colors come through
-/// (a violet tint made everything lavender).
-pub const GLASS_TINT_COLOR: u32 = 0x0c0d0f;
+
+/// Make the window, its blur and gpui-component's widgets (text fields) match
+/// the theme's appearance (T-131). Called at start and when the palette changes.
+pub fn apply_appearance(appearance: shell::theme::Appearance, cx: &mut App) {
+    use shell::theme::Appearance;
+    let (mode, window) = match appearance {
+        Appearance::Dark => (
+            gpui_component::ThemeMode::Dark,
+            gpui::WindowAppearance::VibrantDark,
+        ),
+        Appearance::Light => (
+            gpui_component::ThemeMode::Light,
+            gpui::WindowAppearance::VibrantLight,
+        ),
+    };
+    gpui_component::Theme::change(mode, None, cx);
+    // Root paints the toolkit's background under the app, hiding the blur:
+    // `chrome` owns the backdrop, so clear it again after every change.
+    let bg = &mut gpui_component::Theme::global_mut(cx).tokens.background;
+    bg.color = gpui::transparent_black();
+    bg.background = gpui::transparent_black().into();
+    cx.set_window_appearance(Some(window));
+}
 
 /// Paint the backdrop and lay `content` over the whole window.
 pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
@@ -58,7 +78,7 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
     let root = match Backdrop::from_env() {
         Backdrop::Glass => {
             let tint = crate::settings::glass_tint();
-            root.bg(rgba(with_alpha(GLASS_TINT_COLOR, tint)))
+            root.bg(rgba(with_alpha(theme.colors.glass_base, tint)))
         }
         Backdrop::Aurora => {
             let alpha = (shell::theme::scale::FRAME_OPACITY * 255.) as u8;

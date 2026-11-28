@@ -149,6 +149,8 @@ pub struct AppView {
     pub focus: FocusHandle,
     nav: Navigator,
     theme: Theme,
+    /// The palette `theme` was built from (T-131).
+    palette: String,
     s: Session,
     help: bool,
     keymap: Keymap,
@@ -746,7 +748,8 @@ impl AppView {
         let mut me = Self {
             focus: cx.focus_handle(),
             nav: Navigator::new(0),
-            theme: Theme::dark(),
+            theme: crate::settings::theme(),
+            palette: crate::settings::palette_id(),
             approved: s.approvals(),
             s,
             help: false,
@@ -4935,7 +4938,7 @@ impl AppView {
                             .gap_y(px(6.))
                             .text_size(px(15.))
                             .text_color(rgb(t.colors.muted))
-                            .child(pill(state, state_color))
+                            .child(pill(t, state, state_color))
                             .child(self.user_avatar(&author, 20.))
                             .child(
                                 div()
@@ -6118,15 +6121,15 @@ impl AppView {
                             .text_color(rgb(t.colors.faint))
                             .child(format!("#{}", d.pr.number)),
                     )
-                    .child(pill(state, color))
+                    .child(pill(t, state, color))
                     // T-110: how hard the agent is told to look.
                     .map(|d| match self.s.importance() {
                         agent::style::Importance::Normal => d,
                         agent::style::Importance::Important => {
-                            d.child(pill("Important", t.colors.note_fg))
+                            d.child(pill(t, "Important", t.colors.note_fg))
                         }
                         agent::style::Importance::Critical => {
-                            d.child(pill("Critical", t.colors.deletion))
+                            d.child(pill(t, "Critical", t.colors.deletion))
                         }
                     })
                     .child(self.user_avatar(&d.author, 18.))
@@ -6161,7 +6164,7 @@ impl AppView {
                         .text_color(rgb(t.colors.faint))
                         .child(self.s.repo_name.clone()),
                 )
-                .child(pill("Local", t.colors.success)),
+                .child(pill(t, "Local", t.colors.success)),
                 title(self.s.branch.clone()),
                 card(self.sidebar_summary().unwrap_or_else(|| {
                     div().child(format!(
@@ -6556,7 +6559,7 @@ impl AppView {
             let base = if cur {
                 (t.colors.ink << 8) | 0xff
             } else {
-                0xffffff40
+                (t.colors.faint << 8) | 0x80
             };
             div()
                 .h(px(6.))
@@ -7492,13 +7495,17 @@ impl AppView {
                         ),
                 )
                 .child(
-                    div().h(px(3.)).rounded_full().bg(rgba(0xffffff14)).child(
-                        div()
-                            .h_full()
-                            .w(relative(n as f32 / total * grow))
-                            .rounded_full()
-                            .bg(rgb(color)),
-                    ),
+                    div()
+                        .h(px(3.))
+                        .rounded_full()
+                        .bg(rgba(t.colors.hairline))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(n as f32 / total * grow))
+                                .rounded_full()
+                                .bg(rgb(color)),
+                        ),
                 )
         };
         let subtitle = match &self.s.pr {
@@ -7521,7 +7528,7 @@ impl AppView {
                                 150.,
                                 16.,
                                 c.seen_fraction() as f32 * grow,
-                                0xffffff14,
+                                t.colors.hairline,
                                 t.colors.success,
                             ))
                             .child(
@@ -8519,7 +8526,7 @@ fn pr_state(t: &Theme, detail: Option<&PrDetail>) -> (&'static str, u32) {
 
 /// A small status pill such as "Open" or "Local": a hairline outline, a
 /// coloured dot and quiet text (T-112).
-fn pill(label: &'static str, color: u32) -> gpui::Div {
+fn pill(t: &Theme, label: &'static str, color: u32) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -8527,8 +8534,8 @@ fn pill(label: &'static str, color: u32) -> gpui::Div {
         .px(px(8.))
         .rounded_full()
         .border_1()
-        .border_color(rgba(0xffffff26))
-        .text_color(rgb(0xc4c8cf))
+        .border_color(rgba(t.colors.hairline_strong))
+        .text_color(rgb(t.colors.muted))
         .text_size(px(13.))
         .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
         .child(label)
@@ -8583,6 +8590,13 @@ impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = Instant::now();
         diffview::load_fonts();
+        // A palette picked in Settings applies at once (T-131).
+        let wanted = crate::settings::palette_id();
+        if wanted != self.palette {
+            self.palette = wanted;
+            self.theme = crate::settings::theme();
+            chrome::apply_appearance(self.theme.appearance, cx);
+        }
         // State only changes between frames: the cards are rebuilt once per frame.
         self.frame_cards.get_mut().clear();
         self.tick_motion(window);

@@ -72,8 +72,6 @@ pub fn split_cols(width: f32) -> usize {
 }
 /// Opacity of revealed context lines (C.3a "rendered dimmer").
 const DIM: f32 = 0.55;
-/// The character under the block cursor (dark on the light block).
-const CURSOR_INK: u32 = 0x16161e;
 
 /// A note card's button handler: (note index, "Comment with this"?).
 pub type NoteHandler = std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>;
@@ -376,7 +374,7 @@ fn line_cell(
         .map(|r| {
             let style = if r.cursor {
                 HighlightStyle {
-                    color: Some(rgb(CURSOR_INK).into()),
+                    color: Some(rgb(t.colors.surface).into()),
                     background_color: Some(rgb(t.colors.ink).into()),
                     ..Default::default()
                 }

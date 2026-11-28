@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-129). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-131). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -180,6 +180,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-131: palettes (`Theme::palette`, `PALETTES`, Settings → Colours, `REVIEW_PALETTE`), mint removed, light kept, more fonts. **Next in the user's theme plan:** full themes (palette + fonts + style + icons, built-in first, then from files). New colours go through `shell::theme` tokens, never hex in `ui`;
        - T-128: the flicker was a layout feedback loop (a view sized from last frame's measurement of itself). **Never decide layout from `scroll.bounds()` of the thing being laid out.** Verify with byte-compared burst screenshots, not one screenshot;
        - T-127: motion audit; overlays, tab switch and toasts fixed, six proposals (step change 250 ms, asymmetric sidebar fold, …) waiting for the user's feel check in `tasks/T-127.md`;
        - T-126: the rest of break-ui: tooltips for cut text, plan / Ask / settings / setup / narrow window tried with worst-case data (`REVIEW_WORST_ASK`);
@@ -188,7 +189,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        **Next, in this order (agreed with the user, 2026-11-28):**
        1. ~~`break-ui`~~ done (T-123, T-126). Open decisions in `tasks/T-123.md`: long code lines in unified view (wrap or scroll?), tooltips for truncated text. Not yet tried with worst-case data: agent plan, Ask panel, settings, setup, narrow window.
        2. ~~`improve-animations` + `transitions-polish`~~ audit done (T-127), proposals open; was: audit the motion against MOTION.md and the transitions.dev token scale, then tune.
-       3. **New accent colour:** the user dislikes the mint. Use Impeccable `colorize`; show 2–3 accents on real screens and let the user pick.
+       3. ~~New accent colour~~ done as palettes (T-131).
        4. Re-run Impeccable `critique` and compare with 26/40.
 
        Open questions for the user (ask when relevant):
