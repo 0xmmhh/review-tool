@@ -194,11 +194,21 @@ pub fn palette_id_of(s: &Settings) -> String {
 
 /// The theme of the chosen palette.
 pub fn theme() -> shell::Theme {
-    shell::Theme::palette(&palette_id())
+    let t = shell::Theme::palette(&palette_id());
+    if solid() { t.solid() } else { t }
+}
+
+fn backdrop_name() -> String {
+    resolve(env("REVIEW_BACKDROP"), get().backdrop, "glass".into())
 }
 
 pub fn aurora() -> bool {
-    resolve(env("REVIEW_BACKDROP"), get().backdrop, "glass".into()) == "aurora"
+    backdrop_name() == "aurora"
+}
+
+/// Opaque VS Code colours and square corners instead of liquid glass.
+pub fn solid() -> bool {
+    backdrop_name() == "solid"
 }
 
 /// `None` = follow the system.

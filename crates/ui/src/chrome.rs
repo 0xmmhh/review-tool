@@ -31,6 +31,8 @@ pub enum Backdrop {
     /// The videos' wallpaper painted as a gradient (`REVIEW_BACKDROP=aurora`),
     /// for screenshots on a plain desktop.
     Aurora,
+    /// Opaque VS Code colours, no blur (`backdrop = "solid"`).
+    Solid,
 }
 
 impl Backdrop {
@@ -38,6 +40,8 @@ impl Backdrop {
     pub fn from_env() -> Self {
         if crate::settings::aurora() {
             Backdrop::Aurora
+        } else if crate::settings::solid() {
+            Backdrop::Solid
         } else {
             Backdrop::Glass
         }
@@ -80,6 +84,7 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
             let tint = crate::settings::glass_tint();
             root.bg(rgba(with_alpha(theme.colors.glass_base, tint)))
         }
+        Backdrop::Solid => root.bg(rgba(with_alpha(theme.colors.glass_base, 0xff))),
         Backdrop::Aurora => {
             let alpha = (shell::theme::scale::FRAME_OPACITY * 255.) as u8;
             root.bg(linear_gradient(

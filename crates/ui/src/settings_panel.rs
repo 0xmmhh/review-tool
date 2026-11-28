@@ -188,7 +188,9 @@ impl Item {
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
-            Item::Backdrop => "Blurred desktop, or the videos' painted gradient",
+            Item::Backdrop => {
+                "Liquid glass, solid VS Code colours, or the videos' painted gradient"
+            }
             Item::Motion => "Reduced replaces movement with short fades",
         }
     }
@@ -362,8 +364,13 @@ impl Panel {
                 true
             }
             Item::Backdrop => {
-                let aurora = s.backdrop.as_deref() == Some("aurora");
-                s.backdrop = Some(if aurora { "glass" } else { "aurora" }.into());
+                let order = ["glass", "solid", "aurora"];
+                let cur = order
+                    .iter()
+                    .position(|n| Some(*n) == s.backdrop.as_deref())
+                    .unwrap_or(0) as i32;
+                let next = (cur + d.signum()).rem_euclid(order.len() as i32) as usize;
+                s.backdrop = Some(order[next].into());
                 true
             }
             Item::Motion => {
@@ -462,6 +469,7 @@ pub fn value(s: &Settings, item: Item) -> String {
         ),
         Item::Backdrop => match s.backdrop.as_deref() {
             Some("aurora") => "Aurora gradient".into(),
+            Some("solid") => "Solid (VS Code)".into(),
             _ => "Glass".into(),
         },
         Item::Motion => match s.reduced_motion {
@@ -837,6 +845,8 @@ mod tests {
         assert_eq!(s.code_size, Some(15));
         p.change(&mut s, Item::Motion, 1);
         assert_eq!(s.reduced_motion, Some(true));
+        p.change(&mut s, Item::Backdrop, 1);
+        assert_eq!(s.backdrop.as_deref(), Some("solid"));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
         assert!(!p.change(&mut s, Item::Model, 1));

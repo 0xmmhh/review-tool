@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-146.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-147.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -57,6 +57,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-142 | Description page tidy-up, draft box, sidebar footer shows you | done (Opus) |
 | T-143 | PR description and step header, second pass | done |
 | T-144 | Agent notes switch, quieter sidebar and Submit | done |
+| T-147 | Single progress dot, Solid (VS Code) backdrop option, queue header right side, expand hint only when focused | done |
 | T-146 | Review queue: even top margin instead of glued to the top | done |
 | T-145 | Nerd Fonts, full themes, calmer Submit | done |
 | T-141 | AI-slop audit, simpler Submit, Settings footer, sidebar from 860 px | done (Opus) |
