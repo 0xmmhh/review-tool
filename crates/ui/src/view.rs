@@ -171,6 +171,8 @@ pub struct AppView {
     palette: String,
     s: Session,
     help: bool,
+    /// The signed-in GitHub login, for the sidebar footer (T-142).
+    viewer: Option<String>,
     /// The last question asked, to ask again after a failure (T-136).
     last_question: Option<String>,
     /// The keys screen: the selected row, waiting for a new key, a note
@@ -790,6 +792,7 @@ impl AppView {
             s,
             help: false,
             keymap: Keymap::with_overrides(&crate::settings::keys()),
+            viewer: None,
             last_question: None,
             help_sel: 0,
             help_capture: false,
@@ -902,6 +905,18 @@ impl AppView {
                 me.queue.status = QueueStatus::Cached(c.saved_at);
             }
             me.refresh_queue(cx);
+            // Who is signed in: the sidebar footer shows them (T-142).
+            cx.spawn(async move |this, cx| {
+                let login = cx
+                    .background_executor()
+                    .spawn(async { my_login(&GithubRest::new(SystemRunner)) })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.viewer = login;
+                    cx.notify();
+                });
+            })
+            .detach();
             // T-117: the queue keeps itself fresh, quietly, every 5 minutes.
             cx.spawn(async move |this, cx| {
                 loop {
@@ -4923,22 +4938,38 @@ impl AppView {
             .as_ref()
             .is_some_and(|d| d.pr == *pr && d.viewer_is_author);
         let summary = self.summary_of(pr);
-        if summary.is_none() && (!own || self.desc_draft.is_some()) {
+        if summary.is_none() && !own {
             return None;
         }
         let agent = agent_name();
-        let draft_hint = (own && self.desc_draft.is_none()).then(|| {
+        // Its own box, apart from the description it would replace. With a
+        // draft open it stays, saying so, so the page below does not jump.
+        let drafting = self.desc_draft.as_ref().is_some_and(|d| d.pr == *pr);
+        let draft_hint = own.then(|| {
             div()
                 .id("draft-desc")
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap(px(8.))
-                .cursor_pointer()
+                .h(px(44.))
+                .px(px(14.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
                 .text_size(px(15.))
-                .text_color(rgb(t.colors.brand))
-                .child(format!("Draft the description with {agent}"))
-                .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
-                .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
+                .when(!drafting, |d| {
+                    d.cursor_pointer()
+                        .text_color(rgb(t.colors.brand))
+                        .child(format!("Draft the description with {agent}"))
+                        .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
+                })
+                .when(drafting, |d| {
+                    d.text_color(rgb(t.colors.muted))
+                        .child(format!("{agent} drafted a description for your PR"))
+                })
         });
         Some(
             div()
@@ -5067,6 +5098,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap(px(10.))
+                        .h(px(34.))
                         .child(components::agent_icon(t, &agent, 16.))
                         .child(
                             div()
@@ -5190,12 +5222,6 @@ impl AppView {
                                     .min_w_0()
                                     .text_size(px(15.))
                                     .text_color(rgb(t.colors.muted))
-                                    .child(components::avatar(
-                                        t,
-                                        &pr.repo,
-                                        20.,
-                                        queue::repo_color(&pr.repo),
-                                    ))
                                     // The repository gives way, never the number.
                                     .child(
                                         div()
@@ -5203,7 +5229,7 @@ impl AppView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .child(format!("{}/{}", pr.owner, pr.repo)),
+                                            .child(pr.repo.clone()),
                                     )
                                     .child(
                                         div()
@@ -5259,9 +5285,8 @@ impl AppView {
                             )
                             .when_some(detail.filter(|d| !d.created_at.is_empty()), |row, d| {
                                 row.child(format!(
-                                    "opened {}, {}",
-                                    opened_ago(&queue::relative_time(&d.created_at, now)),
-                                    queue::short_date(&d.created_at)
+                                    "opened {}",
+                                    opened_ago(&queue::relative_time(&d.created_at, now))
                                 ))
                             })
                             // No "·" separators: one always ended up hanging at
@@ -5274,8 +5299,9 @@ impl AppView {
                                         .gap(px(8.))
                                         .min_w_0()
                                         .max_w_full()
+                                        .child(div().text_color(rgb(t.colors.faint)).child("from"))
                                         .child(branch_chip(t, &d.head_ref))
-                                        .child(div().text_color(rgb(t.colors.faint)).child("→"))
+                                        .child(div().text_color(rgb(t.colors.faint)).child("into"))
                                         .child(branch_chip(t, &d.base_ref)),
                                 )
                             })
@@ -6084,7 +6110,7 @@ impl AppView {
                         .child(
                             div()
                                 .text_color(rgb(t.colors.muted))
-                                .child(format!("· {}", self.nav.queue_count)),
+                                .child(self.nav.queue_count.to_string()),
                         ),
                     )
                     // T-112: collapse to the rail (⌘B); no key hint.
@@ -6208,34 +6234,29 @@ impl AppView {
                             .items_center()
                             .text_size(px(13.))
                             .text_color(rgb(t.colors.faint))
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgb(t.colors.success)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    // A PR names its repo and branch, not the
-                                    // worktree path on disk (T-119).
-                                    .child(match &self.s.pr {
-                                        Some(d) => {
-                                            format!(
-                                                "{}/{}, {}",
-                                                d.pr.owner,
-                                                d.pr.repo,
-                                                queue::middle(&d.head_ref, 48)
-                                            )
-                                        }
-                                        None => format!("From {}", home_relative(&self.s.repo)),
-                                    }),
-                            ),
+                            .when_some(self.viewer.clone(), |d, me| {
+                                d.child(self.user_avatar(&me, 20.)).child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(me),
+                                )
+                            })
+                            .when(self.viewer.is_none() && self.s.pr.is_none(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(format!("From {}", home_relative(&self.s.repo))),
+                                )
+                            }),
                     ),
             )
     }
