@@ -4315,6 +4315,16 @@ impl AppView {
         components::keycap(&self.theme, s.to_string())
     }
 
+    /// The key of `a` as the user has it now (T-138).
+    fn kl(&self, a: KeyAction) -> String {
+        self.keymap.label(a)
+    }
+
+    /// Two keys of a pair, as `j k`.
+    fn kl2(&self, a: KeyAction, b: KeyAction) -> String {
+        format!("{} {}", self.kl(a), self.kl(b))
+    }
+
     fn hint(&self, cap: &str, label: &str) -> impl IntoElement {
         components::hint(&self.theme, cap, label)
     }
@@ -4623,15 +4633,15 @@ impl AppView {
                 div().absolute().left(px(10.)).bottom(px(10.)).child(
                     components::glass_bar(t)
                         .gap(px(16.))
-                        .child(self.hint("j k", "move"))
+                        .child(self.hint(&self.kl2(KeyAction::MoveDown, KeyAction::MoveUp), "move"))
                         .child(self.hint("↵", "review"))
-                        .child(self.hint("/", "filter"))
+                        .child(self.hint(&self.kl(KeyAction::Filter), "filter"))
                         .when(self.github, |d| {
                             d.child(
                                 div()
                                     .id("queue-refresh")
                                     .cursor_pointer()
-                                    .child(self.hint("r", "refresh"))
+                                    .child(self.hint(&self.kl(KeyAction::Refresh), "refresh"))
                                     .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
                             )
                         })
@@ -4639,14 +4649,14 @@ impl AppView {
                             div()
                                 .id("queue-settings")
                                 .cursor_pointer()
-                                .child(self.hint("⌘,", "settings"))
+                                .child(self.hint(&self.kl(KeyAction::Settings), "settings"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_settings(cx);
                                     cx.notify();
                                 })),
                         )
-                        .child(self.hint("?", "all keys"))
-                        .child(self.hint("q", "quit")),
+                        .child(self.hint(&self.kl(KeyAction::Help), "all keys"))
+                        .child(self.hint(&self.kl(KeyAction::BackToQueue), "quit")),
                 ),
             )
     }
@@ -4918,7 +4928,7 @@ impl AppView {
                 .text_color(rgb(t.colors.brand))
                 .child(components::icon(Icon::Sparkles, 15., t.colors.brand))
                 .child(format!("Draft the description with {agent}"))
-                .child(self.keycap("gd"))
+                .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
         });
         Some(
@@ -5200,7 +5210,7 @@ impl AppView {
                                     ButtonKind::Secondary,
                                     Some(Icon::Github),
                                     "Open on GitHub",
-                                    Some("o"),
+                                    Some(&self.kl(KeyAction::OpenOnGithub)),
                                 )
                                 .on_click({
                                     let url = pr_url(pr);
@@ -6378,7 +6388,7 @@ impl AppView {
                             } else {
                                 "Show the whole summary"
                             })
-                            .child(self.keycap("gs"))
+                            .child(self.keycap(&self.kl(KeyAction::ToggleSummary)))
                             .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleSummaryAct), cx)),
                     )
                 }),
@@ -7041,7 +7051,7 @@ impl AppView {
                                                 ButtonKind::Primary,
                                                 Some(Icon::ArrowRight),
                                                 "Next step",
-                                                Some("⌘J"),
+                                                Some(&self.kl(KeyAction::NextStep)),
                                             )
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| {
@@ -7208,7 +7218,7 @@ impl AppView {
                             .text_color(rgb(t.colors.brand))
                             .child("VISUAL LINE"),
                     )
-                    .child(self.hint("y", "copies"))
+                    .child(self.hint(&self.kl(KeyAction::Yank), "copies"))
                     .child(self.hint("esc", "")),
             );
         }
@@ -7642,11 +7652,17 @@ impl AppView {
                                                 "reply"
                                             },
                                         ))
-                                        .child(self.hint("]t [t", "threads"))
+                                        .child(self.hint(
+                                            &self.kl2(KeyAction::NextThread, KeyAction::PrevThread),
+                                            "threads",
+                                        ))
                                         .when(place.is_some(), |d| {
                                             d.child(self.hint("esc", "whole conversation"))
                                         })
-                                        .child(self.hint("j k", "scroll"))
+                                        .child(self.hint(
+                                            &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
+                                            "scroll",
+                                        ))
                                     }
                                 }
                             }),
@@ -7791,7 +7807,7 @@ impl AppView {
                             },
                             Some(Icon::Inbox),
                             "Back to the queue",
-                            Some("q"),
+                            Some(&self.kl(KeyAction::BackToQueue)),
                         )
                         .on_click(chrome::back_to_queue),
                     )
@@ -7802,7 +7818,7 @@ impl AppView {
                             ButtonKind::Secondary,
                             Some(Icon::Github),
                             "Open on GitHub",
-                            Some("o"),
+                            Some(&self.kl(KeyAction::OpenOnGithub)),
                         )
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenGithubBtn), cx)),
                     )
@@ -8656,7 +8672,7 @@ impl AppView {
                             .child(if writing {
                                 self.hint("esc", "Back").into_any_element()
                             } else {
-                                self.hint("a", "Ask").into_any_element()
+                                self.hint(&self.kl(KeyAction::AskAgent), "Ask").into_any_element()
                             }),
                     )
                     .child(
