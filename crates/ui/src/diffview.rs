@@ -426,9 +426,9 @@ fn line_cell(
         .when(selected, |d| {
             d.bg(rgba(components::with_alpha(t.colors.accent, 0x59)))
         })
-        .when(at_cursor && !selected, |d| {
-            d.bg(rgba(components::with_alpha(t.colors.accent_border, 0x40)))
-        })
+        // The theme's own "selected row" colour: visible on every theme
+        // (a tint of the focus outline vanished on Cursor Dark).
+        .when(at_cursor && !selected, |d| d.bg(rgba(t.colors.glass_hover)))
         // The cursor is a small arrow before the line number; the text
         // itself stays untouched.
         .child(
@@ -440,7 +440,7 @@ fn line_cell(
                 .items_center()
                 .justify_center()
                 .when(arrow, |d| {
-                    d.child(components::icon(Icon::ChevronRight, 12., t.colors.accent))
+                    d.child(components::icon(Icon::ChevronRight, 12., t.colors.brand))
                 }),
         )
         .child(
