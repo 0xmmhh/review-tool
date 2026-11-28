@@ -98,6 +98,9 @@ pub enum ButtonKind {
     Secondary,
     /// No fill until hovered ("Cancel", "Discard").
     Ghost,
+    /// Grey fill with the deletion colour for its text: a verdict that blocks
+    /// the merge ("Request changes").
+    Danger,
 }
 
 /// A 28px button: optional leading icon, label, optional trailing keycap.
@@ -119,6 +122,7 @@ pub fn button(
         ),
         ButtonKind::Secondary => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.ink, None),
         ButtonKind::Ghost => (None, rgba(c.glass_hover), c.muted, None),
+        ButtonKind::Danger => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.deletion, None),
     };
     div()
         .id(id)
@@ -160,6 +164,17 @@ pub fn icon_button(t: &Theme, id: impl Into<ElementId>, i: Icon, active: bool) -
 
 /// A full-width list row; the selected row gets a rounded `sunken2` fill.
 pub fn list_row(t: &Theme, id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+    list_row_with(t, id, selected, true)
+}
+
+/// `list_row`, with the hover fill optional: a caller that fades it in
+/// itself (the queue, T-137) turns the instant one off.
+pub fn list_row_with(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    selected: bool,
+    hover: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .w_full()
@@ -172,7 +187,7 @@ pub fn list_row(t: &Theme, id: impl Into<ElementId>, selected: bool) -> Stateful
         .rounded(px(scale::RADIUS_XL))
         .cursor_pointer()
         .when(selected, |d| d.bg(rgb(t.colors.sunken2)))
-        .when(!selected, |d| {
+        .when(!selected && hover, |d| {
             d.hover(|s| s.bg(rgba(t.colors.glass_subtle)))
         })
 }
