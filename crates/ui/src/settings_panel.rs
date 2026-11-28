@@ -57,6 +57,7 @@ pub enum Item {
     DescInstructions,
     DiffView,
     DiffWrap,
+    AiNotes,
     Palette,
     UiFont,
     CodeFont,
@@ -66,7 +67,7 @@ pub enum Item {
     Motion,
 }
 
-pub const ITEMS: [Item; 16] = [
+pub const ITEMS: [Item; 17] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -76,6 +77,7 @@ pub const ITEMS: [Item; 16] = [
     Item::DescInstructions,
     Item::DiffView,
     Item::DiffWrap,
+    Item::AiNotes,
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
@@ -145,6 +147,7 @@ impl Item {
             Item::DescInstructions => "Description instructions",
             Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
+            Item::AiNotes => "Agent notes",
             Item::Palette => "Colours",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
@@ -168,6 +171,7 @@ impl Item {
             }
             Item::DiffView => "One column, or old and new side by side (S)",
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
+            Item::AiNotes => "Show the agent's notes in the diff and the step list",
             Item::Palette => "Accent and light or dark; applies at once",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
@@ -308,6 +312,10 @@ impl Panel {
                 s.diff_wrap = Some(s.diff_wrap != Some(true));
                 true
             }
+            Item::AiNotes => {
+                s.ai_notes = Some(s.ai_notes == Some(false));
+                true
+            }
             Item::UiFont => {
                 s.ui_font = cycle(&self.ui_fonts, &s.ui_font, d);
                 true
@@ -414,6 +422,12 @@ pub fn value(s: &Settings, item: Item) -> String {
             "Wrap"
         } else {
             "Scroll"
+        }
+        .into(),
+        Item::AiNotes => if s.ai_notes == Some(false) {
+            "Off"
+        } else {
+            "On"
         }
         .into(),
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
