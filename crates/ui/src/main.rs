@@ -19,6 +19,7 @@ mod setup;
 mod timeline;
 mod transitions;
 mod view;
+mod worst;
 mod yank;
 
 use gpui::{
