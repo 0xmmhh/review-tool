@@ -735,18 +735,37 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 .text_xs()
                 .child(badge(card.status)),
         )
+        // A deep path gives up its folders (cut in the middle) before the
+        // file name, and never pushes the card's actions away (T-123).
         .child(
             div()
                 .font_family(mono())
                 .text_sm()
                 .flex()
-                .child(div().text_color(rgb(t.colors.muted)).child(dir))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(file)),
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_color(rgb(t.colors.muted))
+                        .child(crate::queue::middle(&dir, 44)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(file),
+                ),
         )
         // T-117: changed since your last review.
         .when(card.hunks.iter().any(|&i| cx.hunks[i].new_since), |d| {
             d.child(
                 div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .px(px(7.))
                     .rounded(px(6.))
                     .border_1()
