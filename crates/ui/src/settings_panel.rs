@@ -426,8 +426,13 @@ pub fn render(
                 .items_center()
                 .gap(px(8.))
                 .min_w_0()
-                .child(
+                .child({
+                    let shown = value(s, item);
                     div()
+                        .id(("set-value", i))
+                        .when(shown.chars().count() > 36, |d| {
+                            d.tooltip(components::tooltip(t, &shown, None))
+                        })
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -435,8 +440,8 @@ pub fn render(
                         .when(mono, |d| {
                             d.font_family(crate::diffview::mono()).text_size(px(13.))
                         })
-                        .child(value(s, item)),
-                )
+                        .child(shown)
+                })
                 .when(item == Item::Agent && panel.agents.len() > 1, |d| {
                     d.child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
                         .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))

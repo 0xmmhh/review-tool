@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-125). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-126). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -33,7 +33,7 @@ Source documents (in `../review-tool-handoff/`):
 ## 3. Repo and conventions
 - Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`). Remote: **private** `github.com/0xmmhh/review` (since 2026-11-28; push `main` after merges with `GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin main`, since a plain `git push` waits for a password; what goes public is decided later with the user).
 - Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (about 210 tests now).
-- One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. **No AI attribution in commits** (no `Co-Authored-By: Claude…`, no "Generated with" line): the user is the only author (user, 2026-11-28).
+- One branch per task: `task/T-xxx`. **Squash merge** (user, 2026-11-28: too many commits per task): `git merge --squash task/T-xxx && git commit -m "T-xxx: …"`, then `git branch -D task/T-xxx` (it shows as unmerged after a squash). One commit per task on `main`; no merge commit. Existing history keeps its merge commits (rewriting needs the user's OK). **No AI attribution in commits** (no `Co-Authored-By: Claude…`, no "Generated with" line): the user is the only author (user, 2026-11-28).
 - **History rewrite (2026-11-28, user's request):**
   - every commit lost its `Co-Authored-By: Claude` trailer;
   - author/committer dates were spread at random over 2026-11-18 → 2026-11-28, uneven per day, still increasing in commit order;
@@ -180,10 +180,11 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-126: the rest of break-ui: tooltips for cut text, plan / Ask / settings / setup / narrow window tried with worst-case data (`REVIEW_WORST_ASK`);
        - T-124: the user's feedback on T-123 (queue scroll, folded cursor, frame fits, sideways scroll `zh zl` / wrap `zw`, tables, sidebar fold, summary `gs`). T-125 fixed what the first test found (frame blink / empty frame, `gs` link).
 
        **Next, in this order (agreed with the user, 2026-11-28):**
-       1. ~~`break-ui`~~ done (T-123). Open decisions in `tasks/T-123.md`: long code lines in unified view (wrap or scroll?), tooltips for truncated text. Not yet tried with worst-case data: agent plan, Ask panel, settings, setup, narrow window.
+       1. ~~`break-ui`~~ done (T-123, T-126). Open decisions in `tasks/T-123.md`: long code lines in unified view (wrap or scroll?), tooltips for truncated text. Not yet tried with worst-case data: agent plan, Ask panel, settings, setup, narrow window.
        2. `improve-animations` + `transitions-polish`: audit the motion against MOTION.md and the transitions.dev token scale, then tune.
        3. **New accent colour:** the user dislikes the mint. Use Impeccable `colorize`; show 2–3 accents on real screens and let the user pick.
        4. Re-run Impeccable `critique` and compare with 26/40.

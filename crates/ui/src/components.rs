@@ -291,6 +291,9 @@ impl Render for Tooltip {
             .bg(rgba(t.colors.tooltip_bg))
             .border_1()
             .border_color(rgba(t.colors.hairline_strong))
+            // A long value (a title, a path) wraps instead of running off
+            // the screen (T-126).
+            .max_w(px(520.))
             .text_size(px(scale::text("sm").0))
             .text_color(rgb(t.colors.ink))
             .child(self.text.clone())
