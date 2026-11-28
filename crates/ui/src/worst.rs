@@ -132,9 +132,9 @@ fn body() -> String {
          ## Summary\n\n\
          Replaces `PathCache::evict_many_entries_by_least_recently_used_timestamp_and_size_class` with a single call. \
          See {url} for the full diff and https://example.com/{} for the benchmark.\n\n\
+         | column | another column | the third, longer column header |\n|---|---|---|\n| a | b | c |\n| {url} | 1 | 2 |\n\n\
          ### Checklist\n\n\
          - [x] tests\n- [ ] docs: {}\n- [ ] a very long unbroken token {}\n\n\
-         | column | another column | the third, longer column header |\n|---|---|---|\n| a | b | c |\n| {url} | 1 | 2 |\n\n\
          ```rust\nfn this_line_is_much_longer_than_any_window_will_ever_be(argument_one: &HashMap<String, Vec<String>>, argument_two: &mut BTreeMap<u64, Option<Box<dyn Fn(usize) -> Result<(), Box<dyn Error + Send + Sync>>>>>) -> Result<(), ()> {{ Ok(()) }}\n```\n\n\
          > quoted: {LONG_TITLE}\n\n\
          日本語の段落です。折り返しは文字の間で起こるべきで、スペースがなくても読めること。 🚀🚀🚀\n\n\

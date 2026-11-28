@@ -196,6 +196,12 @@ impl QueueModel {
         self.selectable().get(self.selected) == Some(row)
     }
 
+    /// Where the selected row sits in [`rows`](Self::rows), to scroll to it.
+    pub fn selected_row_index(&self) -> Option<usize> {
+        let selected = self.selectable().get(self.selected).cloned()?;
+        self.rows().iter().position(|r| *r == selected)
+    }
+
     /// `j` / `k`.
     pub fn move_selection(&mut self, delta: isize) {
         let n = self.selectable().len();

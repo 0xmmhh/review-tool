@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-123). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-124). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -99,6 +99,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
 - `REVIEW_HOLD="j:90"` presses a key N times at key-repeat pace (33 ms) after autostart: tests held keys without touching the user's keyboard (FIX-002).
 - GPUI pitfall: `ScrollHandle::bounds_for_item` is **unscrolled** (content) position + container origin. Don't subtract the offset.
 - Git network calls use `gh`'s token (`git::GIT_AUTH_ARGS`) and never prompt. A credential-manager prompt once hung checkouts (FIX-001).
+- **Never test `zw` (or anything that saves settings) against the real settings file:** set `REVIEW_HOME=/tmp/x` first (it once wrote `diff_wrap` into the user's file; restored).
 - **Dev hooks:**
   - `REVIEW_WORST=1|2`: GitHub data replaced by worst-case values (long logins/titles/branches/comments, non-Latin text, huge counts); never cached or sent. `2` puts the odd rows first. `REVIEW_KEYS_LATE="jj"` replays keys one by one 9 s after launch. With `REVIEW_AGENT_CMD=false` the UI shows "false" as the agent name; ignore it.
   - `REVIEW_START=workspace`: skip to the local review.
@@ -178,7 +179,8 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-120: fixed diff frame;
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
-       - T-123: `break-ui` with worst-case external data (see below), 8 fixes.
+       - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
+       - T-124: the user's feedback on T-123 (queue scroll, folded cursor, frame fits, sideways scroll `zh zl` / wrap `zw`, tables, sidebar fold, summary `gs`). **Several items still need an on-screen look** (list in `tasks/T-124.md`).
 
        **Next, in this order (agreed with the user, 2026-11-28):**
        1. ~~`break-ui`~~ done (T-123). Open decisions in `tasks/T-123.md`: long code lines in unified view (wrap or scroll?), tooltips for truncated text. Not yet tried with worst-case data: agent plan, Ask panel, settings, setup, narrow window.

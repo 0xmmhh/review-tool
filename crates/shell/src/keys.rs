@@ -73,6 +73,11 @@ pub enum KeyAction {
     Settings,
     /// `s` unified ↔ split diff view.
     ToggleSplit,
+    /// `zw` scroll long lines sideways ↔ wrap them (T-124).
+    ToggleWrap,
+    /// `zh` / `zl` scroll the code sideways.
+    ScrollLeft,
+    ScrollRight,
     /// `i` this PR's importance: normal → important → critical (T-110).
     Importance,
     /// `tab` / `⇧tab` cycle Changes → Conversation → Verdict.
@@ -94,6 +99,8 @@ pub enum KeyAction {
     NoteDismiss,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
+    /// `gs` show the agent's whole summary in the sidebar, or fold it (T-124).
+    ToggleSummary,
     /// `←` / `→` the other side of the row in split view (T-117).
     OtherSide,
     /// `]t` / `[t` the next / previous comment thread in Comments (T-117).
@@ -140,6 +147,9 @@ impl KeyAction {
             KeyAction::OpenOnGithub => "O",
             KeyAction::Settings => "⌘,",
             KeyAction::ToggleSplit => "S",
+            KeyAction::ToggleWrap => "zw",
+            KeyAction::ScrollLeft => "zh",
+            KeyAction::ScrollRight => "zl",
             KeyAction::Importance => "I",
             KeyAction::NextTab => "⇥",
             KeyAction::PrevTab => "⇧⇥",
@@ -151,6 +161,7 @@ impl KeyAction {
             KeyAction::NoteComment => "⇧M",
             KeyAction::NoteDismiss => "X",
             KeyAction::DraftDescription => "gd",
+            KeyAction::ToggleSummary => "gs",
             KeyAction::OtherSide => "← →",
             KeyAction::NextThread => "]t",
             KeyAction::PrevThread => "[t",
