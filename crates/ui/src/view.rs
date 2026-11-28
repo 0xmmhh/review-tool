@@ -10,7 +10,10 @@ use crate::rows;
 use crate::session::Session;
 use crate::yank;
 use diff::{Hunk, HunkId, LineKind};
-use git::{GithubRest, JsonCache, PrDetail, PrRef, QUEUE_KEY, QueueItem, SystemRunner, detail_key};
+use git::{
+    GithubRest, JsonCache, PrDetail, PrRef, QUEUE_KEY, QueueItem, QueueSection, SystemRunner,
+    detail_key,
+};
 use gpui::{
     Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, ScrollHandle, Window, div,
     prelude::*, px, relative, rgb, rgba,
@@ -4393,10 +4396,18 @@ impl AppView {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(rgba(t.colors.glass_hover))
+                        // "Waiting for you" is the one that asks for action: its
+                        // count carries the accent (T-135).
+                        .when(*section == Some(QueueSection::WaitingForYou), |d| {
+                            d.bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
+                                .text_color(rgb(t.colors.brand))
+                        })
+                        .when(*section != Some(QueueSection::WaitingForYou), |d| {
+                            d.bg(rgba(t.colors.glass_hover))
+                                .text_color(rgb(t.colors.ink))
+                        })
                         .text_size(px(12.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(t.colors.ink))
                         .child(count.to_string()),
                 ),
             QueueRow::Local => {

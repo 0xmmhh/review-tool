@@ -124,6 +124,16 @@ pub struct Ctx<'a> {
     pub typing: bool,
 }
 
+/// The colour of a file status badge.
+pub fn status_color(t: &Theme, s: FileStatus) -> u32 {
+    match s {
+        FileStatus::Modified => t.colors.note_fg,
+        FileStatus::Added => t.colors.success,
+        FileStatus::Deleted => t.colors.deletion,
+        FileStatus::Renamed => t.colors.brand,
+    }
+}
+
 fn badge(s: FileStatus) -> &'static str {
     match s {
         FileStatus::Modified => "M",
@@ -769,14 +779,19 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .when(approved && collapsed, |d| {
             d.child(components::icon(Icon::CircleCheck, 16., t.colors.success))
         })
-        .child(
+        // The file's status in the colour git readers expect: amber changed,
+        // green added, red deleted, accent renamed (T-135).
+        .child({
+            let c = status_color(t, card.status);
             div()
                 .px_1p5()
                 .rounded(px(4.))
-                .bg(rgba(t.colors.glass_hover))
+                .bg(rgba(components::with_alpha(c, 0x1f)))
+                .text_color(rgb(c))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_xs()
-                .child(badge(card.status)),
-        )
+                .child(badge(card.status))
+        })
         // A deep path gives up its folders (cut in the middle) before the
         // file name, and never pushes the card's actions away (T-123).
         .child(
@@ -848,7 +863,8 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .py(px(1.))
                             .rounded_full()
                             .border_1()
-                            .border_color(rgba(t.colors.hairline_strong))
+                            .border_color(rgba(components::with_alpha(t.colors.brand, 0x66)))
+                            .text_color(rgb(t.colors.brand))
                             .child(category_label(cat)),
                     )
                     .child(
