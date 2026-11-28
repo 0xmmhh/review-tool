@@ -234,7 +234,7 @@ fn command(t: &Theme, id: (&'static str, usize), cmd: &str, key: &str, on: &Hand
             div()
                 .px(px(8.))
                 .py(px(3.))
-                .rounded(px(6.))
+                .rounded(px(crate::settings::rr(6.)))
                 .bg(rgba(t.colors.glass_hover))
                 .font_family(crate::diffview::mono())
                 .text_size(px(13.))
@@ -263,7 +263,7 @@ fn item(t: &Theme, ok: Option<bool>, title: &str, body: gpui::Div) -> gpui::Div 
         .gap(px(14.))
         .px(px(14.))
         .py(px(12.))
-        .rounded(px(10.))
+        .rounded(px(crate::settings::rr(10.)))
         .bg(rgba(t.colors.glass_subtle))
         .child(
             div()
@@ -446,7 +446,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
         .child(
             div()
                 .w(px(640.))
-                .rounded(px(14.))
+                .rounded(px(crate::settings::rr(14.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_strong))

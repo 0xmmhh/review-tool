@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 pub const QUEUE_OUT: Duration = Duration::from_millis(150);
 /// M2: the description sheet drops in from this far above.
 pub const SHEET_DROP: f32 = 300.;
-pub const SHEET_IN: Duration = Duration::from_millis(380);
+pub const SHEET_IN: Duration = Duration::from_millis(280);
 /// M2: the start bar waits for the sheet to land, then rises this much.
 pub const BAR_DELAY: Duration = Duration::from_millis(150);
 pub const BAR_RISE: f32 = 8.;

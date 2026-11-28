@@ -506,7 +506,7 @@ fn arrow(
     div()
         .id(id)
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(crate::settings::rr(6.)))
         .cursor_pointer()
         .text_color(rgb(t.colors.faint))
         .hover(|d| {
@@ -602,7 +602,7 @@ pub fn render(
                 .gap(px(16.))
                 .px(px(14.))
                 .py(px(7.))
-                .rounded(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(0))
                 .when(sel, |d| {
@@ -651,7 +651,7 @@ pub fn render(
         .child(
             div()
                 .w(px(760.))
-                .rounded(px(14.))
+                .rounded(px(crate::settings::rr(14.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 // Solid, so what lies behind never shows through (T-132).
@@ -688,7 +688,7 @@ pub fn render(
                             .gap(px(8.))
                             .px(px(14.))
                             .h(px(36.))
-                            .rounded(px(10.))
+                            .rounded(px(crate::settings::rr(10.)))
                             .border_1()
                             .border_color(rgba(if panel.searching {
                                 components::with_alpha(t.colors.brand, 0xb0)

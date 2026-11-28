@@ -24,7 +24,7 @@ use shell::theme::scale;
 
 /// Corner radius of cards: round for glass, nearly square for Solid.
 fn card_radius() -> f32 {
-    if crate::settings::solid() { 4. } else { 14. }
+    crate::settings::rr(14.)
 }
 /// A click on a `path:line` link: (path, line).
 type RefHandler = Rc<dyn Fn(String, u32, &mut gpui::App)>;
@@ -52,7 +52,7 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
         .overflow_hidden()
         .whitespace_nowrap()
         .px(px(7.))
-        .rounded(px(6.))
+        .rounded(px(crate::settings::rr(6.)))
         .bg(rgba(t.colors.glass_hover))
         .font_family(diffview::mono())
         .text_size(px(13.))
@@ -644,8 +644,8 @@ fn eased_after(start: Instant, delay: Duration, dur: Duration, now: Instant) -> 
 const BAR_FILL: Duration = Duration::from_millis(300);
 const NEXT_STEP_DELAY: Duration = Duration::from_millis(80);
 /// M12: the Verdict donut and bars grow on first show.
-const DONUT_IN: Duration = Duration::from_millis(500);
-const ALL_GOOD_IN: Duration = Duration::from_millis(330);
+const DONUT_IN: Duration = Duration::from_millis(300);
+const ALL_GOOD_IN: Duration = Duration::from_millis(250);
 
 /// M6 and M7 timings measured from the videos.
 const COLLAPSE: Duration = Duration::from_millis(300);
@@ -4751,7 +4751,7 @@ impl AppView {
                 .when(can_be_cut(&whole), |d| {
                     d.tooltip(components::tooltip(t, &whole, None))
                 })
-                .rounded(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
                 .px(px(12.))
                 .py(px(10.))
                 .gap(px(14.))
@@ -4787,7 +4787,7 @@ impl AppView {
                                         div()
                                             .flex_none()
                                             .px(px(7.))
-                                            .rounded(px(6.))
+                                            .rounded(px(crate::settings::rr(6.)))
                                             .bg(rgba(t.colors.glass_hover))
                                             .text_size(px(12.))
                                             .text_color(rgb(t.colors.muted))
@@ -4979,7 +4979,7 @@ impl AppView {
                 .gap(px(8.))
                 .h(px(44.))
                 .px(px(14.))
-                .rounded(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
@@ -5004,7 +5004,7 @@ impl AppView {
                 .when_some(summary, |d, text| {
                     d.child(
                         div()
-                            .rounded(px(10.))
+                            .rounded(px(crate::settings::rr(10.)))
                             .bg(rgba(t.colors.glass_subtle))
                             .border_1()
                             .border_color(rgba(t.colors.hairline))
@@ -5058,7 +5058,7 @@ impl AppView {
                 .id(id)
                 .px(px(12.))
                 .py(px(4.))
-                .rounded(px(7.))
+                .rounded(px(crate::settings::rr(7.)))
                 .cursor_pointer()
                 .text_size(px(14.))
                 .when(on, |d| {
@@ -5073,7 +5073,7 @@ impl AppView {
             .items_center()
             .gap(px(2.))
             .p(px(3.))
-            .rounded(px(9.))
+            .rounded(px(crate::settings::rr(9.)))
             .bg(rgba(t.colors.glass_subtle))
             .child(
                 tab("desc-write", "Write", draft.write)
@@ -5101,7 +5101,7 @@ impl AppView {
                     div()
                         .h(px(12.))
                         .w(gpui::relative(w))
-                        .rounded(px(6.))
+                        .rounded(px(crate::settings::rr(6.)))
                         .bg(rgba(t.colors.glass_hover))
                         .opacity(0.4 + 0.6 * shimmer(now))
                 }),
@@ -5136,7 +5136,7 @@ impl AppView {
                 )
                 .child(
                     div()
-                        .rounded(px(10.))
+                        .rounded(px(crate::settings::rr(10.)))
                         .border_1()
                         .border_color(rgba(t.colors.hairline))
                         .when(!draft.write, |d| d.px(px(16.)).py(px(14.)))
@@ -5259,7 +5259,7 @@ impl AppView {
                                         div()
                                             .flex_none()
                                             .px(px(7.))
-                                            .rounded(px(6.))
+                                            .rounded(px(crate::settings::rr(6.)))
                                             .bg(rgba(t.colors.glass_subtle))
                                             .border_1()
                                             .border_color(rgba(t.colors.hairline))
@@ -5851,7 +5851,7 @@ impl AppView {
                         )
                 }
                 Block::Code(code) => div()
-                    .rounded(px(10.))
+                    .rounded(px(crate::settings::rr(10.)))
                     .bg(rgba(t.colors.glass_subtle))
                     .border_1()
                     .border_color(rgba(t.colors.hairline))
@@ -5895,7 +5895,7 @@ impl AppView {
                             .children(cells.iter().map(|c| cell(c, head)))
                     };
                     div()
-                        .rounded(px(10.))
+                        .rounded(px(crate::settings::rr(10.)))
                         .border_1()
                         .border_color(rgba(t.colors.hairline_strong))
                         .overflow_hidden()
@@ -5966,7 +5966,7 @@ impl AppView {
                 .items_center()
                 .px(px(10.))
                 .py(px(5.))
-                .rounded(px(8.))
+                .rounded(px(crate::settings::rr(8.)))
                 .whitespace_nowrap()
                 .text_size(px(14.))
                 .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
@@ -6025,7 +6025,7 @@ impl AppView {
                 .px(px(10.))
                 .pt(px(10.))
                 .pb(px(8.))
-                .rounded(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .bg(rgba(fade(t.colors.glass_subtle, hl)))
                 .border_color(rgba(fade(t.colors.hairline_strong, hl)))
@@ -6144,7 +6144,7 @@ impl AppView {
                             .id("collapse-sidebar")
                             .cursor_pointer()
                             .p(px(4.))
-                            .rounded(px(6.))
+                            .rounded(px(crate::settings::rr(6.)))
                             .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if this.side_overlay {
@@ -6187,7 +6187,7 @@ impl AppView {
                             .flex()
                             .gap(px(4.))
                             .p(px(3.))
-                            .rounded(px(10.))
+                            .rounded(px(crate::settings::rr(10.)))
                             .bg(rgba(t.colors.glass_subtle))
                             .child(crate::transitions::probe(&self.tabs_spot))
                             .children(self.tab_slider(tab, now))
@@ -6333,7 +6333,7 @@ impl AppView {
                 .tooltip(components::tooltip(t, tip, key.as_deref()))
                 .cursor_pointer()
                 .p(px(6.))
-                .rounded(px(8.))
+                .rounded(px(crate::settings::rr(8.)))
                 .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                 .child(components::icon(icon, 16., t.colors.muted))
         };
@@ -6460,7 +6460,7 @@ impl AppView {
         };
         let card = |summary: gpui::Div| {
             div()
-                .rounded(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
                 .bg(rgba(t.colors.glass_subtle))
                 .border_1()
                 .border_color(rgba(t.colors.hairline))
@@ -7342,7 +7342,7 @@ impl AppView {
             div()
                 .flex_1()
                 .min_w_0()
-                .rounded(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
@@ -7753,7 +7753,7 @@ impl AppView {
                 .gap(px(10.))
                 .px(px(14.))
                 .py(px(10.))
-                .rounded(px(10.))
+                .rounded(px(crate::settings::rr(10.)))
                 .bg(rgba(components::with_alpha(t.colors.brand, 0x1a)))
                 .border_1()
                 .border_color(rgba(components::with_alpha(t.colors.brand, 0x55)))
@@ -8025,7 +8025,7 @@ impl AppView {
                                         .flex_none()
                                         .mt(px(5.))
                                         .px(px(8.))
-                                        .rounded(px(6.))
+                                        .rounded(px(crate::settings::rr(6.)))
                                         .border_1()
                                         .border_color(rgba(t.colors.hairline))
                                         .bg(rgba(t.colors.glass_subtle))
@@ -8045,16 +8045,20 @@ impl AppView {
                                         .child(heading),
                                 ),
                         )
-                        // Only what is still open; a sent or finished review
-                        // needs no sentence (T-145).
-                        .when(sent.is_none() && !p.is_complete(), |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(16.))
-                                    .text_color(rgb(t.colors.muted))
-                                    .child(p.headline_remaining()),
-                            )
-                        }),
+                        // Only what is still open, and only when the sidebar
+                        // (which carries the same counter) is not on screen;
+                        // a sent or finished review needs no sentence (T-145).
+                        .when(
+                            sent.is_none() && !p.is_complete() && !self.sidebar_shown(),
+                            |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(16.))
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(p.headline_remaining()),
+                                )
+                            },
+                        ),
                 )
                 .children(checks.map(|c| c.flex_none()))
                 .child(verdict.flex_none()),
@@ -8341,7 +8345,7 @@ impl AppView {
                 .top(b.origin.y - strip.origin.y)
                 .w(b.size.width)
                 .h(b.size.height)
-                .rounded(px(8.))
+                .rounded(px(crate::settings::rr(8.)))
                 .bg(rgba(self.theme.colors.glass_hover)),
         )
     }
@@ -8413,7 +8417,7 @@ impl AppView {
                 ask::Msg::User { anchor, text } => div().flex().justify_end().child(
                     div()
                         .max_w(px(360.))
-                        .rounded(px(12.))
+                        .rounded(px(crate::settings::rr(12.)))
                         .bg(rgba(components::with_alpha(t.colors.brand, 0x24)))
                         .px(px(12.))
                         .py(px(8.))
@@ -8467,7 +8471,7 @@ impl AppView {
                                         .gap(px(8.))
                                         .px(px(10.))
                                         .py(px(4.))
-                                        .rounded(px(8.))
+                                        .rounded(px(crate::settings::rr(8.)))
                                         .bg(rgba(t.colors.glass_subtle))
                                         .font_family(diffview::mono())
                                         .text_size(px(13.))
@@ -8602,7 +8606,7 @@ impl AppView {
                                     div()
                                         .px(px(10.))
                                         .py(px(5.))
-                                        .rounded(px(8.))
+                                        .rounded(px(crate::settings::rr(8.)))
                                         .bg(rgba(t.colors.glass_subtle))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -8777,7 +8781,7 @@ impl AppView {
                         .gap(px(12.))
                         .px(px(10.))
                         .h(px(34.))
-                        .rounded(px(8.))
+                        .rounded(px(crate::settings::rr(8.)))
                         .cursor_pointer()
                         .when(sel, |d| {
                             d.bg(rgba(t.colors.glass_hover))
@@ -8812,7 +8816,7 @@ impl AppView {
                                 .h(px(24.))
                                 .flex()
                                 .items_center()
-                                .rounded(px(6.))
+                                .rounded(px(crate::settings::rr(6.)))
                                 .border_1()
                                 .border_color(rgb(t.colors.brand))
                                 .text_size(px(13.))
@@ -8850,7 +8854,7 @@ impl AppView {
                     .flex_col()
                     .gap(px(10.))
                     .p(px(20.))
-                    .rounded(px(14.))
+                    .rounded(px(crate::settings::rr(14.)))
                     .border_1()
                     .border_color(rgba(t.colors.hairline_strong))
                     .bg(rgb(t.colors.surface))
