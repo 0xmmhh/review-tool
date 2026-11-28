@@ -873,7 +873,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                         div()
                             .px(px(8.))
                             .py(px(1.))
-                            .rounded_full()
+                            .rounded(px(crate::settings::pill()))
                             .border_1()
                             .border_color(rgba(components::with_alpha(t.colors.brand, 0x66)))
                             .text_color(rgb(t.colors.brand))

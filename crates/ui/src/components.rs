@@ -201,7 +201,7 @@ pub fn glass_bar(t: &Theme) -> Div {
         .gap(px(scale::spacing(3.)))
         .px(px(scale::spacing(3.)))
         .py(px(scale::spacing(2.)))
-        .rounded_full()
+        .rounded(px(crate::settings::pill()))
         .bg(rgba(t.colors.glass_strong))
         .border_1()
         .border_color(rgba(t.colors.glass_border))
