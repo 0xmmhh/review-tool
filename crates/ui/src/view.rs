@@ -153,6 +153,12 @@ pub struct AppView {
     palette: String,
     s: Session,
     help: bool,
+    /// The keys screen: the selected row, waiting for a new key, a note
+    /// (a conflict), and its scroll (T-133).
+    help_sel: usize,
+    help_capture: bool,
+    help_msg: Option<String>,
+    help_scroll: ScrollHandle,
     keymap: Keymap,
     started: Instant,
     sidebar: bool,
@@ -753,7 +759,11 @@ impl AppView {
             approved: s.approvals(),
             s,
             help: false,
-            keymap: Keymap::default_bindings(),
+            keymap: Keymap::with_overrides(&crate::settings::keys()),
+            help_sel: 0,
+            help_capture: false,
+            help_msg: None,
+            help_scroll: ScrollHandle::new(),
             started: Instant::now(),
             sidebar: true,
             hunk_cur: 0,
@@ -1106,6 +1116,11 @@ impl AppView {
                 ' ' => "space",
                 _ => ch.as_str(),
             };
+            // The keys screen owns the keyboard while it is open.
+            if self.help && self.help_press(name, Some(&ch), (ctrl, false, false, cmd), cx) {
+                (ctrl, cmd) = (false, false);
+                continue;
+            }
             let key = Key::from_platform(name, Some(&ch), ctrl, false, false, cmd);
             (ctrl, cmd) = (false, false);
             if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
@@ -1178,6 +1193,9 @@ impl AppView {
                 ev.keystroke.key_char,
                 self.mode()
             );
+        }
+        if self.help && self.help_key(ev, cx) {
+            return;
         }
         if self.settings.is_some() && self.composing.is_none() && self.settings_key(ev, cx) {
             return;
@@ -2778,6 +2796,126 @@ impl AppView {
     }
 
     /// Keys while the settings panel is open; `true` when handled.
+    /// Keys while the keys screen is open (T-133): `j k` pick a row, `↵`
+    /// waits for a new key, `r` / `⌫` bring the default back. Everything else
+    /// is swallowed (nothing reaches the screen behind it); `esc` and `?`
+    /// close, or cancel a capture.
+    fn help_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        let mods = (m.control, m.alt, m.shift, m.platform);
+        self.help_press(&k.key, k.key_char.as_deref(), mods, cx)
+    }
+
+    /// [`help_key`](Self::help_key) from a key name and modifiers
+    /// (control, alt, shift, platform), so the dev hooks can drive it too.
+    fn help_press(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        (control, alt, shift, platform): (bool, bool, bool, bool),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use shell::keymap::sheet_actions;
+        let actions = sheet_actions();
+        let Some(&action) = actions.get(self.help_sel.min(actions.len().saturating_sub(1))) else {
+            return true;
+        };
+        if self.help_capture {
+            if key == "escape" {
+                self.help_capture = false;
+                self.help_msg = None;
+            } else {
+                let key = Key::from_platform(key, key_char, control, alt, shift, platform);
+                match self.keymap.conflict(std::slice::from_ref(&key), action) {
+                    Some(other) => {
+                        let what = self
+                            .keymap
+                            .sheet_rows()
+                            .into_iter()
+                            .flat_map(|(_, rows)| rows)
+                            .find(|(a, ..)| *a == other)
+                            .map_or("another action", |(_, label, ..)| label);
+                        self.help_msg = Some(format!("{} is already used: {what}", key.label()));
+                    }
+                    None => {
+                        self.keymap.set_override(action, vec![key]);
+                        self.help_capture = false;
+                        self.help_msg = None;
+                        self.save_keys();
+                    }
+                }
+            }
+            cx.notify();
+            return true;
+        }
+        match (key, platform) {
+            ("escape", _) => {
+                self.help = false;
+                self.help_msg = None;
+            }
+            // `?` is Shift + `/`, or its own key, depending on the layout.
+            ("?", _) | ("/", false) if key == "?" || shift => {
+                self.help = false;
+                self.help_msg = None;
+            }
+            ("j" | "down", false) => {
+                self.help_sel = (self.help_sel + 1).min(actions.len() - 1);
+                self.help_msg = None;
+                self.help_scroll_to_selection();
+            }
+            ("k" | "up", false) => {
+                self.help_sel = self.help_sel.saturating_sub(1);
+                self.help_msg = None;
+                self.help_scroll_to_selection();
+            }
+            ("enter", false) => self.start_capture(action),
+            ("r" | "backspace" | "delete", false) => {
+                if self.keymap.is_custom(action) {
+                    self.keymap.clear_override(action);
+                    self.save_keys();
+                }
+                self.help_msg = None;
+            }
+            _ => {}
+        }
+        cx.notify();
+        true
+    }
+
+    /// `↵` / a click on a row of the keys screen: wait for the new key.
+    fn start_capture(&mut self, action: KeyAction) {
+        if shell::keymap::rebindable(action) {
+            self.help_capture = true;
+            self.help_msg = None;
+        } else {
+            self.help_msg = Some("This key stays as it is".to_string());
+        }
+    }
+
+    fn save_keys(&mut self) {
+        if let Err(e) = crate::settings::set_keys(&self.keymap.saved_overrides()) {
+            self.help_msg = Some(format!("Could not save: {e}"));
+        }
+    }
+
+    /// Bring the selected row into view (the list holds a heading per group).
+    fn help_scroll_to_selection(&self) {
+        let mut idx = 0;
+        let mut child = 0;
+        for (_, rows) in self.keymap.sheet_rows() {
+            child += 1;
+            for _ in rows {
+                if idx == self.help_sel {
+                    self.help_scroll.scroll_to_item(child);
+                    return;
+                }
+                idx += 1;
+                child += 1;
+            }
+        }
+    }
+
     fn settings_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         use crate::settings_panel::Event;
         let k = &ev.keystroke;
@@ -8430,10 +8568,86 @@ impl AppView {
         }
     }
 
-    /// `?` cheat sheet: every binding from the keymap table, grouped.
-    fn render_help(&self) -> gpui::Div {
+    /// `?`: every key by group, what it does, and how to change it (T-133).
+    fn render_help(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
-        let groups = self.keymap.cheat_sheet();
+        let groups = self.keymap.sheet_rows();
+        let mut idx = 0usize;
+        let mut children: Vec<gpui::AnyElement> = Vec::new();
+        for (group, rows) in groups {
+            children.push(
+                div()
+                    .pt(px(12.))
+                    .pb(px(4.))
+                    .px(px(10.))
+                    .child(components::section_label(t, group))
+                    .into_any_element(),
+            );
+            for (action, label, cap, custom) in rows {
+                let sel = idx == self.help_sel;
+                let capturing = sel && self.help_capture;
+                let i = idx;
+                idx += 1;
+                children.push(
+                    div()
+                        .id(("key-row", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .px(px(10.))
+                        .h(px(34.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .when(sel, |d| {
+                            d.bg(rgba(t.colors.glass_hover))
+                                .border_1()
+                                .border_color(rgba(t.colors.hairline_strong))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.help_sel = i;
+                            this.help_msg = None;
+                            this.start_capture(action);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(15.))
+                                .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
+                                .child(label),
+                        )
+                        .when(custom && !capturing, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(t.colors.faint))
+                                    .child("changed"),
+                            )
+                        })
+                        .child(if capturing {
+                            div()
+                                .px(px(8.))
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(rgb(t.colors.brand))
+                                .text_size(px(13.))
+                                .text_color(rgb(t.colors.brand))
+                                .child("press a key…")
+                        } else {
+                            div()
+                                .min_w(px(40.))
+                                .flex()
+                                .justify_end()
+                                .child(self.keycap(&cap))
+                        })
+                        .into_any_element(),
+                );
+            }
+        }
         div()
             // Without an inset the overlay sits at its static position, below
             // the chrome and out of the window.
@@ -8445,14 +8659,20 @@ impl AppView {
             .items_center()
             .justify_center()
             .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
+            // Clicks do not reach the screen behind the panel.
+            .occlude()
             .child(
-                self.card()
-                    .p(px(scale::PAGE_PADDING))
-                    .w_full()
-                    .max_w(px(880.))
+                div()
+                    .w(px(640.))
+                    .max_h(gpui::relative(0.84))
                     .flex()
                     .flex_col()
-                    .gap(px(scale::SECTION_GAP))
+                    .gap(px(10.))
+                    .p(px(20.))
+                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(rgba(t.colors.hairline_strong))
+                    .bg(rgb(t.colors.surface))
                     .shadow_lg()
                     .child(
                         div()
@@ -8461,43 +8681,48 @@ impl AppView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(scale::text("xl").0))
+                                    .text_size(px(22.))
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .child("All keys"),
+                                    .child("Keyboard"),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(scale::spacing(3.)))
-                                    .child(self.hint("?", "close"))
-                                    .child(self.hint("esc", "close")),
-                            ),
+                            .child(self.hint("esc", "close")),
+                    )
+                    .child(
+                        div()
+                            .id("help-rows")
+                            .track_scroll(&self.help_scroll)
+                            .flex_initial()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .children(children),
                     )
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
-                            .gap_x(px(scale::spacing(8.)))
-                            .gap_y(px(scale::SECTION_GAP))
-                            .children(groups.into_iter().map(|(group, rows)| {
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .text_size(px(13.))
+                            .text_color(rgb(t.colors.faint))
+                            .child(match &self.help_msg {
+                                Some(m) => {
+                                    div().text_color(rgb(t.colors.deletion)).child(m.clone())
+                                }
+                                None if self.help_capture => {
+                                    div().child("Press the new key · esc cancels")
+                                }
+                                None => div().child("Click a row, or ↵, to change its key"),
+                            })
+                            .child(
                                 div()
-                                    .w(px(240.))
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(scale::spacing(1.5)))
-                                    .child(components::section_label(t, group))
-                                    .children(rows.into_iter().map(|(key, label)| {
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(scale::spacing(2.)))
-                                            .text_size(px(scale::text("md").0))
-                                            .child(div().w(px(48.)).flex().child(self.keycap(key)))
-                                            .child(
-                                                div().text_color(rgb(t.colors.muted)).child(label),
-                                            )
-                                    }))
-                            })),
+                                    .gap(px(14.))
+                                    .child(self.hint("j k", "pick"))
+                                    .child(self.hint("↵", "change"))
+                                    .child(self.hint("r", "reset")),
+                            ),
                     ),
             )
     }
@@ -8837,7 +9062,9 @@ impl Render for AppView {
             .child(chrome::chrome(t, body.into_any_element()))
             .child(crate::transitions::probe(&self.root_spot))
             .children(hero)
-            .when(self.help, |d| d.child(self.overlay_in(self.render_help())))
+            .when(self.help, |d| {
+                d.child(self.overlay_in(self.render_help(cx)))
+            })
             .when_some(self.setup.as_ref(), |d, st| {
                 d.child(self.overlay_in(crate::setup::render(
                     t,

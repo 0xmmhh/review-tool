@@ -58,6 +58,70 @@ impl Key {
 }
 
 impl Key {
+    /// The binding notation [`Key::parse`] reads back: `ctrl-d`, `shift-g`, `cmd-b`.
+    pub fn notation(&self) -> String {
+        let mut out = String::new();
+        for (on, name) in [
+            (self.ctrl, "ctrl-"),
+            (self.alt, "alt-"),
+            (self.shift, "shift-"),
+            (self.cmd, "cmd-"),
+        ] {
+            if on {
+                out.push_str(name);
+            }
+        }
+        out.push_str(&self.key);
+        out
+    }
+
+    /// The keycap chip text for this key: `j`, `G` (Shift), `?`, `^D`, `⌘B`, `↵`.
+    pub fn label(&self) -> String {
+        let named = match self.key.as_str() {
+            "enter" => Some("↵"),
+            "escape" => Some("esc"),
+            "tab" => Some("⇥"),
+            "space" => Some("space"),
+            "up" => Some("↑"),
+            "down" => Some("↓"),
+            "left" => Some("←"),
+            "right" => Some("→"),
+            _ => None,
+        };
+        let mut chars = self.key.chars();
+        let single = match (chars.next(), chars.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        };
+        let plain = !(self.ctrl || self.alt || self.cmd);
+        let mut out = String::new();
+        if self.cmd {
+            out.push('⌘');
+        }
+        if self.ctrl {
+            out.push('^');
+        }
+        if self.alt {
+            out.push('⌥');
+        }
+        let base = match (named, single) {
+            (Some(n), _) => n.to_string(),
+            (None, Some(c)) if self.shift && plain => match shift_symbol(c) {
+                Some(sym) => sym.to_string(),
+                None => c.to_ascii_uppercase().to_string(),
+            },
+            (None, Some(c)) if !plain && c.is_ascii_alphabetic() => {
+                c.to_ascii_uppercase().to_string()
+            }
+            (None, _) => self.key.clone(),
+        };
+        if self.shift && !(plain && single.is_some() && named.is_none()) {
+            out.push('⇧');
+        }
+        out.push_str(&base);
+        out
+    }
+
     /// Build a key from what the platform reports, normalizing shifted symbols
     /// to the binding notation: `?` → `shift-/`, `{` → `shift-[`, `G` → `shift-g`.
     /// `key` is the platform's base key, `key_char` the character it typed (if any).
@@ -105,33 +169,39 @@ impl Key {
     }
 }
 
+/// The symbol a shifted `c` types on a US layout (`/` → `?`).
+fn shift_symbol(c: char) -> Option<char> {
+    UNSHIFT_PAIRS.iter().find(|(_, u)| *u == c).map(|&(s, _)| s)
+}
+
 /// US-layout shifted symbol → its unshifted key.
 fn unshift_symbol(c: char) -> Option<char> {
-    const PAIRS: &[(char, char)] = &[
-        ('?', '/'),
-        ('{', '['),
-        ('}', ']'),
-        ('|', '\\'),
-        ('~', '`'),
-        ('!', '1'),
-        ('@', '2'),
-        ('#', '3'),
-        ('$', '4'),
-        ('%', '5'),
-        ('^', '6'),
-        ('&', '7'),
-        ('*', '8'),
-        ('(', '9'),
-        (')', '0'),
-        ('_', '-'),
-        ('+', '='),
-        (':', ';'),
-        ('"', '\''),
-        ('<', ','),
-        ('>', '.'),
-    ];
-    PAIRS.iter().find(|(s, _)| *s == c).map(|&(_, u)| u)
+    UNSHIFT_PAIRS.iter().find(|(s, _)| *s == c).map(|&(_, u)| u)
 }
+
+const UNSHIFT_PAIRS: &[(char, char)] = &[
+    ('?', '/'),
+    ('{', '['),
+    ('}', ']'),
+    ('|', '\\'),
+    ('~', '`'),
+    ('!', '1'),
+    ('@', '2'),
+    ('#', '3'),
+    ('$', '4'),
+    ('%', '5'),
+    ('^', '6'),
+    ('&', '7'),
+    ('*', '8'),
+    ('(', '9'),
+    (')', '0'),
+    ('_', '-'),
+    ('+', '='),
+    (':', ';'),
+    ('"', '\''),
+    ('<', ','),
+    ('>', '.'),
+];
 
 /// Result of feeding one keystroke.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +394,27 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
 pub struct Keymap {
     bindings: Vec<(Mode, Vec<Key>, KeyAction)>,
     pending: Option<(Vec<Key>, Mode, u64 /*started_ms*/)>,
+    /// The user's own keys (T-133): each replaces its action's first binding.
+    overrides: Vec<(KeyAction, Vec<Key>)>,
+}
+
+/// The name an action is saved under in the settings file.
+pub fn action_name(action: KeyAction) -> String {
+    format!("{action:?}")
+}
+
+/// Every action the keys screen lists, in its order.
+pub fn sheet_actions() -> Vec<KeyAction> {
+    CHEAT_SHEET
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|(a, _)| *a))
+        .collect()
+}
+
+/// `Esc` and `Enter` stay where they are: they leave and confirm everywhere,
+/// and a lost way out is not recoverable from the keyboard.
+pub fn rebindable(action: KeyAction) -> bool {
+    !matches!(action, KeyAction::Cancel | KeyAction::Confirm)
 }
 
 impl Keymap {
@@ -341,7 +432,125 @@ impl Keymap {
         Self {
             bindings,
             pending: None,
+            overrides: Vec::new(),
         }
+    }
+
+    /// The default keys with the user's `(action name, binding)` pairs on top.
+    /// A binding is [`Key::parse`] notation, several keys separated by spaces
+    /// for a sequence (`g g`). Unknown names and bindings that do not parse are
+    /// ignored, so an old or hand-edited file never breaks the keyboard.
+    pub fn with_overrides(saved: &[(String, String)]) -> Self {
+        let mut km = Self::default_bindings();
+        for (name, binding) in saved {
+            let Some(action) = sheet_actions()
+                .into_iter()
+                .find(|a| rebindable(*a) && action_name(*a) == *name)
+            else {
+                continue;
+            };
+            let keys: Option<Vec<Key>> = binding.split_whitespace().map(Key::parse).collect();
+            if let Some(keys) = keys.filter(|k| !k.is_empty()) {
+                km.overrides.push((action, keys));
+            }
+        }
+        km.rebuild();
+        km
+    }
+
+    /// Rebuild the table from the defaults and the overrides.
+    fn rebuild(&mut self) {
+        let overrides = std::mem::take(&mut self.overrides);
+        let pending = self.pending.take();
+        *self = Self::default_bindings();
+        self.pending = pending;
+        for (action, keys) in &overrides {
+            // The action's first binding in each mode becomes the user's key;
+            // its alternates (arrows, ^N) stay.
+            let mut seen: Vec<Mode> = Vec::new();
+            for (mode, bound, a) in self.bindings.iter_mut() {
+                if a == action && !seen.contains(mode) {
+                    seen.push(*mode);
+                    *bound = keys.clone();
+                }
+            }
+        }
+        self.overrides = overrides;
+    }
+
+    /// Give `action` the key sequence `keys` (replacing an earlier choice).
+    pub fn set_override(&mut self, action: KeyAction, keys: Vec<Key>) {
+        self.overrides.retain(|(a, _)| *a != action);
+        self.overrides.push((action, keys));
+        self.rebuild();
+    }
+
+    /// Back to the default key of `action`.
+    pub fn clear_override(&mut self, action: KeyAction) {
+        self.overrides.retain(|(a, _)| *a != action);
+        self.rebuild();
+    }
+
+    pub fn is_custom(&self, action: KeyAction) -> bool {
+        self.overrides.iter().any(|(a, _)| *a == action)
+    }
+
+    /// What goes into the settings file: `(action name, binding)`.
+    pub fn saved_overrides(&self) -> Vec<(String, String)> {
+        self.overrides
+            .iter()
+            .map(|(a, keys)| {
+                let notation: Vec<String> = keys.iter().map(Key::notation).collect();
+                (action_name(*a), notation.join(" "))
+            })
+            .collect()
+    }
+
+    /// The keycap text of `action` now: the user's key, else the default.
+    pub fn label(&self, action: KeyAction) -> String {
+        match self.overrides.iter().find(|(a, _)| *a == action) {
+            Some((_, keys)) => keys.iter().map(Key::label).collect::<Vec<_>>().join(""),
+            None => action.keycap().to_string(),
+        }
+    }
+
+    /// Another action in Normal mode that `keys` would shadow or be shadowed
+    /// by: the same keys, or one a prefix of the other.
+    pub fn conflict(&self, keys: &[Key], action: KeyAction) -> Option<KeyAction> {
+        self.bindings.iter().find_map(|(mode, bound, other)| {
+            if *mode != Mode::Normal || *other == action {
+                return None;
+            }
+            let n = keys.len().min(bound.len());
+            let same = keys[..n]
+                .iter()
+                .zip(&bound[..n])
+                .all(|(a, b)| same_key(a, b));
+            same.then_some(*other)
+        })
+    }
+
+    /// Rows of the keys screen: group, then `(action, description, keycap text,
+    /// changed by the user)`.
+    #[allow(clippy::type_complexity)]
+    pub fn sheet_rows(&self) -> Vec<(&'static str, Vec<(KeyAction, &'static str, String, bool)>)> {
+        CHEAT_SHEET
+            .iter()
+            .map(|(group, rows)| {
+                let rows = rows
+                    .iter()
+                    .map(|(action, label)| {
+                        (
+                            *action,
+                            *label,
+                            self.label(*action),
+                            self.is_custom(*action),
+                        )
+                    })
+                    .collect();
+                (*group, rows)
+            })
+            .collect()
     }
 
     pub fn feed(&mut self, mode: Mode, key: &Key, now_ms: u64) -> Feed {
@@ -504,6 +713,115 @@ mod tests {
 
     fn acts(actions: &[KeyAction]) -> Feed {
         Feed::Actions(actions.to_vec())
+    }
+
+    #[test]
+    fn key_labels_show_what_is_typed() {
+        let l = |s: &str| key(s).label();
+        assert_eq!(l("j"), "j");
+        assert_eq!(l("shift-g"), "G");
+        assert_eq!(l("shift-/"), "?");
+        assert_eq!(l("shift-["), "{");
+        assert_eq!(l("ctrl-d"), "^D");
+        assert_eq!(l("cmd-b"), "⌘B");
+        assert_eq!(l("cmd-shift-j"), "⌘⇧J");
+        assert_eq!(l("enter"), "↵");
+        assert_eq!(l("space"), "space");
+        // And the notation reads back.
+        for s in ["j", "shift-g", "ctrl-d", "cmd-b", "shift-/", "enter"] {
+            assert_eq!(
+                key(s).notation().parse::<String>().unwrap(),
+                key(&key(s).notation()).notation()
+            );
+            assert_eq!(key(&key(s).notation()), key(s));
+        }
+    }
+
+    #[test]
+    fn a_user_key_replaces_the_first_binding_only() {
+        let mut km = Keymap::default_bindings();
+        assert_eq!(
+            press(&mut km, Mode::Normal, "l", 0),
+            acts(&[KeyAction::Approve])
+        );
+        km.set_override(KeyAction::Approve, vec![key("n")]);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "n", 0),
+            acts(&[KeyAction::Approve])
+        );
+        assert_eq!(press(&mut km, Mode::Normal, "l", 0), Feed::Unbound);
+        assert!(km.is_custom(KeyAction::Approve));
+        assert_eq!(km.label(KeyAction::Approve), "n");
+        // An action with alternates keeps them: j moves, so does the arrow.
+        km.set_override(KeyAction::MoveDown, vec![key("n")]);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "down", 0),
+            acts(&[KeyAction::MoveDown])
+        );
+        // Back to the default.
+        km.clear_override(KeyAction::Approve);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "l", 0),
+            acts(&[KeyAction::Approve])
+        );
+        assert!(!km.is_custom(KeyAction::Approve));
+        assert_eq!(km.label(KeyAction::Approve), "l");
+    }
+
+    #[test]
+    fn overrides_round_trip_through_the_settings_file() {
+        let mut km = Keymap::default_bindings();
+        km.set_override(KeyAction::Approve, vec![key("n")]);
+        km.set_override(KeyAction::GoTop, vec![key("g"), key("h")]);
+        let saved = km.saved_overrides();
+        assert_eq!(
+            saved,
+            vec![
+                ("Approve".to_string(), "n".to_string()),
+                ("GoTop".to_string(), "g h".to_string())
+            ]
+        );
+        let mut again = Keymap::with_overrides(&saved);
+        assert_eq!(
+            press(&mut again, Mode::Normal, "n", 0),
+            acts(&[KeyAction::Approve])
+        );
+        assert_eq!(press(&mut again, Mode::Normal, "g", 0), Feed::Pending);
+        assert_eq!(
+            press(&mut again, Mode::Normal, "h", 10),
+            acts(&[KeyAction::GoTop])
+        );
+        // Junk is ignored: unknown action, unparsable key, a fixed key.
+        let junk = vec![
+            ("Nope".to_string(), "x".to_string()),
+            ("Approve".to_string(), "bogus-mod-x".to_string()),
+            ("Cancel".to_string(), "x".to_string()),
+        ];
+        let mut km = Keymap::with_overrides(&junk);
+        assert_eq!(
+            press(&mut km, Mode::Normal, "l", 0),
+            acts(&[KeyAction::Approve])
+        );
+        assert_eq!(
+            press(&mut km, Mode::Normal, "escape", 0),
+            acts(&[KeyAction::Cancel])
+        );
+    }
+
+    #[test]
+    fn a_key_in_use_is_a_conflict() {
+        let km = Keymap::default_bindings();
+        assert_eq!(
+            km.conflict(&[key("j")], KeyAction::Approve),
+            Some(KeyAction::MoveDown)
+        );
+        assert_eq!(km.conflict(&[key("j")], KeyAction::MoveDown), None);
+        // `g` starts gg / gd / gs: taking it alone would shadow them.
+        assert!(km.conflict(&[key("g")], KeyAction::Approve).is_some());
+        assert_eq!(km.conflict(&[key("n")], KeyAction::Approve), None);
+        // The fixed keys cannot be changed.
+        assert!(!rebindable(KeyAction::Cancel) && !rebindable(KeyAction::Confirm));
+        assert!(rebindable(KeyAction::Approve));
     }
 
     #[test]

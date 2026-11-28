@@ -26,6 +26,8 @@ pub struct Settings {
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
     pub ui_font: Option<String>,
+    /// The user's own keys: action name → binding (`shell::keymap`, T-133).
+    pub keys: Option<std::collections::BTreeMap<String, String>>,
     /// The colour palette's id (`shell::theme::PALETTES`); unset = the default.
     pub palette: Option<String>,
     /// The diff's monospace font (default Menlo).
@@ -66,6 +68,7 @@ impl Settings {
             workspace: None,
             ui_font: None,
             palette: None,
+            keys: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
             diff_view: Some("unified".into()),
@@ -161,6 +164,18 @@ pub fn glass_tint() -> u8 {
     let from_env = env("REVIEW_GLASS_TINT")
         .and_then(|v| u8::from_str_radix(v.trim_start_matches("0x"), 16).ok());
     resolve(from_env, get().glass_tint, crate::chrome::GLASS_TINT)
+}
+
+/// The user's own keys as `(action name, binding)` pairs.
+pub fn keys() -> Vec<(String, String)> {
+    get().keys.unwrap_or_default().into_iter().collect()
+}
+
+/// Save the user's own keys (empty = all defaults).
+pub fn set_keys(saved: &[(String, String)]) -> std::io::Result<()> {
+    let mut s = get();
+    s.keys = (!saved.is_empty()).then(|| saved.iter().cloned().collect());
+    set(s)
 }
 
 /// The id of the chosen palette (`REVIEW_PALETTE` wins over the file).
