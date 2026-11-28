@@ -199,7 +199,10 @@ pub fn theme() -> shell::Theme {
 }
 
 fn backdrop_name() -> String {
-    resolve(env("REVIEW_BACKDROP"), get().backdrop, "glass".into())
+    // Read under the lock without cloning every setting: this runs per frame
+    // (corner radii ask for it many times).
+    let file = store().read().ok().and_then(|s| s.backdrop.clone());
+    resolve(env("REVIEW_BACKDROP"), file, "glass".into())
 }
 
 pub fn aurora() -> bool {
@@ -209,6 +212,11 @@ pub fn aurora() -> bool {
 /// Opaque VS Code colours and square corners instead of liquid glass.
 pub fn solid() -> bool {
     backdrop_name() == "solid"
+}
+
+/// A corner radius: as given for glass, nearly square for Solid.
+pub fn rr(v: f32) -> f32 {
+    if solid() { (v / 3.5).clamp(2., 4.) } else { v }
 }
 
 /// `None` = follow the system.

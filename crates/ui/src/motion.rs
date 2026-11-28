@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{ScrollHandle, point, px};
 
-/// Durations from the frame analysis (MOTION.md §0.3).
+/// Durations from the frame analysis (MOTION.md §0.3), all under 300 ms.
 pub mod dur {
     use std::time::Duration;
     /// Chips, colors, dots.
@@ -16,7 +16,7 @@ pub mod dur {
     /// Content fades and slides; cursor-follow scrolling.
     pub const CONTENT: Duration = Duration::from_millis(250);
     /// Layout changes: page changes, panel dock, card collapse.
-    pub const LAYOUT: Duration = Duration::from_millis(380);
+    pub const LAYOUT: Duration = Duration::from_millis(280);
 }
 
 /// Fast start, soft landing, no overshoot: the curve every motion uses.
@@ -208,7 +208,8 @@ impl SmoothScroll {
         let d = if self.y.animating(now) {
             dur::MICRO
         } else {
-            dur::CONTENT
+            // Keyboard-driven, so brief: motion must not make `j` feel late.
+            dur::MICRO
         };
         self.y.set(offset, d, now);
     }

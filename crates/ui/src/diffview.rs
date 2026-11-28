@@ -481,7 +481,7 @@ fn action(t: &Theme, icon: Icon, color: u32, key: &str, focus: f32, tint: bool) 
         .gap_1()
         .px(px(6.))
         .py(px(2.))
-        .rounded(px(8.))
+        .rounded(px(crate::settings::rr(8.)))
         .when(tint, |d| d.bg(rgba(components::with_alpha(color, 0x40))))
         .child(components::icon(icon, 13., color))
         .when(focus > 0.01, |d| {
@@ -507,7 +507,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
             div()
                 .flex_none()
                 .h(px(crate::rows::COMPOSER_H - 20.))
-                .rounded(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
@@ -596,7 +596,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
         .child(
             div()
                 .size_full()
-                .rounded(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
@@ -621,7 +621,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                         .child(
                             div()
                                 .px(px(7.))
-                                .rounded(px(6.))
+                                .rounded(px(crate::settings::rr(6.)))
                                 .bg(rgba(components::with_alpha(tag_color, 0x2e)))
                                 .text_color(rgb(tag_color))
                                 .text_size(px(13.))
@@ -689,7 +689,7 @@ fn draft_row(t: &Theme, text: &str) -> gpui::Div {
         .child(
             div()
                 .size_full()
-                .rounded(px(12.))
+                .rounded(px(crate::settings::rr(12.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
@@ -767,7 +767,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .rounded(px(8.))
+                    .rounded(px(crate::settings::rr(8.)))
                     .border_1()
                     .border_color(rgba(mix_rgba(
                         0,
@@ -785,7 +785,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
             let c = status_color(t, card.status);
             div()
                 .px_1p5()
-                .rounded(px(4.))
+                .rounded(px(crate::settings::rr(4.)))
                 .bg(rgba(components::with_alpha(c, 0x1f)))
                 .text_color(rgb(c))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -824,7 +824,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     .flex_none()
                     .whitespace_nowrap()
                     .px(px(7.))
-                    .rounded(px(6.))
+                    .rounded(px(crate::settings::rr(6.)))
                     .border_1()
                     .border_color(rgba(components::with_alpha(t.colors.brand, 0x80)))
                     .text_xs()
