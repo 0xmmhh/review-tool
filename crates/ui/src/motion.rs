@@ -212,6 +212,14 @@ impl SmoothScroll {
             dur::MICRO
         };
         self.y.set(offset, d, now);
+        // Reduced motion (or a zero duration) jumps instead of tweening, and
+        // `tick` only writes while a tween runs: write the jump here, or the
+        // view never follows the cursor.
+        if !self.y.animating(now) {
+            let v = self.y.get(now);
+            handle.set_offset(point(handle.offset().x, px(v)));
+            self.written = Some(v);
+        }
     }
 
     /// Keep the content under the cursor still while `delta` px were

@@ -6942,7 +6942,7 @@ impl AppView {
         });
         let all_good = done == total && total > 0;
         // M6: "all good" slides in from the right, then "Next step".
-        let (good_in, next_in) = match self.fx.all_good {
+        let (_, next_in) = match self.fx.all_good {
             Some((s, start)) if s == step => (
                 eased(start, motion::dur::CONTENT, now),
                 eased_after(start, NEXT_STEP_DELAY, motion::dur::CONTENT, now),
@@ -7013,60 +7013,56 @@ impl AppView {
                                             .items_center()
                                             .gap(px(12.))
                                             .flex_none()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .children(dots)
-                                    .child(
-                                        div()
-                                            .ml(px(6.))
-                                            .when(all_good, |d| {
-                                                d.relative()
-                                                    .left(px(12. * (1. - good_in)))
-                                                    .opacity(good_in.max(0.3))
-                                            })
-                                            .text_size(px(14.))
-                                            .text_color(rgb(if all_good {
-                                                t.colors.success
-                                            } else {
-                                                t.colors.muted
-                                            }))
-                                            .child(if all_good && step + 1 < self.nav.total_steps {
-                                                "all good".to_string()
-                                            } else if all_good {
-                                                format!("{done} of {total}, all good")
-                                            } else {
-                                                // T-119: say what is counted.
-                                                format!("{done} of {total} changes approved")
-                                            }),
-                                    ),
-                            )
-                            .when(all_good && step + 1 < self.nav.total_steps, |d| {
-                                d.child(
-                                    div()
-                                        .relative()
-                                        .left(px(12. * (1. - next_in)))
-                                        .opacity(next_in)
-                                        .child(
-                                            components::button(
-                                                t,
-                                                "next-step",
-                                                ButtonKind::Primary,
-                                                Some(Icon::ArrowRight),
-                                                "Next step",
-                                                Some(&self.kl(KeyAction::NextStep)),
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(4.))
+                                                    .children(dots)
+                                                    .child(
+                                                        div()
+                                                            .ml(px(6.))
+                                                            .text_size(px(14.))
+                                                            .text_color(rgb(t.colors.muted))
+                                                            // T-119: say what is counted. No "all good"
+                                                            // label: the green dots and the Next step
+                                                            // button already say it.
+                                                            .child(format!(
+                                                                "{done} of {total} changes approved"
+                                                            )),
+                                                    ),
                                             )
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.go_step(1);
-                                                    cx.notify();
-                                                }),
+                                            .when(
+                                                all_good && step + 1 < self.nav.total_steps,
+                                                |d| {
+                                                    d.child(
+                                                        div()
+                                                            .relative()
+                                                            .left(px(12. * (1. - next_in)))
+                                                            .opacity(next_in)
+                                                            .child(
+                                                                components::button(
+                                                                    t,
+                                                                    "next-step",
+                                                                    ButtonKind::Primary,
+                                                                    Some(Icon::ArrowRight),
+                                                                    "Next step",
+                                                                    Some(
+                                                                        &self.kl(
+                                                                            KeyAction::NextStep,
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.go_step(1);
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            ),
+                                                    )
+                                                },
                                             ),
-                                        ),
-                                )
-                            }),
                                     ),
                             )
                             .child(
@@ -7121,12 +7117,14 @@ impl AppView {
                     .child(
                         div()
                             .flex_initial()
-                            .when(fit, |d| d.rounded_b(px(scale::RADIUS_2XL)))
+                            .when(fit, |d| {
+                                d.rounded_b(px(crate::settings::rr(scale::RADIUS_2XL)))
+                            })
                             .min_h_0()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .rounded_t(px(scale::RADIUS_2XL))
+                            .rounded_t(px(crate::settings::rr(scale::RADIUS_2XL)))
                             .border_1()
                             .when(!fit, |d| d.border_b_0())
                             .border_color(rgba(frame_border))
@@ -8740,12 +8738,13 @@ impl AppView {
                 .collect();
             eprintln!("review: cards {}", layout.join(" "));
             eprintln!(
-                "review: follow line={} cursor_y={:.0} offset={:.0} heading={:.0} view_h={:.0}",
+                "review: follow line={} cursor_y={:.0} offset={:.0} heading={:.0} view_h={:.0} max={:.0}",
                 self.line_cur,
                 line_top + offset,
                 offset,
                 self.smooth.heading(&self.scroll),
-                f32::from(self.scroll.bounds().size.height)
+                f32::from(self.scroll.bounds().size.height),
+                f32::from(self.scroll.max_offset().y)
             );
         }
         if moving || seen_pending {

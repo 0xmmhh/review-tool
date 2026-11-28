@@ -562,16 +562,6 @@ pub struct Run {
     pub cursor: bool,
 }
 
-/// The vim block cursor: the first non-whitespace character (or the first
-/// character of a blank line). `None` for an empty line.
-pub fn block_cursor(text: &str) -> Option<Range<usize>> {
-    let (i, c) = text
-        .char_indices()
-        .find(|(_, c)| !c.is_whitespace())
-        .or_else(|| text.char_indices().next())?;
-    Some(i..i + c.len_utf8())
-}
-
 /// Split `text` into runs at every syntax, changed-token and cursor
 /// boundary. Ranges outside the text or inside a UTF-8 character are dropped.
 pub fn runs(
@@ -790,7 +780,7 @@ mod tests {
             "let x = 1;",
             &[(0..3, SyntaxRole::Keyword), (8..9, SyntaxRole::Number)],
             std::slice::from_ref(&(4..9)),
-            block_cursor("let x = 1;"),
+            Some(0..1),
         );
         assert_eq!(
             r,
@@ -844,14 +834,6 @@ mod tests {
             cursor_offset(&cards, 0, 2),
             Some((0, HEADER_H + 2. * LINE_H + DRAFT_H + COMPOSER_H))
         );
-    }
-
-    #[test]
-    fn block_cursor_sits_on_the_first_non_blank_character() {
-        assert_eq!(block_cursor("    let"), Some(4..5));
-        assert_eq!(block_cursor("  "), Some(0..1));
-        assert_eq!(block_cursor("é"), Some(0..2));
-        assert_eq!(block_cursor(""), None);
     }
 
     fn plain_rows(n: usize) -> Vec<Row> {

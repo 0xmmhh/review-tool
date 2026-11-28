@@ -46,12 +46,14 @@ pub fn code_px() -> gpui::Pixels {
 gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
+/// The slot left of the line numbers that holds the cursor arrow.
+const CURSOR_W: f32 = 12.;
 
 /// Characters that fit a unified row in a diff column `width` px wide
 /// (T-124). Monospace advance is ~0.6 em.
 pub fn unified_cols(width: f32) -> usize {
     // Two gutters, the bar, the marker, the gaps and the padding.
-    let text = width - 2. * GUTTER_W - 3. - 10. - 4. * 8. - 12.;
+    let text = width - 2. * GUTTER_W - CURSOR_W - 3. - 10. - 5. * 8. - 12.;
     let char_w = f32::from(code_px()) * 0.6;
     if width <= 0. || text <= char_w {
         return 0;
@@ -63,7 +65,7 @@ pub fn unified_cols(width: f32) -> usize {
 /// px wide (T-117): the half, less gutter, bar, marker, gaps and padding.
 /// Monospace advance is ~0.6 em.
 pub fn split_cols(width: f32) -> usize {
-    let text = (width - 3.) / 2. - GUTTER_W - 3. - 10. - 3. * 8. - 12.;
+    let text = (width - 3.) / 2. - GUTTER_W - CURSOR_W - 3. - 10. - 4. * 8. - 12.;
     let char_w = f32::from(code_px()) * 0.6;
     if width <= 0. || text <= char_w {
         return 0;
@@ -365,21 +367,14 @@ fn line_cell(
         cx.selection
             .is_some_and(|(a, b)| crate::yank::contains(a, b, (*hunk, k)))
     });
-    // A blank cursor line still shows the block.
-    let text = if at_cursor && line.text.is_empty() {
-        " ".to_string()
-    } else {
-        line.text.clone()
-    };
+    let text = line.text.clone();
     let words = body
         .map(|k| cx.s.word_spans(st.k)[k].clone())
         .unwrap_or_default();
     let syntax = cx.s.line_syntax(&h.path, line);
-    // In split view a context line shows twice: the block sits on the right.
-    let block = (at_cursor && !(gutter == Gutter::Old && line.kind == LineKind::Context))
-        .then(|| crate::rows::block_cursor(&text))
-        .flatten();
-    let highlights: Vec<_> = crate::rows::runs(&text, &syntax, &words, block)
+    // In split view a context line shows twice: the arrow sits on the right.
+    let arrow = at_cursor && !(gutter == Gutter::Old && line.kind == LineKind::Context);
+    let highlights: Vec<_> = crate::rows::runs(&text, &syntax, &words, None)
         .into_iter()
         .map(|r| {
             let style = if r.cursor {
@@ -434,6 +429,20 @@ fn line_cell(
         .when(at_cursor && !selected, |d| {
             d.bg(rgba(components::with_alpha(t.colors.accent_border, 0x40)))
         })
+        // The cursor is a small arrow before the line number; the text
+        // itself stays untouched.
+        .child(
+            div()
+                .w(px(CURSOR_W))
+                .h(px(LINE_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(arrow, |d| {
+                    d.child(components::icon(Icon::ChevronRight, 12., t.colors.accent))
+                }),
+        )
         .child(
             div()
                 .flex()
@@ -756,25 +765,28 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .gap_2()
         .px_3()
         .when(row_focus > 0.01, |d| {
-            d.bg(rgba(mix_rgba(
-                0,
-                components::with_alpha(t.colors.accent_border, 0x26),
-                row_focus,
-            )))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .rounded(px(crate::settings::rr(8.)))
-                    .border_1()
-                    .border_color(rgba(mix_rgba(
-                        0,
-                        components::with_alpha(t.colors.accent_border, 0xff),
-                        row_focus,
-                    ))),
-            )
+            // One curve with the frame around the row (minus its border), so
+            // the outline and the tint do not show two different corners.
+            d.rounded(px(crate::settings::rr(scale::RADIUS_2XL) - 1.))
+                .bg(rgba(mix_rgba(
+                    0,
+                    components::with_alpha(t.colors.accent_border, 0x26),
+                    row_focus,
+                )))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(crate::settings::rr(scale::RADIUS_2XL) - 1.))
+                        .border_1()
+                        .border_color(rgba(mix_rgba(
+                            0,
+                            components::with_alpha(t.colors.accent_border, 0xff),
+                            row_focus,
+                        ))),
+                )
         })
         .when(approved && collapsed, |d| {
             d.child(components::icon(Icon::CircleCheck, 16., t.colors.success))
