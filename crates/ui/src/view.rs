@@ -528,8 +528,8 @@ gpui::actions!(
     ]
 );
 
-/// Opacity of the cards after the focused one.
-const AFTER_FOCUS: f32 = 0.45;
+/// Opacity of an approved, folded row that is not selected (T-130).
+const APPROVED_DIM: f32 = 0.6;
 
 /// How long an error toast stays up.
 const TOAST_ERROR: Duration = Duration::from_millis(4000);
@@ -6432,12 +6432,22 @@ impl AppView {
                 (view_top - margin - body_top)..(view_top + view_h + margin - body_top)
             })
             .collect();
-        // Cards after the focused one recede (C.3 "blurred and dimmed"; GPUI
-        // has no element blur, so opacity stands in for it).
-        let focus_card = cards
-            .iter()
-            .position(|c| c.hunks.contains(&cur_i))
-            .unwrap_or(usize::MAX);
+        // How bright a card is depends on its status and on whether it is
+        // selected, never on where the cursor is (T-130): an approved, folded
+        // row is grey until selected; everything else is bright.
+        let status_dim = |card: &rows::CardModel| -> f32 {
+            let Some(h) = (card.hunks.len() == 1)
+                .then(|| states.get(card.hunks[0]))
+                .flatten()
+            else {
+                return 1.;
+            };
+            if h.approved && h.collapsed {
+                motion::lerp(APPROVED_DIM, 1., h.focus_mix)
+            } else {
+                1.
+            }
+        };
         // The frame's fixed header names the file at the top of the view:
         // the last one whose own header has scrolled out of sight (T-120).
         let top_card = if scrolling {
@@ -6451,14 +6461,9 @@ impl AppView {
         } else {
             0
         };
-        let head = cards.get(top_card).map(|card| {
-            let dim = if top_card > focus_card {
-                AFTER_FOCUS
-            } else {
-                1.
-            };
-            diffview::header(t, card, &cx).opacity(enter * dim)
-        });
+        let head = cards
+            .get(top_card)
+            .map(|card| diffview::header(t, card, &cx).opacity(enter * status_dim(card)));
         // A folded row outlines itself (T-124); the frame around the table
         // must not outline too, or the two borders overlap (T-129).
         let focus = cards.get(top_card).map_or(0., |card| {
@@ -6483,7 +6488,7 @@ impl AppView {
             .iter()
             .enumerate()
             .map(|(c, card)| {
-                let dim = if c > focus_card { AFTER_FOCUS } else { 1. };
+                let dim = status_dim(card);
                 div()
                     .relative()
                     .top(px((1. - enter) * 48.))
