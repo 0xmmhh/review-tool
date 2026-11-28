@@ -7,6 +7,7 @@
 pub mod keymap;
 pub mod keys;
 pub mod theme;
+pub mod themes;
 
 pub use keymap::{Feed, Key, Keymap, Mode};
 pub use keys::{KeyAction, parse_key};

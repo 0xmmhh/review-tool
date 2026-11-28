@@ -7863,27 +7863,13 @@ impl AppView {
                 .child(text.to_uppercase())
         };
         let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
-        let subtitle = match &self.s.pr {
-            Some(d) => format!("#{} - {}", d.pr.number, queue::plain_title(&d.title)),
-            None => format!("{} - {}", self.s.branch, self.s.target),
+        let (number, heading) = match &self.s.pr {
+            Some(d) => (
+                Some(format!("#{}", d.pr.number)),
+                queue::plain_title(&d.title),
+            ),
+            None => (None, self.s.branch.clone()),
         };
-        let notes = if crate::settings::ai_notes() {
-            self.s.notes.len()
-        } else {
-            0
-        };
-        let went_through = section().child(label("Your review")).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .text_size(px(16.))
-                .child(format!("{} of {} changes approved", p.approved, p.total))
-                .child(format!("{held} comment{} to send", plural(held)))
-                .when(notes > 0, |d| {
-                    d.child(format!("{notes} agent note{} open", plural(notes)))
-                }),
-        );
         // No card while loading or when the repo has no CI at all (T-144).
         let checks = self.s.pr.as_ref().and_then(|d| {
             let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
@@ -8007,30 +7993,48 @@ impl AppView {
                         .pt(px(8.))
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
+                        .gap(px(8.))
                         .child(
                             div()
-                                .text_size(px(34.))
-                                .line_height(px(40.))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .child(if sent.as_ref().is_some_and(|x| x.new > 0) {
-                                    "New changes since your review".to_string()
-                                } else if sent.is_some() {
-                                    "Review sent".to_string()
-                                } else if p.is_complete() {
-                                    "All changes reviewed".to_string()
-                                } else {
-                                    p.headline_remaining()
-                                }),
+                                .flex()
+                                .items_start()
+                                .gap(px(12.))
+                                .children(number.map(|n| {
+                                    div()
+                                        .flex_none()
+                                        .mt(px(5.))
+                                        .px(px(8.))
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(rgba(t.colors.hairline))
+                                        .bg(rgba(t.colors.glass_subtle))
+                                        .font_family(diffview::mono())
+                                        .text_size(px(15.))
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(n)
+                                }))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_size(px(26.))
+                                        .line_height(px(33.))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .line_clamp(2)
+                                        .text_ellipsis()
+                                        .child(heading),
+                                ),
                         )
-                        .child(
-                            div()
-                                .text_size(px(17.))
-                                .text_color(rgb(t.colors.muted))
-                                .child(subtitle),
-                        ),
+                        // Only what is still open; a sent or finished review
+                        // needs no sentence (T-145).
+                        .when(sent.is_none() && !p.is_complete(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(16.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(p.headline_remaining()),
+                            )
+                        }),
                 )
-                .child(went_through.flex_none())
                 .children(checks.map(|c| c.flex_none()))
                 .child(verdict.flex_none()),
         )
