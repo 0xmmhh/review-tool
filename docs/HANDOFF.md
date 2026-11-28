@@ -33,7 +33,7 @@ Source documents (in `../review-tool-handoff/`):
 ## 3. Repo and conventions
 - Repo: `~/Desktop/code-review-tool-spec/app` (git, branch `main`). Remote: **private** `github.com/0xmmhh/review` (since 2026-11-28; push `main` after merges with `GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin main`, since a plain `git push` waits for a password; what goes public is decided later with the user).
 - Gate: `./scripts/check.sh` = `cargo fmt --check && cargo clippy --workspace --all-targets -D warnings && cargo test --workspace`. **It must pass before every merge** (about 210 tests now).
-- One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- One branch per task: `task/T-xxx`. Merge with `git merge --no-ff -m "Merge task/T-xxx: …"`, then delete the branch. **No AI attribution in commits** (no `Co-Authored-By: Claude…`, no "Generated with" line): the user is the only author (user, 2026-11-28; history rewritten without them).
 - Per task, write `tasks/T-xxx.md` (what was done + how it was verified), plus `T-xxx.review.md` when there are findings. Update `tasks/INDEX.md` status to `done (Opus)`. Save a screenshot `tasks/T-xxx-*.png` for UI work.
 - **Toolchain:** no Xcode, only Command Line Tools. GPUI must use `features = ["runtime_shaders"]` (already set).
   - Pins: `gpui = gpui-pre =0.3.14`, `gpui-component =0.11.0`, tree-sitter 0.27.2.
