@@ -59,6 +59,23 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
         .child(shown)
 }
 
+/// Scroll `scroll` the least that brings `row` (painted bounds) fully into
+/// its container, leaving room for the bar floating over the bottom.
+fn keep_in_view(scroll: &ScrollHandle, row: gpui::Bounds<gpui::Pixels>) {
+    let view = scroll.bounds();
+    let (top, bottom) = (view.top() + px(12.), view.bottom() - px(76.));
+    let mut offset = scroll.offset();
+    if row.top() < top {
+        offset.y += top - row.top();
+    } else if row.bottom() > bottom {
+        offset.y -= row.bottom() - bottom;
+    } else {
+        return;
+    }
+    offset.y = offset.y.clamp(-scroll.max_offset().y, px(0.));
+    scroll.set_offset(offset);
+}
+
 /// M9: the "Thinking…" pulse, 0.45…1 over a 1.2 s loop.
 fn shimmer(now: Instant) -> f32 {
     if motion::reduced_motion() {
@@ -149,6 +166,10 @@ pub struct AppView {
     /// The tab shown last frame (M12 notices switches here) and where each
     /// sidebar tab and their strip were laid out.
     last_tab: Option<Tab>,
+    /// Whether the full sidebar showed last frame (T-124).
+    last_side: Option<bool>,
+    /// The agent summary shown whole, not in four lines (T-124).
+    summary_open: bool,
     tab_spots: [crate::transitions::Spot; 3],
     tabs_spot: crate::transitions::Spot,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
@@ -175,6 +196,12 @@ pub struct AppView {
     conversation: Option<(PrRef, Vec<git::Entry>)>,
     conversation_error: Option<String>,
     conv_scroll: ScrollHandle,
+    /// The queue's scroll and the last painted bounds of its rows, so the
+    /// selection can be kept on screen (T-124).
+    queue_scroll: ScrollHandle,
+    /// How far the unified diff is scrolled sideways, px (T-124).
+    hscroll: Rc<std::cell::Cell<f32>>,
+    queue_rows: Rc<RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
     /// The reply composer, created on first render of the tab (needs a window).
     reply: Option<gpui::Entity<TextareaState>>,
     /// The Verdict tab's text to the author (T-081).
@@ -354,6 +381,8 @@ struct StepCards {
     cards: Vec<gpui::Div>,
     head: Option<gpui::Div>,
     focus: f32,
+    /// Height of the cards as drawn (folded ones count only their header).
+    height: f32,
 }
 
 /// The agent's display name: the command's first word (`omp`).
@@ -463,6 +492,8 @@ pub const KEY_CONTEXT: &str = "ReviewApp";
 
 // The Ask panel's buttons (T-073).
 gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk]);
+// The sidebar's "Show more" under a long agent summary (T-124).
+gpui::actions!(sidebar, [ToggleSummaryAct]);
 gpui::actions!(
     describe,
     [DraftDesc, SaveDesc, DiscardDesc, DescWrite, DescPreview]
@@ -543,6 +574,8 @@ struct Fx {
     /// M12: the sidebar tab highlight leaving this tab; the Verdict's first
     /// show (the donut and bars grow).
     tab_change: Option<(Tab, Instant)>,
+    /// The sidebar folding into the rail or opening again (T-124).
+    side_slide: Option<Instant>,
     verdict_in: Option<Instant>,
     /// M9: when each tool line of the Ask log first appeared.
     tool_in: RefCell<HashMap<String, Instant>>,
@@ -615,6 +648,7 @@ impl Fx {
         done(&mut self.composer_in, motion::dur::CONTENT);
         done(&mut self.visual_in, motion::dur::MICRO);
         done(&mut self.verdict_in, DONUT_IN);
+        done(&mut self.side_slide, motion::dur::LAYOUT);
         if self
             .tab_change
             .is_some_and(|(_, s)| !live(s, motion::dur::CONTENT))
@@ -669,6 +703,7 @@ impl Fx {
             || self.visual_in.is_some()
             || self.verdict_in.is_some()
             || self.tab_change.is_some()
+            || self.side_slide.is_some()
             || self.ask_dock.is_some()
             || !self.approved_at.is_empty()
             || !self.bar_from.is_empty()
@@ -715,6 +750,8 @@ impl AppView {
             root_spot: Default::default(),
             ws_spot: Default::default(),
             last_tab: None,
+            last_side: None,
+            summary_open: false,
             tab_spots: Default::default(),
             tabs_spot: Default::default(),
             pill_spot: Default::default(),
@@ -733,6 +770,9 @@ impl AppView {
             conversation: None,
             conversation_error: None,
             conv_scroll: ScrollHandle::new(),
+            queue_scroll: ScrollHandle::new(),
+            hscroll: Rc::default(),
+            queue_rows: Rc::default(),
             reply: None,
             verdict_text: None,
             composing: None,
@@ -1187,6 +1227,10 @@ impl AppView {
             self.draft_description(cx);
             return cx.notify();
         }
+        if action == KeyAction::ToggleSummary {
+            self.summary_open = !self.summary_open;
+            return cx.notify();
+        }
         // `o`: the selected (queue) or open PR in the browser.
         if action == KeyAction::OpenOnGithub {
             let target = match self.nav.screen {
@@ -1201,12 +1245,23 @@ impl AppView {
         }
         match self.nav.screen.clone() {
             Screen::Queue => match action {
-                KeyAction::MoveDown => self.queue.move_selection(1),
-                KeyAction::MoveUp => self.queue.move_selection(-1),
-                KeyAction::HalfPageDown => self.queue.move_selection(5),
-                KeyAction::HalfPageUp => self.queue.move_selection(-5),
-                KeyAction::GoTop => self.queue.move_selection(isize::MIN / 2),
-                KeyAction::GoBottom => self.queue.move_selection(isize::MAX / 2),
+                // Any move keeps the selected row on screen (T-124).
+                KeyAction::MoveDown
+                | KeyAction::MoveUp
+                | KeyAction::HalfPageDown
+                | KeyAction::HalfPageUp
+                | KeyAction::GoTop
+                | KeyAction::GoBottom => {
+                    match action {
+                        KeyAction::MoveDown => self.queue.move_selection(1),
+                        KeyAction::MoveUp => self.queue.move_selection(-1),
+                        KeyAction::HalfPageDown => self.queue.move_selection(5),
+                        KeyAction::HalfPageUp => self.queue.move_selection(-5),
+                        KeyAction::GoTop => self.queue.move_selection(isize::MIN / 2),
+                        _ => self.queue.move_selection(isize::MAX / 2),
+                    }
+                    self.queue_follow_selection();
+                }
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
                         self.open_target(target, cx);
@@ -3258,6 +3313,19 @@ impl AppView {
         self.fx = Fx::default();
     }
 
+    /// Scroll the queue so the selected row is on screen (T-124), from the
+    /// rows' last painted places.
+    fn queue_follow_selection(&self) {
+        let Some(i) = self.queue.selected_row_index() else {
+            return;
+        };
+        let Some(mut row) = self.queue_rows.borrow().get(i).copied() else {
+            return;
+        };
+        row.origin.y += self.queue_scroll.offset().y;
+        keep_in_view(&self.queue_scroll, row);
+    }
+
     /// The local working-tree review, wherever it currently is.
     fn local_session(&self) -> &Session {
         self.local_stash.as_ref().unwrap_or(&self.s)
@@ -3443,6 +3511,32 @@ impl AppView {
                     Some(crate::settings_panel::toggle_view(s.diff_view.as_deref()).into());
                 let _ = crate::settings::set(s);
             }
+            // `zw`: scroll long lines sideways ↔ wrap them; `zh` / `zl`
+            // scroll the code (T-124).
+            KeyAction::ToggleWrap => {
+                let mut s = crate::settings::get();
+                s.diff_wrap = Some(s.diff_wrap != Some(true));
+                let _ = crate::settings::set(s);
+                self.hscroll.set(0.);
+                self.frame_cards.borrow_mut().clear();
+                self.toast = Some((
+                    if crate::settings::wrap_lines() {
+                        "Long lines wrap"
+                    } else {
+                        "Long lines scroll sideways (zh zl)"
+                    }
+                    .into(),
+                    Instant::now(),
+                ));
+            }
+            KeyAction::ScrollLeft | KeyAction::ScrollRight => {
+                let step = f32::from(diffview::code_px()) * 0.6 * 8.;
+                self.scroll_code_x(if a == KeyAction::ScrollRight {
+                    step
+                } else {
+                    -step
+                });
+            }
             KeyAction::NextTab | KeyAction::PrevTab => {
                 let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict];
                 if let Screen::Workspace { tab, .. } = self.nav.screen {
@@ -3570,6 +3664,13 @@ impl AppView {
     }
 
     fn go_step(&mut self, d: isize) {
+        // A step is code: from Comments or Submit, picking one (a click, ⌘J,
+        // ⌘K) goes to the Code tab at that step (T-124).
+        if let Screen::Workspace { tab, .. } = self.nav.screen
+            && tab != Tab::Changes
+        {
+            self.nav.set_tab(Tab::Changes);
+        }
         let before = self.nav.step;
         self.nav.go_step(d);
         if self.nav.step != before {
@@ -3577,6 +3678,7 @@ impl AppView {
             self.fx.step_enter = Some(Instant::now());
             self.fx.step_exit = Some((before, Instant::now()));
             self.fx.focus = None;
+            self.hscroll.set(0.);
         }
         self.s.save_step(self.nav.step);
         self.steps_scroll.scroll_to_item(self.nav.step);
@@ -4136,6 +4238,7 @@ impl AppView {
             .child(
                 div()
                     .id("queue-scroll")
+                    .track_scroll(&self.queue_scroll)
                     .w_full()
                     .max_w(px(806.))
                     .flex_1()
@@ -4143,7 +4246,7 @@ impl AppView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .pb(px(64.))
+                    .pb(px(96.))
                     .child(header)
                     .when(
                         self.composing == Some(Field::Filter) || !self.queue.filter.is_empty(),
@@ -4177,6 +4280,22 @@ impl AppView {
                                 .bg(rgba(t.colors.glass_surface))
                                 .border_1()
                                 .border_color(rgba(t.colors.hairline_strong))
+                                .on_children_prepainted({
+                                    let rows_at = self.queue_rows.clone();
+                                    let scroll = self.queue_scroll.clone();
+                                    // Kept in content coordinates, so they stay
+                                    // right while the list scrolls.
+                                    move |bounds, _, _| {
+                                        let dy = scroll.offset().y;
+                                        *rows_at.borrow_mut() = bounds
+                                            .into_iter()
+                                            .map(|mut b| {
+                                                b.origin.y -= dy;
+                                                b
+                                            })
+                                            .collect();
+                                    }
+                                })
                                 .children(rows),
                         )
                     }),
@@ -4706,6 +4825,7 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
+                                    .min_w_0()
                                     .text_size(px(15.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(components::avatar(
@@ -4714,9 +4834,18 @@ impl AppView {
                                         20.,
                                         queue::repo_color(&pr.repo),
                                     ))
-                                    .child(format!("{}/{}", pr.owner, pr.repo))
+                                    // The repository gives way, never the number.
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .child(format!("{}/{}", pr.owner, pr.repo)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
                                             .text_color(rgb(t.colors.faint))
                                             .child(format!("#{}", pr.number)),
                                     ),
@@ -4739,8 +4868,8 @@ impl AppView {
                     .child(
                         div()
                             .relative()
-                            .text_size(px(30.))
-                            .line_height(px(38.))
+                            .text_size(px(26.))
+                            .line_height(px(33.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(title)
                             .child(crate::transitions::probe(&self.desc_title_spot)),
@@ -4757,7 +4886,15 @@ impl AppView {
                             .text_color(rgb(t.colors.muted))
                             .child(pill(state, state_color))
                             .child(self.user_avatar(&author, 20.))
-                            .child(div().text_color(rgb(t.colors.ink)).child(author.clone()))
+                            .child(
+                                div()
+                                    .max_w(px(260.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(rgb(t.colors.ink))
+                                    .child(author.clone()),
+                            )
                             .when_some(detail.filter(|d| !d.created_at.is_empty()), |row, d| {
                                 row.child(format!(
                                     "opened {} · {}",
@@ -4903,8 +5040,14 @@ impl AppView {
                                 ),
                             ),
                             _ => bar.child(
-                                caption(t.colors.muted)
-                                    .child(format!("Checking out {}…", pr.key())),
+                                caption(t.colors.muted).child(
+                                    div()
+                                        .max_w(px(560.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(format!("Checking out {}…", pr.key())),
+                                ),
                             ),
                         }
                     }),
@@ -4935,6 +5078,9 @@ impl AppView {
                 .left(b.origin.x - root.x)
                 .top(b.origin.y - root.y)
                 .w(b.size.width)
+                // A long title is clipped to the box it flies into (T-124).
+                .h(b.size.height)
+                .overflow_hidden()
                 .text_size(px(tr::lerp(tr::FROM_TEXT.0, tr::TO_TEXT.0, p)))
                 .line_height(px(tr::lerp(tr::FROM_TEXT.1, tr::TO_TEXT.1, p)))
                 .font_weight(gpui::FontWeight::BOLD)
@@ -5296,6 +5442,42 @@ impl AppView {
                     .my(px(4.))
                     .h(px(1.))
                     .bg(rgba(t.colors.hairline_strong)),
+                // T-124: columns share the width equally; cells wrap.
+                Block::Table { header, rows } => {
+                    let cell = |runs: &[markdown::Run], head: bool| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(12.))
+                            .py(px(7.))
+                            .text_size(px(15.))
+                            .line_height(px(21.))
+                            .child(if head {
+                                styled(runs, t.colors.ink, gpui::FontWeight::BOLD)
+                            } else {
+                                styled(runs, body.0, body.1)
+                            })
+                    };
+                    let line = |cells: &[Vec<markdown::Run>], head: bool| {
+                        div()
+                            .flex()
+                            .when(head, |d| d.bg(rgba(t.colors.glass_subtle)))
+                            .children(cells.iter().map(|c| cell(c, head)))
+                    };
+                    div()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgba(t.colors.hairline_strong))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .child(line(header, true))
+                        .children(rows.iter().map(|r| {
+                            line(r, false)
+                                .border_t_1()
+                                .border_color(rgba(t.colors.hairline))
+                        }))
+                }
             }
         };
         // Consecutive list items form one tight list.
@@ -5795,10 +5977,31 @@ impl AppView {
                 .child(
                     div()
                         .line_height(px(21.))
-                        .line_clamp(4)
-                        .text_ellipsis()
+                        .when(!self.summary_open, |d| d.line_clamp(4).text_ellipsis())
                         .child(self.s.summary.clone()),
-                ),
+                )
+                // Roughly four sidebar lines: past that, the rest is behind
+                // a click or `gs` (T-124).
+                .when(self.s.summary.chars().count() > 150, |d| {
+                    d.child(
+                        div()
+                            .id("summary-toggle")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .text_color(rgb(t.colors.muted))
+                            .hover(|d| d.text_color(rgb(t.colors.ink)))
+                            .child(if self.summary_open {
+                                "Show less"
+                            } else {
+                                "Show the whole summary"
+                            })
+                            .child(self.keycap("gs"))
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleSummaryAct), cx)),
+                    )
+                }),
         )
     }
 
@@ -6022,8 +6225,43 @@ impl AppView {
         if crate::settings::split_view() {
             let cols = diffview::split_cols(f32::from(self.scroll.bounds().size.width));
             rows::split(&mut cards, cols);
+        } else if crate::settings::wrap_lines() {
+            let cols = diffview::unified_cols(f32::from(self.scroll.bounds().size.width));
+            rows::wrap_lines(&mut cards, cols);
         }
         cards
+    }
+
+    /// How far the code can scroll sideways: the longest line less the room
+    /// for text (T-124). Nothing when lines wrap, or in split view.
+    fn max_hscroll(&self, step: usize) -> f32 {
+        if crate::settings::wrap_lines() || crate::settings::split_view() {
+            return 0.;
+        }
+        let longest = self
+            .card_models(step)
+            .iter()
+            .flat_map(|c| &c.rows)
+            .filter_map(|r| match r {
+                rows::Row::Line { line, .. } => Some(
+                    line.text
+                        .chars()
+                        .map(|c| if c == '\t' { 4 } else { 1 })
+                        .sum::<usize>(),
+                ),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let char_w = f32::from(diffview::code_px()) * 0.6;
+        let room = diffview::unified_cols(f32::from(self.scroll.bounds().size.width)) as f32;
+        ((longest as f32 - room + 2.) * char_w).max(0.)
+    }
+
+    /// Scroll the code sideways by `dx` px, within the lines' width.
+    fn scroll_code_x(&self, dx: f32) {
+        let max = self.max_hscroll(self.nav.step);
+        self.hscroll.set((self.hscroll.get() + dx).clamp(0., max));
     }
 
     /// A hunk shown as its one-line header: approved, or filed under a
@@ -6092,6 +6330,7 @@ impl AppView {
                 .filter(|_| cur.is_some())
                 .map(|a| (a, (self.hunk_cur, self.line_cur))),
             composer: self.comment_field.as_ref(),
+            hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,
             on_note: self.note_handler.clone(),
             typing: self.composing.is_some(),
@@ -6171,6 +6410,10 @@ impl AppView {
                 .map(|h| h.focus_mix)
                 .fold(0., f32::max)
         });
+        let height = cards
+            .iter()
+            .map(|card| diffview::card_height(card, &states))
+            .sum();
         let cards = cards
             .iter()
             .enumerate()
@@ -6183,7 +6426,12 @@ impl AppView {
                     .child(diffview::file_card(t, card, &cx, windows[c].clone()))
             })
             .collect();
-        StepCards { cards, head, focus }
+        StepCards {
+            cards,
+            head,
+            focus,
+            height,
+        }
     }
 
     fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
@@ -6259,7 +6507,17 @@ impl AppView {
             ),
             _ => (1., 1.),
         };
-        let StepCards { cards, head, focus } = cards;
+        let StepCards {
+            cards,
+            head,
+            focus,
+            height: content_h,
+        } = cards;
+        // T-124: a step whose code is shorter than the frame (all approved, a
+        // small hunk) gets a frame of its own height, not an empty window.
+        // The last frame's viewport says whether the code fits.
+        let viewport_h = f32::from(self.scroll.bounds().size.height);
+        let fit = leaving.is_none() && viewport_h > 0. && content_h + 8. < viewport_h;
         // T-120: one fixed frame under the step header. Its top row names
         // the file at the top of the view; only the code below it scrolls,
         // so nothing shows through the frame's rounded corners.
@@ -6390,14 +6648,20 @@ impl AppView {
                     .flex_col()
                     .child(
                         div()
-                            .flex_1()
+                            .when(!fit, |d| d.flex_1())
+                            .when(fit, |d| {
+                                let head_h = if head.is_some() { rows::HEADER_H } else { 0. };
+                                d.flex_none()
+                                    .h(px(content_h + head_h + 2.))
+                                    .rounded_b(px(scale::RADIUS_2XL))
+                            })
                             .min_h_0()
                             .min_w_0()
                             .flex()
                             .flex_col()
                             .rounded_t(px(scale::RADIUS_2XL))
                             .border_1()
-                            .border_b_0()
+                            .when(!fit, |d| d.border_b_0())
                             .border_color(rgba(frame_border))
                             .bg(rgba(t.colors.card))
                             .children(head)
@@ -6413,6 +6677,16 @@ impl AppView {
                                         div()
                                             .id("diff")
                                             .track_scroll(&self.scroll)
+                                            // A sideways swipe scrolls the code (T-124).
+                                            .on_scroll(cx.listener(
+                                                |this, ev: &gpui::ScrollEvent, _, cx| {
+                                                    let d = ev.delta.pixel_delta(px(20.));
+                                                    if f32::from(d.x).abs() > f32::from(d.y).abs() {
+                                                        this.scroll_code_x(-f32::from(d.x));
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ))
                                             .flex_1()
                                             // Without this a flex child grows to its content and never scrolls.
                                             .min_h_0()
@@ -7547,10 +7821,43 @@ impl AppView {
             .flex()
             .size_full()
             .map(|d| {
-                if self.sidebar_shown() {
-                    d.child(self.render_sidebar(tab, step, cx))
-                } else {
-                    d.child(self.render_rail(step, cx))
+                let shown = self.sidebar_shown();
+                match self.fx.side_slide {
+                    // Width and the two faces change together: the sidebar
+                    // fades out as the rail fades in, or the other way round.
+                    Some(start) => {
+                        let p = eased(start, motion::dur::LAYOUT, Instant::now());
+                        let (from, to) = if shown {
+                            (RAIL_W, self.sidebar_w())
+                        } else {
+                            (self.sidebar_w(), RAIL_W)
+                        };
+                        let side_alpha = if shown { p } else { 1. - p };
+                        d.child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .h_full()
+                                .w(px(from + (to - from) * p))
+                                .overflow_hidden()
+                                .child(
+                                    self.render_sidebar(tab, step, cx)
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .opacity(side_alpha),
+                                )
+                                .child(
+                                    self.render_rail(step, cx)
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .opacity(1. - side_alpha),
+                                ),
+                        )
+                    }
+                    None if shown => d.child(self.render_sidebar(tab, step, cx)),
+                    None => d.child(self.render_rail(step, cx)),
                 }
             })
             .child(
@@ -8176,6 +8483,16 @@ impl Render for AppView {
             }
             self.last_tab = shown;
         }
+        // T-124: the sidebar folds into the rail (and back) over a moment.
+        let side =
+            matches!(self.nav.screen, Screen::Workspace { .. }).then(|| self.sidebar_shown());
+        if let (Some(prev), Some(now_shown)) = (self.last_side, side)
+            && prev != now_shown
+        {
+            self.fx.side_slide = Some(now);
+            window.request_animation_frame();
+        }
+        self.last_side = side;
         // M3: the hero takes off once its landing spot has been laid out.
         // With no sidebar to land in (collapsed), or no spot after a moment,
         // there is no flight.
@@ -8289,6 +8606,10 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSummaryAct, _w, cx| {
+                this.summary_open = !this.summary_open;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
