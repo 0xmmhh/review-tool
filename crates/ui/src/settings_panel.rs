@@ -89,7 +89,12 @@ pub const ITEMS: [Item; 17] = [
 
 /// Interface fonts offered when installed (`None` = the system font).
 const UI_FONTS: &[&str] = &[
-    "Inter",
+    "JetBrainsMono Nerd Font",
+    "GeistMono Nerd Font",
+    "MonaspiceNe Nerd Font",
+    "CommitMono Nerd Font",
+    "0xProto Nerd Font",
+    "VictorMono Nerd Font",
     "Geist",
     "SF Pro Text",
     "Helvetica Neue",
@@ -111,6 +116,12 @@ const UI_FONTS: &[&str] = &[
 
 /// Monospace fonts offered when installed.
 const CODE_FONTS: &[&str] = &[
+    "JetBrainsMono Nerd Font",
+    "GeistMono Nerd Font",
+    "MonaspiceNe Nerd Font",
+    "CommitMono Nerd Font",
+    "0xProto Nerd Font",
+    "VictorMono Nerd Font",
     "Menlo",
     "SF Mono",
     "Monaco",
@@ -148,7 +159,7 @@ impl Item {
             Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
             Item::AiNotes => "Agent notes",
-            Item::Palette => "Colours",
+            Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
             Item::CodeSize => "Code size",
@@ -172,7 +183,7 @@ impl Item {
             Item::DiffView => "One column, or old and new side by side (S)",
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
-            Item::Palette => "Accent and light or dark; applies at once",
+            Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
@@ -331,13 +342,18 @@ impl Panel {
                 true
             }
             Item::Palette => {
-                let all = shell::theme::PALETTES;
+                let all = shell::theme::catalog();
                 let cur = all
                     .iter()
                     .position(|p| p.id == settings::palette_id_of(s))
                     .unwrap_or(0);
                 let next = (cur as isize + d as isize).rem_euclid(all.len() as isize) as usize;
-                s.palette = Some(all[next].id.to_string());
+                let id = all[next].id;
+                s.palette = Some(id.to_string());
+                // A theme brings its fonts; pick others afterwards.
+                let (code, ui) = shell::theme::fonts_of(id);
+                s.code_font = Some(code.unwrap_or(settings::CODE_FONT).to_string());
+                s.ui_font = ui.map(str::to_string);
                 true
             }
             Item::Glass => {
@@ -434,8 +450,11 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
         Item::Palette => {
-            let p = shell::theme::palette(&settings::palette_id_of(s));
-            p.name.to_string()
+            let id = settings::palette_id_of(s);
+            shell::theme::catalog()
+                .into_iter()
+                .find(|c| c.id == id)
+                .map_or(id, |c| c.name.to_string())
         }
         Item::Glass => format!(
             "{}%",
@@ -742,7 +761,7 @@ mod tests {
 
     fn panel() -> Panel {
         Panel::new(
-            &["Menlo".into(), "JetBrains Mono".into(), "Inter".into()],
+            &["Menlo".into(), "JetBrains Mono".into(), "Geist".into()],
             vec![("omp", "omp --mode acp"), ("Codex", "codex-acp")],
         )
     }
@@ -756,7 +775,7 @@ mod tests {
         assert!(names.contains(&Item::Model));
         assert!(!names.contains(&Item::Palette));
         // Words are matched apart, in any case, in the value too.
-        p.query = "COLOURS indigo".into();
+        p.query = "THEME indigo".into();
         assert_eq!(p.visible(&s).len(), 1);
         p.query = "zzz".into();
         assert!(p.visible(&s).is_empty());
@@ -774,7 +793,7 @@ mod tests {
         let p = Panel::new(&[], vec![]);
         let mut s = Settings::defaults();
         assert_eq!(value(&s, Item::Palette), "Indigo");
-        let n = shell::theme::PALETTES.len();
+        let n = shell::theme::catalog().len();
         let mut seen = vec![value(&s, Item::Palette)];
         for _ in 1..n {
             p.change(&mut s, Item::Palette, 1);
@@ -786,13 +805,13 @@ mod tests {
         p.change(&mut s, Item::Palette, 1);
         assert_eq!(value(&s, Item::Palette), "Indigo", "it wraps");
         p.change(&mut s, Item::Palette, -1);
-        assert_eq!(value(&s, Item::Palette), "Lilac");
+        assert_eq!(value(&s, Item::Palette), "Rosé Pine Dawn");
     }
 
     #[test]
     fn offers_only_installed_fonts() {
         let p = panel();
-        assert_eq!(p.ui_fonts, vec![None, Some("Inter".into())]);
+        assert_eq!(p.ui_fonts, vec![None, Some("Geist".into())]);
         assert_eq!(p.code_fonts, vec!["Menlo", "JetBrains Mono"]);
         // Nothing known installed: Menlo is still offered.
         assert_eq!(Panel::new(&[], Vec::new()).code_fonts, vec!["Menlo"]);
@@ -810,7 +829,7 @@ mod tests {
         assert_eq!(s.code_font.as_deref(), Some("JetBrains Mono"));
 
         p.change(&mut s, Item::UiFont, 1);
-        assert_eq!(s.ui_font.as_deref(), Some("Inter"));
+        assert_eq!(s.ui_font.as_deref(), Some("Geist"));
         p.change(&mut s, Item::UiFont, 1);
         assert_eq!(s.ui_font, None);
 

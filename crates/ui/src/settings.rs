@@ -184,14 +184,12 @@ pub fn set_keys(saved: &[(String, String)]) -> std::io::Result<()> {
 /// The id of the chosen palette (`REVIEW_PALETTE` wins over the file).
 pub fn palette_id() -> String {
     let id = resolve(env("REVIEW_PALETTE"), get().palette, String::new());
-    shell::theme::palette(&id).id.to_string()
+    shell::theme::resolve_id(&id).to_string()
 }
 
 /// The palette id in `s` (the default when unset or unknown).
 pub fn palette_id_of(s: &Settings) -> String {
-    shell::theme::palette(s.palette.as_deref().unwrap_or(""))
-        .id
-        .to_string()
+    shell::theme::resolve_id(s.palette.as_deref().unwrap_or("")).to_string()
 }
 
 /// The theme of the chosen palette.
@@ -211,7 +209,10 @@ pub fn reduced_motion() -> Option<bool> {
 }
 
 pub fn ui_font() -> Option<String> {
-    env("REVIEW_UI_FONT").or(get().ui_font)
+    // Inter is gone (T-145): a saved choice falls back to the system font.
+    env("REVIEW_UI_FONT")
+        .or(get().ui_font)
+        .filter(|f| f != "Inter")
 }
 
 pub fn code_font() -> String {

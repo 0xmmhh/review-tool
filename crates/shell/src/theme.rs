@@ -103,6 +103,9 @@ pub struct Theme {
     pub colors: Colors,
     pub diff: DiffColors,
     pub repo_color: Option<u32>,
+    /// The theme's own syntax colours (see `themes::Syn`); `None` = the
+    /// built-in dark or light set.
+    pub syn: Option<crate::themes::Syn>,
 }
 
 impl Default for Theme {
@@ -124,65 +127,66 @@ pub struct Palette {
 }
 
 /// The built-in palettes, the default first.
-pub const PALETTES: &[Palette] = &[
-    Palette {
-        id: "indigo",
-        name: "Indigo",
-        appearance: Appearance::Dark,
-        accent: (0xa5b4fc, 0x818cf8),
-    },
-    Palette {
-        id: "sky",
-        name: "Sky",
-        appearance: Appearance::Dark,
-        accent: (0x7dd3fc, 0x38bdf8),
-    },
-    Palette {
-        id: "violet",
-        name: "Violet",
-        appearance: Appearance::Dark,
-        accent: (0xc4b5fd, 0xa78bfa),
-    },
-    Palette {
-        id: "rose",
-        name: "Rose",
-        appearance: Appearance::Dark,
-        accent: (0xfda4af, 0xfb7185),
-    },
-    Palette {
-        id: "amber",
-        name: "Amber",
-        appearance: Appearance::Dark,
-        accent: (0xfcd34d, 0xf59e0b),
-    },
-    Palette {
-        id: "mono",
-        name: "Mono",
-        appearance: Appearance::Dark,
-        accent: (0xe5e7eb, 0xbfc3ca),
-    },
-    Palette {
-        id: "daylight",
-        name: "Daylight",
-        appearance: Appearance::Light,
-        accent: (0x3a62d6, 0x3a62d6),
-    },
-    Palette {
-        id: "lilac",
-        name: "Lilac",
-        appearance: Appearance::Light,
-        accent: (0x7c3aed, 0x7c3aed),
-    },
-];
+pub const PALETTES: &[Palette] = &[Palette {
+    id: "indigo",
+    name: "Indigo",
+    appearance: Appearance::Dark,
+    accent: (0xa5b4fc, 0x818cf8),
+}];
 
 /// The palette called `id`, else the default.
 pub fn palette(id: &str) -> &'static Palette {
     PALETTES.iter().find(|p| p.id == id).unwrap_or(&PALETTES[0])
 }
 
+/// A theme as the settings list it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub appearance: Appearance,
+    pub accent: u32,
+}
+
+/// Every theme the user can pick: the default (Indigo) first, then the
+/// themes of `themes::THEMES` (T-145).
+pub fn catalog() -> Vec<Choice> {
+    PALETTES
+        .iter()
+        .map(|p| Choice {
+            id: p.id,
+            name: p.name,
+            appearance: p.appearance,
+            accent: p.accent.1,
+        })
+        .chain(crate::themes::THEMES.iter().map(|d| Choice {
+            id: d.id,
+            name: d.name,
+            appearance: d.appearance,
+            accent: d.accent,
+        }))
+        .collect()
+}
+
+/// The catalog id for `id` (the default when unknown).
+pub fn resolve_id(id: &str) -> &'static str {
+    catalog()
+        .into_iter()
+        .find(|c| c.id == id)
+        .map_or(PALETTES[0].id, |c| c.id)
+}
+
+/// The code and interface fonts a theme comes with.
+pub fn fonts_of(id: &str) -> (Option<&'static str>, Option<&'static str>) {
+    crate::themes::find(id).map_or((None, None), |d| (d.code_font, d.ui_font))
+}
+
 impl Theme {
     /// The theme of the palette called `id` (the default for an unknown id).
     pub fn palette(id: &str) -> Self {
+        if let Some(d) = crate::themes::find(id) {
+            return crate::themes::build(d);
+        }
         let p = palette(id);
         match p.appearance {
             Appearance::Dark => {
@@ -290,6 +294,7 @@ impl Theme {
                 hunk_bg: 0x16171a,
             },
             repo_color: None,
+            syn: None,
         }
     }
 
@@ -342,6 +347,7 @@ impl Theme {
                 hunk_bg: 0xf6f8fa,
             },
             repo_color: None,
+            syn: None,
         }
     }
 
@@ -353,6 +359,23 @@ impl Theme {
     }
 
     pub fn syntax(&self, role: SyntaxRole) -> u32 {
+        if let Some(syn) = &self.syn {
+            use SyntaxRole::*;
+            return syn[match role {
+                Comment => 0,
+                Keyword => 1,
+                String | Escape => 2,
+                Number | Boolean | Constant => 3,
+                TypeName | TypeBuiltin | Constructor => 4,
+                Function | FunctionBuiltin | Macro => 5,
+                Property => 6,
+                VariableSpecial | Tag => 7,
+                Attribute | Label => 8,
+                Operator | Punctuation => 9,
+                Variable | Parameter | Plain => 10,
+                Invalid => 11,
+            }];
+        }
         match self.appearance {
             Appearance::Dark => dark_syntax(role),
             Appearance::Light => light_syntax(role),
@@ -393,6 +416,7 @@ impl Theme {
             colors: c,
             diff: self.diff.clone(),
             repo_color: Some(color),
+            syn: self.syn,
         }
     }
 }
@@ -545,7 +569,6 @@ pub mod scale {
     pub const CODE_FONT: &str = "Menlo";
     pub const CODE_SIZE: f32 = 11.;
     pub const CODE_LINE: f32 = 20.;
-    pub const UI_FONT: &str = "Inter";
 
     // Window shell (1git workspace-layout).
     pub const TITLEBAR_CONTROLS_WIDTH: f32 = 86.;
@@ -606,7 +629,7 @@ mod tests {
         assert_eq!(t.colors.card, tint_rgba(0x18191cf0, 0x818cf8, 0.07));
         assert_eq!(t.colors.frame, mix(0x111214, 0x818cf8, 0.07));
         // A palette with another accent changes them.
-        assert_ne!(Theme::palette("rose").colors.surface, t.colors.surface);
+        assert_ne!(Theme::palette("dracula").colors.surface, t.colors.surface);
         assert_eq!(t.repo_color, None);
         assert_eq!(t.diff.add_bg, 0x1c2a25);
         assert_eq!(t.diff.del_rail, 0xd94174);
@@ -726,15 +749,16 @@ mod tests {
     #[test]
     fn every_palette_is_readable() {
         assert_eq!(PALETTES[0].id, "indigo");
-        let mut ids: Vec<_> = PALETTES.iter().map(|p| p.id).collect();
+        let mut ids: Vec<_> = catalog().iter().map(|p| p.id).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), PALETTES.len(), "palette ids are unique");
+        assert_eq!(ids.len(), catalog().len(), "theme ids are unique");
         assert!(
-            PALETTES.iter().any(|p| p.appearance == Appearance::Light),
-            "a light palette stays"
+            catalog().iter().any(|p| p.appearance == Appearance::Light),
+            "light themes stay"
         );
-        for p in PALETTES {
+        assert!(catalog().len() >= 20, "a real choice of themes");
+        for p in catalog() {
             let t = Theme::palette(p.id);
             assert_eq!(t.appearance, p.appearance);
             let c = &t.colors;

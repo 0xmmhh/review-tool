@@ -5,6 +5,7 @@ mod chrome;
 mod components;
 mod demo;
 mod diffview;
+mod fonts;
 mod gallery;
 mod markdown;
 mod motion;
@@ -48,6 +49,7 @@ fn main() {
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
+        fonts::register(cx);
         // GPUI hides the pointer on every key that types a letter (j, R…)
         // until the mouse moves; in a keyboard-driven app it kept vanishing
         // (user, 2026-11-28).
