@@ -535,7 +535,7 @@ gpui::actions!(review, [NextTabKey, PrevTabKey]);
 pub const KEY_CONTEXT: &str = "ReviewApp";
 
 // The Ask panel's buttons (T-073).
-gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk]);
+gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk, SendReply]);
 // The sidebar's "Show more" under a long agent summary (T-124).
 gpui::actions!(sidebar, [ToggleSummaryAct, RetryAct]);
 gpui::actions!(
@@ -591,6 +591,9 @@ fn prepare_pr(detail: &PrDetail) -> Result<(std::path::PathBuf, Vec<Hunk>), Stri
 /// Start times of the transitions that are playing.
 #[derive(Default)]
 struct Fx {
+    /// The queue row under the pointer and when it got there: its hover fill
+    /// fades in (T-137).
+    row_hover: Option<(String, Instant)>,
     /// M4: focus left step-local hunk `.0` at `.1`.
     focus: Option<(usize, Instant)>,
     /// M5: newly revealed lines above/below a hunk fading in.
@@ -661,8 +664,18 @@ const ALL_GOOD_IN: Duration = Duration::from_millis(330);
 
 /// M6 and M7 timings measured from the videos.
 const COLLAPSE: Duration = Duration::from_millis(300);
-const STEP_ENTER_DELAY: Duration = Duration::from_millis(90);
-const STEP_ENTER: Duration = motion::dur::LAYOUT;
+// T-137: a step change should not make the reviewer wait (was 90 + 380 ms).
+const STEP_ENTER_DELAY: Duration = Duration::from_millis(40);
+const STEP_ENTER: Duration = motion::dur::CONTENT;
+
+/// The sidebar opens over the layout time and folds away quicker (T-137).
+fn side_slide_dur(opening: bool) -> Duration {
+    if opening {
+        motion::dur::LAYOUT
+    } else {
+        motion::dur::CONTENT
+    }
+}
 
 impl Fx {
     /// Whether anything is still moving at `now` (prunes finished entries).
@@ -744,6 +757,10 @@ impl Fx {
             }
         }
         self.focus.is_some()
+            || self
+                .row_hover
+                .as_ref()
+                .is_some_and(|(_, s)| live(*s, motion::dur::MICRO))
             || tools_moving
             || self.composer_in.is_some()
             || self.composer_out.is_some()
@@ -4486,6 +4503,7 @@ impl AppView {
                     ),
                     l.target.clone(),
                     false,
+                    cx,
                 )
             }
             QueueRow::Item(i) => {
@@ -4507,6 +4525,7 @@ impl AppView {
                     ),
                     queue::relative_time(&it.updated_at, now),
                     it.is_draft,
+                    cx,
                 )
             }
             QueueRow::ShowOlder { section, hidden } => {
@@ -4643,11 +4662,31 @@ impl AppView {
         meta: (String, String),
         right: String,
         draft: bool,
+        cx: &mut Context<Self>,
     ) -> gpui::Div {
         let t = &self.theme;
         let whole = format!("{title}\n{}{}", meta.0, meta.1);
+        let id: gpui::ElementId = id.into();
+        let key = format!("{id:?}");
+        let fill = match &self.fx.row_hover {
+            Some((k, start)) if *k == key && !selected => {
+                let p = eased(*start, motion::dur::MICRO, Instant::now());
+                let c = t.colors.glass_subtle;
+                (c & !0xff) | (((c & 0xff) as f32 * p) as u32)
+            }
+            _ => 0,
+        };
         div().child(
-            components::list_row(t, id, false)
+            components::list_row_with(t, id, false, false)
+                .bg(rgba(fill))
+                .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
+                    if *hov {
+                        this.fx.row_hover = Some((key.clone(), Instant::now()));
+                    } else if this.fx.row_hover.as_ref().is_some_and(|(k, _)| *k == key) {
+                        this.fx.row_hover = None;
+                    }
+                    cx.notify();
+                }))
                 .when(can_be_cut(&whole), |d| {
                     d.tooltip(components::tooltip(t, &whole, None))
                 })
@@ -6231,9 +6270,10 @@ impl AppView {
                     (i + 1).to_string()
                 })
         });
-        let icon_button = |id: &'static str, icon: Icon| {
+        let icon_button = |id: &'static str, icon: Icon, tip: &'static str, key: Option<String>| {
             div()
                 .id(id)
+                .tooltip(components::tooltip(t, tip, key.as_deref()))
                 .cursor_pointer()
                 .p(px(6.))
                 .rounded(px(8.))
@@ -6254,7 +6294,8 @@ impl AppView {
             .border_r_1()
             .border_color(rgba(t.colors.hairline))
             .child(chrome::no_drag(
-                icon_button("rail-queue", Icon::ChevronLeft).on_click(chrome::back_to_queue),
+                icon_button("rail-queue", Icon::ChevronLeft, "Back to the queue", None)
+                    .on_click(chrome::back_to_queue),
             ))
             .child(
                 div()
@@ -6275,16 +6316,20 @@ impl AppView {
                     .children(steps),
             )
             .child(
-                icon_button("rail-open", Icon::PanelLeft).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if this.sidebar_room() {
-                            this.sidebar = true;
-                        } else {
-                            this.side_overlay = true;
-                        }
-                        cx.notify();
-                    },
-                )),
+                icon_button(
+                    "rail-open",
+                    Icon::PanelLeft,
+                    "Show the sidebar",
+                    Some(self.keymap.label(KeyAction::ToggleSidebar)),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.sidebar_room() {
+                        this.sidebar = true;
+                    } else {
+                        this.side_overlay = true;
+                    }
+                    cx.notify();
+                })),
             )
     }
 
@@ -7119,6 +7164,10 @@ impl AppView {
                                     .text_size(px(15.))
                                     .child(components::agent_icon(t, &agent_name(), 18.))
                                     .child(format!("Ask {}", agent_name()))
+                                    .child(components::keycap(
+                                        t,
+                                        self.keymap.label(KeyAction::AskAgent),
+                                    ))
                                     .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
                             ),
                         )
@@ -7569,8 +7618,21 @@ impl AppView {
                                         None => "comment on GitHub".to_string(),
                                     };
                                     if self.composing == Some(Field::Reply) {
-                                        d.child(self.hint("⌘↵", &target))
-                                            .child(self.hint("esc", "stop writing"))
+                                        d.child(self.hint("esc", "stop writing")).child(
+                                            components::button(
+                                                t,
+                                                "reply-send",
+                                                ButtonKind::Primary,
+                                                None,
+                                                &format!("Send {target}"),
+                                                Some("⌘↵"),
+                                            )
+                                            .on_click(
+                                                |_, w, cx| {
+                                                    w.dispatch_action(Box::new(SendReply), cx)
+                                                },
+                                            ),
+                                        )
                                     } else {
                                         d.child(self.hint(
                                             "↵",
@@ -7982,7 +8044,7 @@ impl AppView {
                     d.child(
                         submit(
                             "submit-changes",
-                            ButtonKind::Secondary,
+                            ButtonKind::Danger,
                             "Request changes",
                             Some("⇧⌘↵"),
                         )
@@ -8245,7 +8307,7 @@ impl AppView {
                     // Width and the two faces change together: the sidebar
                     // fades out as the rail fades in, or the other way round.
                     Some(start) => {
-                        let p = eased(start, motion::dur::LAYOUT, Instant::now());
+                        let p = eased(start, side_slide_dur(shown), Instant::now());
                         let (from, to) = if shown {
                             (RAIL_W, self.sidebar_w())
                         } else {
@@ -9232,6 +9294,7 @@ impl Render for AppView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &SubmitAsk, _w, cx| this.submit_ask(cx)))
+            .on_action(cx.listener(|this, _: &SendReply, _w, cx| this.post_reply(cx)))
             .on_action(cx.listener(|this, _: &StopAsk, _w, _cx| this.stop_ask()))
             .on_action(cx.listener(|this, _: &DraftDesc, _w, cx| {
                 this.draft_description(cx);

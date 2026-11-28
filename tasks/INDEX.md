@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-136.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, ordered plan). Next (HANDOFF §6 item 29.2): `improve-animations` + `transitions-polish` → new accent colour (Impeccable `colorize`) → critique again. Last done: T-137.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -54,6 +54,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-116 | Narrow layout, sent review, reviewer stats, thread snippets | done (Opus) |
 | T-117 | Second round, review state from GitHub, split view, thread replies, queue filter | done (Opus) |
 | T-118 | Button review: proposal + first fixes (Approved label, header hides cursor, Comment now) | done (Opus) |
+| T-137 | Decisions: Ask key, tooltips, Send reply, Request changes colour, faster step/sidebar motion, hover fade | done (Opus) |
 | T-136 | Critique fixes: retry the agent (⇧R), failed-plan state, compact step header, contrast, units, keys bar in the diff | done (Opus) |
 | T-135 | Impeccable colorize: status badges, Low risk pill, waiting count, contrast-tested | done (Opus) |
 | T-134 | Sidebar button in a narrow window: opens the sidebar over the diff (was a no-op) | done (Opus) |
