@@ -341,44 +341,6 @@ pub fn with_alpha(color: u32, alpha: u8) -> u32 {
     (color << 8) | alpha as u32
 }
 
-/// A ring with an arc filled clockwise from 12 o'clock to `fraction` (the
-/// Verdict "seen" donut, v1-15).
-pub fn donut(size: f32, stroke: f32, fraction: f32, track: u32, fill: u32) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let c = bounds.center();
-            let r = size / 2. - stroke / 2.;
-            let radii = gpui::point(px(r), px(r));
-            let at = |turn: f32| {
-                let a = turn * std::f32::consts::TAU;
-                gpui::point(c.x + px(r * a.sin()), c.y - px(r * a.cos()))
-            };
-            let ring = |from: f32, to: f32| {
-                let mut b = gpui::PathBuilder::stroke(px(stroke));
-                b.move_to(at(from));
-                // Two half arcs make a full circle; one arc for the rest.
-                if to - from >= 0.999 {
-                    b.arc_to(radii, px(0.), false, true, at(from + 0.5));
-                    b.arc_to(radii, px(0.), false, true, at(from));
-                } else {
-                    b.arc_to(radii, px(0.), to - from > 0.5, true, at(to));
-                }
-                b.build().ok()
-            };
-            if let Some(p) = ring(0., 1.) {
-                window.paint_path(p, rgba(track));
-            }
-            if fraction > 0.001
-                && let Some(p) = ring(0., fraction.min(1.))
-            {
-                window.paint_path(p, rgb(fill));
-            }
-        },
-    )
-    .size(px(size))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

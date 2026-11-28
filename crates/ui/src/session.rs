@@ -519,10 +519,6 @@ impl Session {
     }
 
     /// Whether this changed line has been on screen.
-    pub fn is_seen(&self, path: &str, line: &Line) -> bool {
-        Self::seen_key(path, line).is_some_and(|k| self.with_seen(|s| s.contains(&k)))
-    }
-
     /// Remember these changed lines as seen; only new ones reach the store.
     pub fn mark_seen<'a>(&self, lines: impl IntoIterator<Item = (&'a str, &'a Line)>) {
         let fresh: Vec<(String, u32)> = self.with_seen(|set| {
