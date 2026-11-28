@@ -9,7 +9,7 @@ use crate::queue::{self, QueueModel, QueueStatus, Row as QueueRow, Target};
 use crate::rows;
 use crate::session::Session;
 use crate::yank;
-use diff::{Hunk, HunkId, LineKind};
+use diff::{Hunk, HunkId};
 use git::{
     GithubRest, JsonCache, PrDetail, PrRef, QUEUE_KEY, QueueItem, QueueSection, SystemRunner,
     detail_key,
@@ -141,14 +141,14 @@ const CARD_GAP: f32 = 12.;
 const SIDEBAR_MIN_W: f32 = 280.;
 const SIDEBAR_MAX_W: f32 = 375.;
 /// Below this window width the sidebar gives way to the rail (T-115).
-const NARROW_W: f32 = 1000.;
+const NARROW_W: f32 = 860.;
 /// A pause longer than this does not count as time spent reviewing.
 const IDLE: Duration = Duration::from_secs(90);
 /// The diff column's least width beside the Ask panel before the sidebar
 /// folds to the rail, and before the panel lies over the diff (T-116).
 const MAIN_MIN_W: f32 = 560.;
 const MAIN_OVERLAY_W: f32 = 420.;
-use shell::{Coverage, KeyAction, Navigator, Progress, Screen, Tab, Theme};
+use shell::{KeyAction, Navigator, Progress, Screen, Tab, Theme};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -489,16 +489,6 @@ struct Submitted {
     /// Commits pushed after it, and the changes they touched (T-117).
     commits: usize,
     new: usize,
-}
-
-/// "1 h 05 min", "12 min", "40 s".
-fn fmt_spent(d: Duration) -> String {
-    let s = d.as_secs();
-    match s {
-        0..=59 => format!("{s} s"),
-        60..=3599 => format!("{} min", s / 60),
-        _ => format!("{} h {:02} min", s / 3600, s / 60 % 60),
-    }
 }
 
 /// The agent's draft of your own PR's description, being written or edited
@@ -1231,10 +1221,6 @@ impl AppView {
     }
 
     /// Time spent on the review open now.
-    fn active_time(&self) -> Duration {
-        self.active.get(&self.s.key).copied().unwrap_or_default()
-    }
-
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         self.note_activity();
         if std::env::var_os("REVIEW_PROFILE").is_some() {
@@ -1449,7 +1435,7 @@ impl AppView {
             self.s.planned_by_agent = false;
             match plan_job(&mut self.s) {
                 Some(job) => {
-                    self.show_toast(format!("Marked {level} · planning again"), cx);
+                    self.show_toast(format!("Marked {level}, planning again"), cx);
                     self.spawn_planning(job, cx);
                 }
                 None => self.show_toast(format!("Marked {level}"), cx),
@@ -2279,7 +2265,7 @@ impl AppView {
                 match at {
                     Some((i, ..)) => self.note_action(i, a == KeyAction::NoteComment, cx),
                     None => self.show_toast(
-                        "No agent note on this line · ]n jumps to the next one".into(),
+                        "No agent note on this line, ]n jumps to the next one".into(),
                         cx,
                     ),
                 }
@@ -2368,7 +2354,7 @@ impl AppView {
                 Ok(()) => {
                     let n = self.s.drafts().len();
                     format!(
-                        "Held for your review · {n} comment{}",
+                        "Held for your review, {n} comment{}",
                         if n == 1 { "" } else { "s" }
                     )
                 }
@@ -3327,7 +3313,7 @@ impl AppView {
         );
         self.plan_error = None;
         let msg = format!(
-            "{} planned {} steps · {} notes",
+            "{} planned {} steps, {} notes",
             agent_name(),
             plan.steps.len(),
             plan.notes.len()
@@ -3391,7 +3377,7 @@ impl AppView {
         if s.planned_by_agent {
             let notes = s.notes.len();
             return format!(
-                "{} planned {} steps · {} note{}",
+                "{} planned {} steps, {} note{}",
                 agent_name(),
                 s.steps.len(),
                 notes,
@@ -3400,7 +3386,7 @@ impl AppView {
         }
         match &self.plan_error {
             Some(_) => format!(
-                "The plan failed · using {} steps, one per file",
+                "The plan failed, using {} steps, one per file",
                 s.steps.len()
             ),
             None => format!("{} steps, one per file", s.steps.len()),
@@ -3459,7 +3445,7 @@ impl AppView {
                     view.start_pr_review();
                     view.nav.set_tab(tab);
                     view.show_toast(
-                        format!("{} pushed new commits · showing the latest", detail.author),
+                        format!("{} pushed new commits, showing the latest", detail.author),
                         cx,
                     );
                 }
@@ -3789,8 +3775,8 @@ impl AppView {
                             && !std::mem::take(&mut view.quiet_refresh)
                         {
                             let msg = match n {
-                                1 => "Up to date · 1 pull request".to_string(),
-                                n => format!("Up to date · {n} pull requests"),
+                                1 => "Up to date, 1 pull request".to_string(),
+                                n => format!("Up to date, {n} pull requests"),
                             };
                             view.show_toast(msg, cx);
                         }
@@ -4280,27 +4266,6 @@ impl AppView {
 
     /// Changed lines in approved hunks count as "good"; the rest as unseen.
     /// Changed lines approved, seen on screen (T-041), or not seen yet.
-    fn coverage(&self) -> Coverage {
-        let mut c = Coverage {
-            good_lines: 0,
-            read_lines: 0,
-            unseen_lines: 0,
-        };
-        for h in &self.s.hunks {
-            let good = self.approved.contains(&h.id);
-            for l in h.lines.iter().filter(|l| l.kind != LineKind::Context) {
-                if good {
-                    c.good_lines += 1;
-                } else if self.s.is_seen(&h.path, l) {
-                    c.read_lines += 1;
-                } else {
-                    c.unseen_lines += 1;
-                }
-            }
-        }
-        c
-    }
-
     /// Mark the changed lines now inside the diff viewport as seen (T-041).
     /// Runs when the step, the scroll or the cursor moved since last time.
     /// Returns `true` when it has to wait for layout (ask for another frame).
@@ -4549,7 +4514,7 @@ impl AppView {
                             "no changes to review".to_string()
                         } else {
                             format!(
-                                "{} · {} changes in {} files",
+                                "{}, {} changes in {} files",
                                 l.repo_name,
                                 l.hunks.len(),
                                 l.steps.len()
@@ -4566,8 +4531,8 @@ impl AppView {
                 let it = &self.queue.items[*i];
                 let comments = match it.comments {
                     0 => String::new(),
-                    1 => " · 1 comment".to_string(),
-                    n => format!(" · {} comments", queue::count(n.into())),
+                    1 => ", 1 comment".to_string(),
+                    n => format!(", {} comments", queue::count(n.into())),
                 };
                 self.queue_row(
                     gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
@@ -4577,7 +4542,7 @@ impl AppView {
                     queue::plain_title(&it.title),
                     (
                         format!("{}/{}", it.pr.owner, it.pr.repo),
-                        format!(" #{} · {}{}", it.pr.number, it.author, comments),
+                        format!(" #{}, {}{}", it.pr.number, it.author, comments),
                     ),
                     queue::relative_time(&it.updated_at, now),
                     it.is_draft,
@@ -4866,7 +4831,7 @@ impl AppView {
                             .child(crate::transitions::probe(&self.desc_title_spot)),
                     )
                     .child(div().text_color(rgb(t.colors.muted)).child(format!(
-                        "{} · {}",
+                        "{}, {}",
                         s.repo.display(),
                         s.target
                     )))
@@ -4913,7 +4878,6 @@ impl AppView {
                                     .gap(px(8.))
                                     .text_size(px(15.))
                                     .text_color(rgb(t.colors.muted))
-                                    .child(components::icon(Icon::Sparkles, 18., t.colors.muted))
                                     .child(self.plan_status(s)),
                             )
                             .child(
@@ -4972,7 +4936,6 @@ impl AppView {
                 .cursor_pointer()
                 .text_size(px(15.))
                 .text_color(rgb(t.colors.brand))
-                .child(components::icon(Icon::Sparkles, 15., t.colors.brand))
                 .child(format!("Draft the description with {agent}"))
                 .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
@@ -5296,7 +5259,7 @@ impl AppView {
                             )
                             .when_some(detail.filter(|d| !d.created_at.is_empty()), |row, d| {
                                 row.child(format!(
-                                    "opened {} · {}",
+                                    "opened {}, {}",
                                     opened_ago(&queue::relative_time(&d.created_at, now)),
                                     queue::short_date(&d.created_at)
                                 ))
@@ -5399,11 +5362,6 @@ impl AppView {
                                     |bar| {
                                         bar.child(
                                             caption(t.colors.muted)
-                                                .child(components::icon(
-                                                    Icon::Sparkles,
-                                                    18.,
-                                                    t.colors.muted,
-                                                ))
                                                 .child(self.plan_status(session)),
                                         )
                                     },
@@ -5440,7 +5398,7 @@ impl AppView {
                                 .child(main("start-review", "Start the review")),
                             _ if self.can_resume() => bar
                                 .child(caption(t.colors.muted).child(format!(
-                                    "Reviewing · step {} of {}",
+                                    "Reviewing, step {} of {}",
                                     self.nav.step + 1,
                                     self.nav.total_steps
                                 )))
@@ -5854,7 +5812,7 @@ impl AppView {
                 Block::Quote(runs) => div()
                     .pl(px(14.))
                     .border_l_2()
-                    .border_color(rgba(t.colors.accent_border))
+                    .border_color(rgba(t.colors.hairline_strong))
                     .text_color(rgb(t.colors.muted))
                     .child(styled(runs, body.0, body.1)),
                 Block::Rule => div()
@@ -5963,9 +5921,6 @@ impl AppView {
                 .relative()
                 .child(crate::transitions::probe(spot))
                 .child(x.label())
-                .when(x == Tab::Verdict && prog.approved > 0, |d| {
-                    d.child(div().text_color(rgb(t.colors.muted)).child(prog.short()))
-                })
                 .when(x == Tab::Conversation && comments > 0, |d| {
                     d.child(
                         div()
@@ -6090,7 +6045,7 @@ impl AppView {
                             div()
                                 .text_size(px(13.))
                                 .text_color(rgb(t.colors.muted))
-                                .child(format!("{file} · {done}/{total}")),
+                                .child(format!("{file}, {done}/{total}")),
                         )
                         .child(div().mt(px(6.)).child(components::progress_bar(t, frac))),
                 )
@@ -6272,7 +6227,7 @@ impl AppView {
                                     .child(match &self.s.pr {
                                         Some(d) => {
                                             format!(
-                                                "{}/{} · {}",
+                                                "{}/{}, {}",
                                                 d.pr.owner,
                                                 d.pr.repo,
                                                 queue::middle(&d.head_ref, 48)
@@ -6547,7 +6502,7 @@ impl AppView {
                 title(self.s.branch.clone()),
                 card(self.sidebar_summary().unwrap_or_else(|| {
                     div().child(format!(
-                        "{} · {}",
+                        "{}, {}",
                         home_relative(&self.s.repo),
                         self.s.target
                     ))
@@ -7077,7 +7032,7 @@ impl AppView {
                                                 t.colors.muted
                                             }))
                                             .child(if all_good {
-                                                format!("{done} of {total} · all good")
+                                                format!("{done} of {total}, all good")
                                             } else {
                                                 // T-119: say what is counted.
                                                 format!("{done} of {total} changes approved")
@@ -7887,13 +7842,6 @@ impl AppView {
     fn render_verdict(&self) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
-        let c = self.coverage();
-        let total = c.total().max(1) as f32;
-        // M12: the donut's arcs and the bars grow on first show.
-        let grow = self
-            .fx
-            .verdict_in
-            .map_or(1., |s| eased(s, DONUT_IN, Instant::now()));
         let held = self.s.drafts().len();
         let plural = |n: usize| if n == 1 { "" } else { "s" };
         let label = |text: &str| {
@@ -7904,164 +7852,23 @@ impl AppView {
                 .child(text.to_uppercase())
         };
         let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
-        let row = |name: &str, by: &str, n: u64, color: u32| {
+        let subtitle = match &self.s.pr {
+            Some(d) => format!("#{} - {}", d.pr.number, queue::plain_title(&d.title)),
+            None => format!("{} - {}", self.s.branch, self.s.target),
+        };
+        let notes = self.s.notes.len();
+        let went_through = section().child(label("Your review")).child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().size(px(9.)).rounded(px(2.)).bg(rgb(color)))
-                        .child(div().text_size(px(16.)).child(name.to_string()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(13.))
-                                .text_color(rgb(t.colors.faint))
-                                .child(by.to_string()),
-                        )
-                        .child(div().text_size(px(16.)).child(n.to_string()))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(rgb(t.colors.faint))
-                                .child("lines"),
-                        ),
-                )
-                .child(
-                    div()
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(rgba(t.colors.hairline))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(n as f32 / total * grow))
-                                .rounded_full()
-                                .bg(rgb(color)),
-                        ),
-                )
-        };
-        let subtitle = match &self.s.pr {
-            Some(d) => format!("#{} · {}", d.pr.number, queue::plain_title(&d.title)),
-            None => format!("{} · {}", self.s.branch, self.s.target),
-        };
-        let went_through = section()
-            .child(label("Your review"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(28.))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(150.))
-                            .flex_none()
-                            .child(components::donut(
-                                150.,
-                                16.,
-                                c.seen_fraction() as f32 * grow,
-                                t.colors.hairline,
-                                t.colors.success,
-                            ))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .text_size(px(34.))
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .child(format!("{}%", c.seen_percent())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(rgb(t.colors.muted))
-                                            .child("seen"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(14.))
-                            .child(row("Approved", "by you", c.good_lines, t.colors.success))
-                            .child(row("Read", "on screen", c.read_lines, t.colors.brand))
-                            .child(row("Not seen", "to go", c.unseen_lines, t.colors.faint)),
-                    ),
-            )
-            // T-116: the reviewer's own numbers.
-            .child({
-                let tile = |value: String, what: &str, color: u32| {
-                    div()
-                        .flex_1()
-                        .min_w(px(110.))
-                        .px(px(14.))
-                        .py(px(10.))
-                        .rounded(px(10.))
-                        .bg(rgba(t.colors.glass_subtle))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(20.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(color))
-                                .child(value),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(rgb(t.colors.faint))
-                                .child(what.to_string()),
-                        )
-                };
-                let notes = self.s.notes.len();
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(tile(
-                        fmt_spent(self.active_time()),
-                        "spent reviewing",
-                        t.colors.ink,
-                    ))
-                    .child(tile(
-                        format!("{} / {}", p.approved, p.total),
-                        "changes approved",
-                        t.colors.success,
-                    ))
-                    .child(tile(
-                        held.to_string(),
-                        if held == 1 {
-                            "comment to send"
-                        } else {
-                            "comments to send"
-                        },
-                        t.colors.brand,
-                    ))
-                    .when(notes > 0, |d| {
-                        d.child(tile(
-                            notes.to_string(),
-                            "agent notes open",
-                            t.colors.note_fg,
-                        ))
-                    })
-            });
+                .text_size(px(16.))
+                .child(format!("{} of {} changes approved", p.approved, p.total))
+                .child(format!("{held} comment{} to send", plural(held)))
+                .when(notes > 0, |d| {
+                    d.child(format!("{notes} agent note{} open", plural(notes)))
+                }),
+        );
         let checks = self.s.pr.as_ref().map(|d| {
             let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
                 None => div()
@@ -9048,7 +8855,7 @@ impl AppView {
                                     div().text_color(rgb(t.colors.deletion)).child(m.clone())
                                 }
                                 None if self.help_capture => {
-                                    div().child("Press the new key · esc cancels")
+                                    div().child("Press the new key, esc cancels")
                                 }
                                 None => div().child("Click a row, or ↵, to change its key"),
                             })

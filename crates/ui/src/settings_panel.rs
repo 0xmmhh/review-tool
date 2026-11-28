@@ -701,9 +701,7 @@ pub fn render(
                             Some(e) => div()
                                 .text_color(rgb(t.colors.deletion))
                                 .child(format!("Could not save: {e}")),
-                            None => div().child(
-                                "Changes apply and save at once. Environment variables still win.",
-                            ),
+                            None => div(),
                         })
                         .child(
                             div()
@@ -711,6 +709,8 @@ pub fn render(
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| open_file(Event::OpenFile, cx))
                                 .flex()
+                                .flex_wrap()
+                                .justify_end()
                                 .gap(px(14.))
                                 .child(components::hint(t, "/", "search"))
                                 .child(components::hint(t, "j k", "pick"))
