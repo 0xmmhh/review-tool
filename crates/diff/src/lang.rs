@@ -22,6 +22,7 @@ pub enum Lang {
     Bash,
     Json,
     Toml,
+    CSharp,
 }
 
 impl Lang {
@@ -42,6 +43,7 @@ impl Lang {
             "sh" | "bash" | "zsh" => Lang::Bash,
             "json" => Lang::Json,
             "toml" => Lang::Toml,
+            "cs" => Lang::CSharp,
             _ => return None,
         })
     }
@@ -58,6 +60,7 @@ impl Lang {
             Lang::Bash => "bash",
             Lang::Json => "json",
             Lang::Toml => "toml",
+            Lang::CSharp => "csharp",
         }
     }
 }
@@ -319,6 +322,7 @@ fn language(lang: Lang) -> tree_sitter::Language {
         Lang::Bash => tree_sitter_bash::LANGUAGE.into(),
         Lang::Json => tree_sitter_json::LANGUAGE.into(),
         Lang::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
+        Lang::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
     }
 }
 
@@ -371,6 +375,7 @@ fn config(lang: Lang) -> Option<&'static HighlightConfiguration> {
     static BASH: ConfigCell = OnceLock::new();
     static JSON: ConfigCell = OnceLock::new();
     static TOML: ConfigCell = OnceLock::new();
+    static CSHARP: ConfigCell = OnceLock::new();
 
     let cell = match lang {
         Lang::Rust => &RUST,
@@ -382,6 +387,7 @@ fn config(lang: Lang) -> Option<&'static HighlightConfiguration> {
         Lang::Bash => &BASH,
         Lang::Json => &JSON,
         Lang::Toml => &TOML,
+        Lang::CSharp => &CSHARP,
     };
     cell.get_or_init(|| build_config(lang)).as_ref()
 }
@@ -401,6 +407,7 @@ fn build_config(lang: Lang) -> Option<HighlightConfiguration> {
         Lang::Bash => tree_sitter_bash::HIGHLIGHT_QUERY.to_owned(),
         Lang::Json => tree_sitter_json::HIGHLIGHTS_QUERY.to_owned(),
         Lang::Toml => tree_sitter_toml_ng::HIGHLIGHTS_QUERY.to_owned(),
+        Lang::CSharp => tree_sitter_c_sharp::HIGHLIGHTS_QUERY.to_owned(),
     };
     let mut config =
         HighlightConfiguration::new(language(lang), lang.name(), &highlights, "", "").ok()?;
@@ -452,6 +459,16 @@ mod tests {
     }
 
     #[test]
+    fn csharp_is_highlighted() {
+        let src = "using System;\n\nnamespace App {\n  public class Foo {\n    // note\n    public int Run(string s) { return 42; }\n  }\n}\n";
+        let file = ParsedFile::parse(Lang::CSharp, src).expect("parses");
+        assert_role(&file, 0, "using", SyntaxRole::Keyword);
+        assert_role(&file, 3, "class", SyntaxRole::Keyword);
+        assert_role(&file, 4, "// note", SyntaxRole::Comment);
+        assert_role(&file, 5, "42", SyntaxRole::Number);
+    }
+
+    #[test]
     fn every_extension_maps_to_its_language() {
         let cases = [
             ("a.rs", Lang::Rust),
@@ -471,6 +488,7 @@ mod tests {
             ("a.zsh", Lang::Bash),
             ("a.json", Lang::Json),
             ("a.toml", Lang::Toml),
+            ("A.CS", Lang::CSharp),
         ];
         for (path, lang) in cases {
             assert_eq!(Lang::from_path(path), Some(lang), "{path}");
@@ -489,6 +507,7 @@ mod tests {
             (Lang::Bash, "bash"),
             (Lang::Json, "json"),
             (Lang::Toml, "toml"),
+            (Lang::CSharp, "csharp"),
         ];
         for (lang, name) in cases {
             assert_eq!(lang.name(), name);
