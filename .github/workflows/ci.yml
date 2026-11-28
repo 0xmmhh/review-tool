@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt + clippy + tests
+    # GPUI is macOS-first; the ui crate needs Metal, so run on a macOS runner.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # The repo's merge gate: fmt --check, clippy -D warnings, cargo test.
+      # Live tests (network / gh auth) are #[ignore]d and stay skipped.
+      - name: Run scripts/check.sh
+        run: ./scripts/check.sh
+
+      - name: Check website asset links
+        run: |
+          cd website
+          missing=0
+          for f in $(grep -o 'assets/[A-Za-z0-9._-]*' index.html | sort -u); do
+            if [ ! -f "$f" ]; then echo "missing: $f"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] && echo "all website assets present"
+
+  bundle:
+    name: release bundle (Review.app)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # Release build + ad-hoc codesign; verifies the app actually bundles.
+      - name: Run scripts/bundle.sh
+        run: ./scripts/bundle.sh
+
+      - name: Upload Review.app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Review.app
+          path: target/Review.app
+          retention-days: 7

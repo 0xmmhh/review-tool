@@ -9,6 +9,7 @@ use gpui::{AssetSource, Result, SharedString};
 /// Every icon the app can draw. `path()` is what `svg().path(..)` loads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    ArrowLeft,
     ArrowRight,
     Bot,
     Check,
@@ -35,6 +36,7 @@ pub enum Icon {
 impl Icon {
     pub fn path(self) -> &'static str {
         match self {
+            Icon::ArrowLeft => "icons/arrow-left.svg",
             Icon::ArrowRight => "icons/arrow-right.svg",
             Icon::Bot => "icons/bot.svg",
             Icon::Check => "icons/check.svg",
@@ -62,6 +64,7 @@ impl Icon {
 
 fn embedded(path: &str) -> Option<&'static [u8]> {
     Some(match path {
+        "icons/arrow-left.svg" => include_bytes!("../assets/icons/arrow-left.svg"),
         "icons/arrow-right.svg" => include_bytes!("../assets/icons/arrow-right.svg"),
         "icons/bot.svg" => include_bytes!("../assets/icons/bot.svg"),
         "icons/check.svg" => include_bytes!("../assets/icons/check.svg"),
@@ -110,6 +113,7 @@ impl AssetSource for Assets {
 
 /// Every icon, in file-name order.
 pub const ALL_ICONS: &[Icon] = &[
+    Icon::ArrowLeft,
     Icon::ArrowRight,
     Icon::Bot,
     Icon::Check,
