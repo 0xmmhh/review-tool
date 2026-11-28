@@ -2983,9 +2983,50 @@ impl AppView {
             return false;
         };
         let sel = panel.sel;
+        let s = crate::settings::get();
+        // The search box takes the letters (T-139).
+        if panel.searching {
+            let m = &k.modifiers;
+            let panel = self.settings.as_mut().expect("checked above");
+            match k.key.as_str() {
+                "escape" => {
+                    panel.query.clear();
+                    panel.searching = false;
+                }
+                "enter" | "down" => panel.searching = false,
+                "backspace" => {
+                    panel.query.pop();
+                }
+                _ => {
+                    if let Some(c) = k.key_char.as_deref()
+                        && !m.platform
+                        && !m.control
+                        && !c.chars().any(char::is_control)
+                    {
+                        panel.query.push_str(c);
+                    }
+                }
+            }
+            panel.keep_selection(&s);
+            self.settings_scroll.scroll_to_item(0);
+            cx.notify();
+            return true;
+        }
         let ev = match (k.key.as_str(), k.modifiers.platform) {
-            ("j" | "down", false) => Event::Select(sel + 1),
-            ("k" | "up", false) => Event::Select(sel.saturating_sub(1)),
+            ("/", false) => {
+                let panel = self.settings.as_mut().expect("checked above");
+                panel.searching = true;
+                cx.notify();
+                return true;
+            }
+            ("escape", _) if !panel.query.is_empty() => {
+                let panel = self.settings.as_mut().expect("checked above");
+                panel.query.clear();
+                cx.notify();
+                return true;
+            }
+            ("j" | "down", false) => Event::Select(panel.step(&s, 1)),
+            ("k" | "up", false) => Event::Select(panel.step(&s, -1)),
             ("h" | "left", false) => Event::Change(sel, -1),
             ("l" | "right", false) => Event::Change(sel, 1),
             ("enter", false) if panel.item().is_text() => Event::Edit(sel),
@@ -3009,7 +3050,12 @@ impl AppView {
         match ev {
             Event::Select(i) => {
                 panel.sel = i.min(crate::settings_panel::ITEMS.len() - 1);
-                self.settings_scroll.scroll_to_item(panel.sel);
+                let pos = panel
+                    .visible(&crate::settings::get())
+                    .iter()
+                    .position(|&v| v == panel.sel)
+                    .unwrap_or(0);
+                self.settings_scroll.scroll_to_item(pos);
             }
             Event::Change(i, d) => {
                 panel.sel = i;

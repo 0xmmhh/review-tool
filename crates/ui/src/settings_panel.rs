@@ -4,6 +4,7 @@
 //! text row (agent command, model, instructions) edits it. The model here is
 //! pure; `view.rs` owns the text field and the keys.
 
+use crate::assets::Icon;
 use crate::components;
 use crate::settings::{self, Settings};
 use agent::style::Strictness;
@@ -189,6 +190,9 @@ pub struct Panel {
     pub editing: Option<Item>,
     /// The last save failed: why.
     pub error: Option<String>,
+    /// What the search box holds, and whether it is taking keys (T-139).
+    pub query: String,
+    pub searching: bool,
 }
 
 impl Panel {
@@ -212,6 +216,44 @@ impl Panel {
             agents,
             editing: None,
             error: None,
+            query: String::new(),
+            searching: false,
+        }
+    }
+
+    /// Whether `item` answers the search: every word of the query is in its
+    /// name, its hint or its value (any case).
+    pub fn matches(&self, s: &Settings, item: Item) -> bool {
+        let hay = format!("{} {} {}", item.label(), item.hint(), value(s, item)).to_lowercase();
+        self.query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|w| hay.contains(w))
+    }
+
+    /// The rows the search leaves, as indices into `ITEMS`.
+    pub fn visible(&self, s: &Settings) -> Vec<usize> {
+        (0..ITEMS.len())
+            .filter(|&i| self.matches(s, ITEMS[i]))
+            .collect()
+    }
+
+    /// The row `d` steps from `sel` among the visible ones (stays put at the ends).
+    pub fn step(&self, s: &Settings, d: i32) -> usize {
+        let vis = self.visible(s);
+        match vis.iter().position(|&i| i == self.sel) {
+            Some(p) => vis[(p as i32 + d).clamp(0, vis.len() as i32 - 1) as usize],
+            None => vis.first().copied().unwrap_or(self.sel),
+        }
+    }
+
+    /// After the query changed: keep `sel` on a row that is still shown.
+    pub fn keep_selection(&mut self, s: &Settings) {
+        let vis = self.visible(s);
+        if !vis.contains(&self.sel)
+            && let Some(&first) = vis.first()
+        {
+            self.sel = first;
         }
     }
 
@@ -445,108 +487,113 @@ pub fn render(
     on: &Handler,
 ) -> gpui::Div {
     let mut field = field;
-    let rows = ITEMS.iter().enumerate().map(|(i, &item)| {
-        let sel = i == panel.sel;
-        let select = on.clone();
-        let editing = panel.editing == Some(item) && field.is_some();
-        let value: gpui::AnyElement = if editing {
-            div()
-                .flex_1()
-                .min_w_0()
-                .children(field.take())
-                .into_any_element()
-        } else if item.is_text() {
-            let mono = !matches!(item, Item::Instructions | Item::DescInstructions);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .min_w_0()
-                .child({
-                    let shown = value(s, item);
-                    div()
-                        .id(("set-value", i))
-                        .when(shown.chars().count() > 36, |d| {
-                            d.tooltip(components::tooltip(t, &shown, None))
-                        })
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .when(mono, |d| {
-                            d.font_family(crate::diffview::mono()).text_size(px(13.))
-                        })
-                        .child(shown)
-                })
-                .when(item == Item::Agent && panel.agents.len() > 1, |d| {
-                    d.child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
-                        .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
-                })
-                .child(arrow(t, ("set-edit", i), "Edit", Event::Edit(i), on))
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
-                .child(
-                    div()
-                        .min_w(px(150.))
-                        .flex()
-                        .justify_center()
-                        .when(item == Item::UiFont, |d| {
-                            d.when_some(s.ui_font.clone(), |d, f| d.font_family(f))
-                        })
-                        .when(item == Item::CodeFont, |d| {
-                            d.font_family(crate::diffview::mono())
-                        })
-                        .child(value(s, item)),
-                )
-                .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
-                .into_any_element()
-        };
-        div()
-            .id(("setting", i))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .px(px(14.))
-            .py(px(7.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(rgba(0))
-            .when(sel, |d| {
-                d.bg(rgba(t.colors.glass_hover))
-                    .border_color(rgba(t.colors.hairline_strong))
-            })
-            .on_click(move |_, _, cx| select(Event::Select(i), cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(px(260.))
-                    .child(div().text_size(px(15.)).child(item.label()))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(t.colors.faint))
-                            .child(item.hint()),
-                    ),
-            )
-            .child(
+    let shown_rows = panel.visible(s);
+    let rows = ITEMS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| shown_rows.contains(i))
+        .map(|(i, &item)| {
+            let sel = i == panel.sel;
+            let select = on.clone();
+            let editing = panel.editing == Some(item) && field.is_some();
+            let value: gpui::AnyElement = if editing {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .children(field.take())
+                    .into_any_element()
+            } else if item.is_text() {
+                let mono = !matches!(item, Item::Instructions | Item::DescInstructions);
+                div()
                     .flex()
-                    .justify_end()
-                    .text_size(px(15.))
-                    .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
-                    .child(value),
-            )
-    });
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .child({
+                        let shown = value(s, item);
+                        div()
+                            .id(("set-value", i))
+                            .when(shown.chars().count() > 36, |d| {
+                                d.tooltip(components::tooltip(t, &shown, None))
+                            })
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .when(mono, |d| {
+                                d.font_family(crate::diffview::mono()).text_size(px(13.))
+                            })
+                            .child(shown)
+                    })
+                    .when(item == Item::Agent && panel.agents.len() > 1, |d| {
+                        d.child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
+                            .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
+                    })
+                    .child(arrow(t, ("set-edit", i), "Edit", Event::Edit(i), on))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(arrow(t, ("set-prev", i), "‹", Event::Change(i, -1), on))
+                    .child(
+                        div()
+                            .min_w(px(150.))
+                            .flex()
+                            .justify_center()
+                            .when(item == Item::UiFont, |d| {
+                                d.when_some(s.ui_font.clone(), |d, f| d.font_family(f))
+                            })
+                            .when(item == Item::CodeFont, |d| {
+                                d.font_family(crate::diffview::mono())
+                            })
+                            .child(value(s, item)),
+                    )
+                    .child(arrow(t, ("set-next", i), "›", Event::Change(i, 1), on))
+                    .into_any_element()
+            };
+            div()
+                .id(("setting", i))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .px(px(14.))
+                .py(px(7.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgba(0))
+                .when(sel, |d| {
+                    d.bg(rgba(t.colors.glass_hover))
+                        .border_color(rgba(t.colors.hairline_strong))
+                })
+                .on_click(move |_, _, cx| select(Event::Select(i), cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(px(260.))
+                        .child(div().text_size(px(15.)).child(item.label()))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(t.colors.faint))
+                                .child(item.hint()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .justify_end()
+                        .text_size(px(15.))
+                        .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
+                        .child(value),
+                )
+        });
     let close = on.clone();
     let open_file = on.clone();
     div()
@@ -592,6 +639,46 @@ pub fn render(
                                 .child(components::hint(t, "esc", "close")),
                         ),
                 )
+                .when(panel.searching || !panel.query.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .h(px(36.))
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(rgba(if panel.searching {
+                                components::with_alpha(t.colors.brand, 0xb0)
+                            } else {
+                                t.colors.hairline_strong
+                            }))
+                            .text_size(px(15.))
+                            .child(components::icon(Icon::Search, 15., t.colors.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(format!(
+                                        "{}{}",
+                                        panel.query,
+                                        if panel.searching { "▏" } else { "" }
+                                    )),
+                            ),
+                    )
+                })
+                .when(shown_rows.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .px(px(14.))
+                            .py(px(24.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(format!("No setting matches “{}”", panel.query)),
+                    )
+                })
                 .child(
                     div()
                         .id("settings-rows")
@@ -625,6 +712,7 @@ pub fn render(
                                 .on_click(move |_, _, cx| open_file(Event::OpenFile, cx))
                                 .flex()
                                 .gap(px(14.))
+                                .child(components::hint(t, "/", "search"))
                                 .child(components::hint(t, "j k", "pick"))
                                 .child(components::hint(t, "h l", "change"))
                                 .child(components::hint(t, "e", "edit the file"))
@@ -643,6 +731,28 @@ mod tests {
             &["Menlo".into(), "JetBrains Mono".into(), "Inter".into()],
             vec![("omp", "omp --mode acp"), ("Codex", "codex-acp")],
         )
+    }
+
+    #[test]
+    fn the_search_finds_rows_by_name_hint_or_value() {
+        let mut p = panel();
+        let s = Settings::defaults();
+        p.query = "mod".into();
+        let names: Vec<_> = p.visible(&s).iter().map(|&i| ITEMS[i]).collect();
+        assert!(names.contains(&Item::Model));
+        assert!(!names.contains(&Item::Palette));
+        // Words are matched apart, in any case, in the value too.
+        p.query = "COLOURS indigo".into();
+        assert_eq!(p.visible(&s).len(), 1);
+        p.query = "zzz".into();
+        assert!(p.visible(&s).is_empty());
+        // Stepping stays among the shown rows.
+        p.query = "font".into();
+        p.keep_selection(&s);
+        let first = p.sel;
+        assert_eq!(ITEMS[first], Item::UiFont);
+        assert_eq!(ITEMS[p.step(&s, 1)], Item::CodeFont);
+        assert_eq!(p.step(&s, -1), first);
     }
 
     #[test]
