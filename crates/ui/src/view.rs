@@ -67,6 +67,21 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
         .child(shown)
 }
 
+/// A step's title for display: the fallback plan's "Review src/a.rs" leads
+/// with the file, not the repeated verb (T-136).
+fn step_title(title: &str) -> String {
+    let plain = queue::plain_title(title);
+    match plain.strip_prefix("Review ") {
+        Some(rest) if rest.contains('/') || rest.contains('.') => rest.to_string(),
+        _ => plain,
+    }
+}
+
+/// The fallback plan's instruction restates its title and says nothing new.
+fn is_fallback_instruction(text: &str) -> bool {
+    text.starts_with("Read the changes in ") && text.ends_with("what the description says.")
+}
+
 /// Text this long can be cut by an ellipsis somewhere: it gets a tooltip
 /// with the whole value (T-126).
 fn can_be_cut(text: &str) -> bool {
@@ -156,6 +171,8 @@ pub struct AppView {
     palette: String,
     s: Session,
     help: bool,
+    /// The last question asked, to ask again after a failure (T-136).
+    last_question: Option<String>,
     /// The keys screen: the selected row, waiting for a new key, a note
     /// (a conflict), and its scroll (T-133).
     help_sel: usize,
@@ -520,7 +537,7 @@ pub const KEY_CONTEXT: &str = "ReviewApp";
 // The Ask panel's buttons (T-073).
 gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk]);
 // The sidebar's "Show more" under a long agent summary (T-124).
-gpui::actions!(sidebar, [ToggleSummaryAct]);
+gpui::actions!(sidebar, [ToggleSummaryAct, RetryAct]);
 gpui::actions!(
     describe,
     [DraftDesc, SaveDesc, DiscardDesc, DescWrite, DescPreview]
@@ -766,6 +783,7 @@ impl AppView {
             s,
             help: false,
             keymap: Keymap::with_overrides(&crate::settings::keys()),
+            last_question: None,
             help_sel: 0,
             help_capture: false,
             help_msg: None,
@@ -1281,6 +1299,10 @@ impl AppView {
         }
         if action == KeyAction::Settings {
             self.open_settings(cx);
+            return cx.notify();
+        }
+        if action == KeyAction::RetryAgent {
+            self.retry_agent(cx);
             return cx.notify();
         }
         if action == KeyAction::DraftDescription {
@@ -1855,6 +1877,7 @@ impl AppView {
             Some(&k) => format!("{} ({label})", self.s.hunks[k].path),
             None => label.clone(),
         };
+        self.last_question = Some(question.clone());
         self.ask_msgs.push(ask::Msg::User {
             anchor: label,
             text: question.clone(),
@@ -3269,6 +3292,34 @@ impl AppView {
         cx.notify();
     }
 
+    /// `⇧R` or the Retry button: run the agent's failed job again, the last
+    /// question first, else the plan (T-136).
+    fn retry_agent(&mut self, cx: &mut Context<Self>) {
+        let failed_answer = matches!(
+            self.ask_msgs.last(),
+            Some(ask::Msg::Agent {
+                error: Some(_),
+                running: false,
+                ..
+            })
+        );
+        if failed_answer && let Some(q) = self.last_question.clone() {
+            let n = self.ask_msgs.len();
+            self.ask_msgs.truncate(n.saturating_sub(2));
+            self.ask_question(q, cx);
+            return;
+        }
+        if self.plan_error.is_some() && self.planning.is_none() {
+            self.s.planned_by_agent = false;
+            if let Some(job) = plan_job(&mut self.s) {
+                self.show_toast("Planning again…".to_string(), cx);
+                self.spawn_planning(job, cx);
+            }
+        } else {
+            self.show_toast("Nothing to retry".to_string(), cx);
+        }
+    }
+
     /// What the start bar says about the plan of `s`.
     fn plan_status(&self, s: &Session) -> String {
         if self.planning.as_ref().is_some_and(|(k, _)| *k == s.key) {
@@ -3285,7 +3336,10 @@ impl AppView {
             );
         }
         match &self.plan_error {
-            Some(_) => format!("Planning failed · {} steps, one per file", s.steps.len()),
+            Some(_) => format!(
+                "The plan failed · using {} steps, one per file",
+                s.steps.len()
+            ),
             None => format!("{} steps, one per file", s.steps.len()),
         }
     }
@@ -4732,7 +4786,7 @@ impl AppView {
                                         .text_color(rgb(t.colors.brand))
                                         .child(format!("{}", i + 1)),
                                 )
-                                .child(st.title.clone())
+                                .child(step_title(&st.title))
                                 .child(
                                     div()
                                         .text_color(rgb(t.colors.faint))
@@ -5263,8 +5317,28 @@ impl AppView {
                                     self.plan_error.is_some() && !session.planned_by_agent,
                                     |bar| {
                                         bar.child(
-                                            caption(t.colors.muted)
+                                            caption(t.colors.deletion)
+                                                .child(components::icon(
+                                                    Icon::X,
+                                                    16.,
+                                                    t.colors.deletion,
+                                                ))
                                                 .child(self.plan_status(session)),
+                                        )
+                                        .child(
+                                            components::button(
+                                                t,
+                                                "retry-plan",
+                                                ButtonKind::Secondary,
+                                                None,
+                                                "Retry",
+                                                Some("R"),
+                                            )
+                                            .on_click(
+                                                |_, w, cx| {
+                                                    w.dispatch_action(Box::new(RetryAct), cx)
+                                                },
+                                            ),
                                         )
                                     },
                                 )
@@ -5904,7 +5978,7 @@ impl AppView {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .text_size(px(16.))
-                                        .child(st.title.clone()),
+                                        .child(step_title(&st.title)),
                                 )
                                 // ◇ N: the agent's notes in this step (C.1 item 7).
                                 .when(notes > 0, |d| {
@@ -5920,7 +5994,7 @@ impl AppView {
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(rgb(t.colors.faint))
+                                .text_color(rgb(t.colors.muted))
                                 .child(format!("{file} · {done}/{total}")),
                         )
                         .child(div().mt(px(6.)).child(components::progress_bar(t, frac))),
@@ -6840,13 +6914,19 @@ impl AppView {
                                 div()
                                     .text_size(px(19.))
                                     .font_weight(gpui::FontWeight::BOLD)
+                                    .line_clamp(2)
+                                    .text_ellipsis()
                                     .opacity(header_in)
-                                    .child(queue::plain_title(&st.title)),
+                                    .child(step_title(&st.title)),
                             )
                             .child(
-                                // Four lines; the whole text on hover (T-126).
+                                // Four lines; the whole text on hover (T-126). The
+                                // fallback plan's sentence says nothing new: hidden.
                                 div()
                                     .id("step-instruction")
+                                    .when(is_fallback_instruction(&st.instruction), |d| {
+                                        d.h_0().overflow_hidden()
+                                    })
                                     .when(st.instruction.chars().count() > 200, |d| {
                                         d.tooltip(components::tooltip(
                                             t,
@@ -6899,7 +6979,7 @@ impl AppView {
                                                 format!("{done} of {total} · all good")
                                             } else {
                                                 // T-119: say what is counted.
-                                                format!("{done} of {total} approved")
+                                                format!("{done} of {total} changes approved")
                                             }),
                                     ),
                             )
@@ -7002,6 +7082,31 @@ impl AppView {
                                     }),
                             ),
                     )
+                    // The keys the diff answers to, as they are bound now (T-136).
+                    .when(self.win_w >= 1100. && self.visual.is_none(), |d| {
+                        let k = |a: KeyAction| self.keymap.label(a);
+                        d.child(
+                            div().absolute().bottom(px(16.)).left(px(16.)).child(
+                                components::glass_bar(t)
+                                    .gap(px(14.))
+                                    .py(px(6.))
+                                    .text_size(px(14.))
+                                    .child(self.hint(
+                                        &format!(
+                                            "{} {}",
+                                            k(KeyAction::MoveDown),
+                                            k(KeyAction::MoveUp)
+                                        ),
+                                        "move",
+                                    ))
+                                    .child(self.hint(&k(KeyAction::Approve), "approve"))
+                                    .child(self.hint(&k(KeyAction::Comment), "comment"))
+                                    .child(self.hint(&k(KeyAction::AskAgent), "ask"))
+                                    .child(self.hint(&k(KeyAction::NextStep), "next step"))
+                                    .child(self.hint(&k(KeyAction::Help), "all keys")),
+                            ),
+                        )
+                    })
                     .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
                         d.child(
                             div().absolute().bottom(px(16.)).right(px(16.)).child(
@@ -8427,9 +8532,34 @@ impl AppView {
                     .when_some(error.clone(), |d, e| {
                         d.child(
                             div()
-                                .text_size(px(14.))
-                                .text_color(rgb(t.colors.deletion))
-                                .child(e),
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .text_color(rgb(t.colors.deletion))
+                                        .child(ask::tidy_error(&e)),
+                                )
+                                // A way out: ask the same question again (T-136).
+                                .child(
+                                    div()
+                                        .id("ask-retry")
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .cursor_pointer()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(t.colors.muted))
+                                        .hover(|d| d.text_color(rgb(t.colors.ink)))
+                                        .on_click(|_, w, cx| {
+                                            w.dispatch_action(Box::new(RetryAct), cx)
+                                        })
+                                        .child("Try again")
+                                        .child(
+                                            self.keycap(&self.keymap.label(KeyAction::RetryAgent)),
+                                        ),
+                                ),
                         )
                     }),
             })
@@ -9087,6 +9217,10 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &RetryAct, _w, cx| {
+                this.retry_agent(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleSummaryAct, _w, cx| {

@@ -99,6 +99,8 @@ pub enum KeyAction {
     NoteDismiss,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
+    /// `⇧R` run the agent's last failed job again: the plan, or the last question (T-136).
+    RetryAgent,
     /// `gs` show the agent's whole summary in the sidebar, or fold it (T-124).
     ToggleSummary,
     /// `←` / `→` the other side of the row in split view (T-117).
@@ -164,6 +166,7 @@ impl KeyAction {
             KeyAction::NoteDismiss => "x",
             KeyAction::DraftDescription => "gd",
             KeyAction::ToggleSummary => "gs",
+            KeyAction::RetryAgent => "R",
             KeyAction::OtherSide => "← →",
             KeyAction::NextThread => "]t",
             KeyAction::PrevThread => "[t",

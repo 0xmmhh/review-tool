@@ -45,6 +45,27 @@ impl Msg {
     }
 }
 
+/// An agent error without its repeats: providers send the same sentence
+/// several times (`…retry later; …retry later;`), and a long raw message
+/// hides what to do. Whole `;`-separated sentences that repeat are kept once,
+/// and the result is cut at 240 characters (T-136).
+pub fn tidy_error(raw: &str) -> String {
+    let mut seen: Vec<String> = Vec::new();
+    for part in raw.split(';') {
+        let p = part.trim();
+        if !p.is_empty() && !seen.iter().any(|s| s == p) {
+            seen.push(p.to_string());
+        }
+    }
+    let joined = seen.join("; ");
+    if joined.chars().count() > 240 {
+        let cut: String = joined.chars().take(239).collect();
+        format!("{cut}…")
+    } else {
+        joined
+    }
+}
+
 /// Fold one streamed update into the answer being written.
 pub fn apply(msg: &mut Msg, update: Update) {
     let Msg::Agent { parts, .. } = msg else {
@@ -138,6 +159,19 @@ pub fn question_prompt(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repeated_error_sentences_are_kept_once() {
+        let raw = "acp failed: provider returned 529 overloaded_error, retry later; ".repeat(5);
+        let t = tidy_error(&raw);
+        assert_eq!(
+            t,
+            "acp failed: provider returned 529 overloaded_error, retry later"
+        );
+        assert_eq!(tidy_error("one; two; one"), "one; two");
+        let long = "x".repeat(400);
+        assert_eq!(tidy_error(&long).chars().count(), 240);
+    }
+
     use super::*;
 
     #[test]
