@@ -56,16 +56,9 @@ fn main() {
             gpui::KeyBinding::new("tab", view::NextTabKey, Some(view::KEY_CONTEXT)),
             gpui::KeyBinding::new("shift-tab", view::PrevTabKey, Some(view::KEY_CONTEXT)),
         ]);
-        // Text fields (the reply composer) in the dark variant, like the app.
-        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-        // gpui-component's Root paints the theme background under the whole
-        // app, which hid the window's blur. Clear it: `chrome` owns the backdrop.
-        let root_bg = &mut gpui_component::Theme::global_mut(cx).tokens.background;
-        root_bg.color = gpui::transparent_black();
-        root_bg.background = gpui::transparent_black().into();
-        // Dark vibrant glass behind the window, as in the videos, whatever the
-        // system appearance is.
-        cx.set_window_appearance(Some(gpui::WindowAppearance::VibrantDark));
+        // Text fields, the window's vibrancy and the toolkit follow the chosen
+        // palette, whatever the system appearance is (T-131).
+        chrome::apply_appearance(settings::theme().appearance, cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         cx.spawn(async move |cx| {
             cx.open_window(

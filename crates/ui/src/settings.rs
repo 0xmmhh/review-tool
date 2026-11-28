@@ -26,6 +26,8 @@ pub struct Settings {
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
     pub ui_font: Option<String>,
+    /// The colour palette's id (`shell::theme::PALETTES`); unset = the default.
+    pub palette: Option<String>,
     /// The diff's monospace font (default Menlo).
     pub code_font: Option<String>,
     /// The diff's text size in px (rows stay 20 px tall).
@@ -63,6 +65,7 @@ impl Settings {
             reduced_motion: None,
             workspace: None,
             ui_font: None,
+            palette: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
             diff_view: Some("unified".into()),
@@ -158,6 +161,24 @@ pub fn glass_tint() -> u8 {
     let from_env = env("REVIEW_GLASS_TINT")
         .and_then(|v| u8::from_str_radix(v.trim_start_matches("0x"), 16).ok());
     resolve(from_env, get().glass_tint, crate::chrome::GLASS_TINT)
+}
+
+/// The id of the chosen palette (`REVIEW_PALETTE` wins over the file).
+pub fn palette_id() -> String {
+    let id = resolve(env("REVIEW_PALETTE"), get().palette, String::new());
+    shell::theme::palette(&id).id.to_string()
+}
+
+/// The palette id in `s` (the default when unset or unknown).
+pub fn palette_id_of(s: &Settings) -> String {
+    shell::theme::palette(s.palette.as_deref().unwrap_or(""))
+        .id
+        .to_string()
+}
+
+/// The theme of the chosen palette.
+pub fn theme() -> shell::Theme {
+    shell::Theme::palette(&palette_id())
 }
 
 pub fn aurora() -> bool {

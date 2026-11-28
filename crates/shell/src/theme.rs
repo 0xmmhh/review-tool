@@ -1,6 +1,6 @@
-//! Theme tokens. The dark palette is graphite glass with one mint accent
-//! (T-112, the user's choice over the videos' violet and blue), Tokyo Night
-//! syntax colors. Light palette and repo tinting are kept from 1git.
+//! Theme tokens. The dark palettes are graphite glass with one accent each
+//! (T-131: the mint is gone; the user picks the palette in Settings), Tokyo
+//! Night syntax colors. Light palette and repo tinting are kept from 1git.
 //!
 //! Colors are `u32`: RGB as `0xRRGGBB`, RGBA as `0xRRGGBBAA`.
 
@@ -46,6 +46,9 @@ pub struct Colors {
     pub panel: u32,
     /// Aurora backdrop stops: top-left, center, bottom-right (RGB).
     pub aurora: [u32; 3],
+    /// The tint laid over the blurred window (RGB; its strength is the
+    /// glass setting): near black on dark palettes, near white on light.
+    pub glass_base: u32,
 }
 
 /// Diff-view colors (unchanged by repo tinting).
@@ -108,8 +111,113 @@ impl Default for Theme {
     }
 }
 
+/// A named colour scheme the user picks in Settings (T-131). Dark ones are
+/// the graphite base with this accent: `accent.0` is the lighter tone (text,
+/// hover), `accent.1` the filled one (buttons, rails). Light ones use one
+/// accent for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub appearance: Appearance,
+    pub accent: (u32, u32),
+}
+
+/// The built-in palettes, the default first.
+pub const PALETTES: &[Palette] = &[
+    Palette {
+        id: "indigo",
+        name: "Indigo",
+        appearance: Appearance::Dark,
+        accent: (0xa5b4fc, 0x818cf8),
+    },
+    Palette {
+        id: "sky",
+        name: "Sky",
+        appearance: Appearance::Dark,
+        accent: (0x7dd3fc, 0x38bdf8),
+    },
+    Palette {
+        id: "violet",
+        name: "Violet",
+        appearance: Appearance::Dark,
+        accent: (0xc4b5fd, 0xa78bfa),
+    },
+    Palette {
+        id: "rose",
+        name: "Rose",
+        appearance: Appearance::Dark,
+        accent: (0xfda4af, 0xfb7185),
+    },
+    Palette {
+        id: "amber",
+        name: "Amber",
+        appearance: Appearance::Dark,
+        accent: (0xfcd34d, 0xf59e0b),
+    },
+    Palette {
+        id: "mono",
+        name: "Mono",
+        appearance: Appearance::Dark,
+        accent: (0xe5e7eb, 0xbfc3ca),
+    },
+    Palette {
+        id: "daylight",
+        name: "Daylight",
+        appearance: Appearance::Light,
+        accent: (0x3a62d6, 0x3a62d6),
+    },
+    Palette {
+        id: "lilac",
+        name: "Lilac",
+        appearance: Appearance::Light,
+        accent: (0x7c3aed, 0x7c3aed),
+    },
+];
+
+/// The palette called `id`, else the default.
+pub fn palette(id: &str) -> &'static Palette {
+    PALETTES.iter().find(|p| p.id == id).unwrap_or(&PALETTES[0])
+}
+
 impl Theme {
+    /// The theme of the palette called `id` (the default for an unknown id).
+    pub fn palette(id: &str) -> Self {
+        let p = palette(id);
+        match p.appearance {
+            Appearance::Dark => {
+                let mut t = Self::dark_base();
+                let (light, mid) = p.accent;
+                let c = &mut t.colors;
+                c.brand = light;
+                c.brand_fg = 0x0b0c0e;
+                c.accent = mid;
+                c.accent_hover = light;
+                c.accent_pressed = mix(mid, 0x000000, 0.2);
+                c.accent_border = mix(mid, c.surface, 0.35);
+                c.aurora = [0x141518, 0x16181b, mix(0x101114, mid, 0.22)];
+                t
+            }
+            Appearance::Light => {
+                let mut t = Self::light();
+                let c = &mut t.colors;
+                let a = p.accent.1;
+                c.brand = a;
+                c.accent = a;
+                c.accent_hover = a;
+                c.accent_pressed = a;
+                c.accent_border = a;
+                t
+            }
+        }
+    }
+
     pub fn dark() -> Self {
+        Self::palette(PALETTES[0].id)
+    }
+
+    /// The graphite base every dark palette starts from.
+    fn dark_base() -> Self {
         Self {
             appearance: Appearance::Dark,
             colors: Colors {
@@ -142,6 +250,7 @@ impl Theme {
                 card: 0x18191cf0,
                 panel: 0x0b0c0e66,
                 aurora: [0x141518, 0x16181b, 0x0d2b29],
+                glass_base: 0x0c0d0f,
             },
             diff: DiffColors {
                 text: 0xd3d7de,
@@ -193,6 +302,7 @@ impl Theme {
                 card: 0xfffffff0,
                 panel: 0xffffffb3,
                 aurora: [0xe9e4f7, 0xe3e8f7, 0xe2f1ec],
+                glass_base: 0xf4f5f7,
             },
             diff: DiffColors {
                 text: 0x1f2328,
@@ -459,9 +569,10 @@ mod tests {
     fn dark_palette_samples() {
         let t = Theme::dark();
         assert_eq!(t.appearance, Appearance::Dark);
-        // Graphite and mint (T-112); the diff rails keep the videos' hues.
+        // Graphite and the default palette's indigo (T-131); the diff rails
+        // keep the videos' hues.
         assert_eq!(t.colors.surface, 0x18191c);
-        assert_eq!(t.colors.brand, 0x5eead4);
+        assert_eq!(t.colors.brand, 0xa5b4fc);
         assert_eq!(t.colors.card, 0x18191cf0);
         assert_eq!(t.colors.frame, 0x111214);
         assert_eq!(t.repo_color, None);
@@ -578,6 +689,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_palette_is_readable() {
+        assert_eq!(PALETTES[0].id, "indigo");
+        let mut ids: Vec<_> = PALETTES.iter().map(|p| p.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), PALETTES.len(), "palette ids are unique");
+        assert!(
+            PALETTES.iter().any(|p| p.appearance == Appearance::Light),
+            "a light palette stays"
+        );
+        for p in PALETTES {
+            let t = Theme::palette(p.id);
+            assert_eq!(t.appearance, p.appearance);
+            let c = &t.colors;
+            let ink = |fg: u32, bg: u32, min: f32, what: &str| {
+                let r = contrast(fg, bg);
+                assert!(r >= min, "{}: {what} {fg:#08x} on {bg:#08x} = {r:.2}", p.id);
+            };
+            for bg in [c.surface, c.sunken, c.code_bg] {
+                ink(c.ink, bg, 7., "ink");
+                ink(c.muted, bg, 4.5, "muted");
+                ink(c.brand, bg, 4.5, "brand");
+                ink(c.success, bg, 3., "success");
+                ink(c.deletion, bg, 3., "deletion");
+            }
+            ink(c.faint, c.surface, 3., "faint");
+            // Text on a filled accent (primary buttons).
+            ink(c.brand_fg, c.accent, 4.5, "brand_fg on accent");
+            // The diff: code text on added / removed lines.
+            for bg in [t.diff.add_bg, t.diff.del_bg, t.diff.hunk_bg] {
+                ink(t.diff.text, bg, 7., "diff text");
+            }
+            for role in ROLES {
+                // Comments are meant to recede (the videos' Tokyo Night).
+                let min = if role == SyntaxRole::Comment { 2.5 } else { 3. };
+                ink(t.syntax(role), t.diff.hunk_bg, min, "syntax");
+            }
+        }
+        assert_eq!(palette("no-such").id, "indigo");
     }
 
     #[test]
