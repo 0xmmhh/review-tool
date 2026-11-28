@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-28 (after T-124). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
+Last updated: 2026-11-28 (after T-125). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up.
 
 ## 1. What we are building
 A native macOS app for reviewing GitHub pull requests, driven by the keyboard. It is a **1:1 replica of two screen recordings** of an existing tool (look, layout, keys, and above all the *motion*).
@@ -180,7 +180,7 @@ Verified end to end on graftui#72: 24 hunks, 9 steps.
        - T-121: live PR updates, `R`, the pointer stays visible;
        - T-122: description formatting, standalone start button;
        - T-123: `break-ui` with worst-case external data (see below), 8 fixes;
-       - T-124: the user's feedback on T-123 (queue scroll, folded cursor, frame fits, sideways scroll `zh zl` / wrap `zw`, tables, sidebar fold, summary `gs`). **Several items still need an on-screen look** (list in `tasks/T-124.md`).
+       - T-124: the user's feedback on T-123 (queue scroll, folded cursor, frame fits, sideways scroll `zh zl` / wrap `zw`, tables, sidebar fold, summary `gs`). T-125 fixed what the first test found (frame blink / empty frame, `gs` link).
 
        **Next, in this order (agreed with the user, 2026-11-28):**
        1. ~~`break-ui`~~ done (T-123). Open decisions in `tasks/T-123.md`: long code lines in unified view (wrap or scroll?), tooltips for truncated text. Not yet tried with worst-case data: agent plan, Ask panel, settings, setup, narrow window.
