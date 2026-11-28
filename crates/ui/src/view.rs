@@ -35,15 +35,6 @@ fn pr_url(pr: &PrRef) -> String {
     )
 }
 
-/// "opened 3d ago", "opened just now".
-fn opened_ago(rel: &str) -> String {
-    if rel == "now" {
-        "just now".into()
-    } else {
-        rel.to_string()
-    }
-}
-
 /// A branch name in a small monospace chip.
 fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
     // Cut in the middle: branches share their start (`dependabot/cargo/…`)
@@ -5153,9 +5144,6 @@ impl AppView {
 
     fn render_pr_description(&self, pr: &PrRef) -> gpui::Div {
         let t = &self.theme;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
         let item = self.queue.item(pr);
         let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
         let title = queue::plain_title(
@@ -5229,12 +5217,20 @@ impl AppView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
+                                            .underline()
+                                            .text_color(rgb(t.colors.ink))
                                             .child(pr.repo.clone()),
                                     )
                                     .child(
                                         div()
                                             .flex_none()
-                                            .text_color(rgb(t.colors.faint))
+                                            .px(px(7.))
+                                            .rounded(px(6.))
+                                            .bg(rgba(t.colors.glass_subtle))
+                                            .border_1()
+                                            .border_color(rgba(t.colors.hairline))
+                                            .text_size(px(13.))
+                                            .text_color(rgb(t.colors.muted))
                                             .child(format!("#{}", pr.number)),
                                     ),
                             )
@@ -5283,12 +5279,6 @@ impl AppView {
                                     .text_color(rgb(t.colors.ink))
                                     .child(author.clone()),
                             )
-                            .when_some(detail.filter(|d| !d.created_at.is_empty()), |row, d| {
-                                row.child(format!(
-                                    "opened {}",
-                                    opened_ago(&queue::relative_time(&d.created_at, now))
-                                ))
-                            })
                             // No "·" separators: one always ended up hanging at
                             // a wrap; groups keep apart by the gap (T-122).
                             .when_some(detail, |row, d| {
@@ -5299,9 +5289,12 @@ impl AppView {
                                         .gap(px(8.))
                                         .min_w_0()
                                         .max_w_full()
-                                        .child(div().text_color(rgb(t.colors.faint)).child("from"))
                                         .child(branch_chip(t, &d.head_ref))
-                                        .child(div().text_color(rgb(t.colors.faint)).child("into"))
+                                        .child(components::icon(
+                                            Icon::ArrowRight,
+                                            14.,
+                                            t.colors.faint,
+                                        ))
                                         .child(branch_chip(t, &d.base_ref)),
                                 )
                             })
@@ -6063,7 +6056,10 @@ impl AppView {
                                             .flex_none()
                                             .text_size(px(14.))
                                             .text_color(rgb(t.colors.note_fg))
-                                            .child(format!("◇ {notes}")),
+                                            .child(format!(
+                                                "{notes} note{}",
+                                                if notes == 1 { "" } else { "s" }
+                                            )),
                                     )
                                 }),
                         )
@@ -6106,12 +6102,7 @@ impl AppView {
                                 .on_click(chrome::back_to_queue),
                         )
                         .child(components::icon(Icon::ChevronLeft, 14., t.colors.faint))
-                        .child("Queue")
-                        .child(
-                            div()
-                                .text_color(rgb(t.colors.muted))
-                                .child(self.nav.queue_count.to_string()),
-                        ),
+                        .child("Queue"),
                     )
                     // T-112: collapse to the rail (⌘B); no key hint.
                     .child(chrome::no_drag(
@@ -6965,10 +6956,9 @@ impl AppView {
                     .w_full()
                     .bg(rgba(t.colors.glass_strong | 0xff))
                     .px(px(16.))
-                    .py(px(12.))
+                    .py(px(8.))
                     .flex()
-                    .justify_between()
-                    .gap_4()
+                    .flex_col()
                     .child(
                         div()
                             .flex()
@@ -6978,14 +6968,83 @@ impl AppView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(t.colors.brand))
-                                    .child(format!(
-                                        "Step {} of {}",
-                                        step + 1,
-                                        self.nav.total_steps
-                                    )),
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_4()
+                                    .h(px(32.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(t.colors.brand))
+                                            .child(format!(
+                                                "Step {} of {}",
+                                                step + 1,
+                                                self.nav.total_steps
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(12.))
+                                            .flex_none()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .children(dots)
+                                    .child(
+                                        div()
+                                            .ml(px(6.))
+                                            .when(all_good, |d| {
+                                                d.relative()
+                                                    .left(px(12. * (1. - good_in)))
+                                                    .opacity(good_in.max(0.3))
+                                            })
+                                            .text_size(px(14.))
+                                            .text_color(rgb(if all_good {
+                                                t.colors.success
+                                            } else {
+                                                t.colors.muted
+                                            }))
+                                            .child(if all_good && step + 1 < self.nav.total_steps {
+                                                "all good".to_string()
+                                            } else if all_good {
+                                                format!("{done} of {total}, all good")
+                                            } else {
+                                                // T-119: say what is counted.
+                                                format!("{done} of {total} changes approved")
+                                            }),
+                                    ),
+                            )
+                            .when(all_good && step + 1 < self.nav.total_steps, |d| {
+                                d.child(
+                                    div()
+                                        .relative()
+                                        .left(px(12. * (1. - next_in)))
+                                        .opacity(next_in)
+                                        .child(
+                                            components::button(
+                                                t,
+                                                "next-step",
+                                                ButtonKind::Primary,
+                                                Some(Icon::ArrowRight),
+                                                "Next step",
+                                                Some(&self.kl(KeyAction::NextStep)),
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.go_step(1);
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        ),
+                                )
+                            }),
+                                    ),
                             )
                             .child(
                                 div()
@@ -7024,66 +7083,6 @@ impl AppView {
                                     // bold, lists (T-132).
                                     .child(self.render_markdown(&markdown::parse(&st.instruction))),
                             ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap(px(8.))
-                            .flex_none()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .children(dots)
-                                    .child(
-                                        div()
-                                            .ml(px(6.))
-                                            .when(all_good, |d| {
-                                                d.relative()
-                                                    .left(px(12. * (1. - good_in)))
-                                                    .opacity(good_in.max(0.3))
-                                            })
-                                            .text_size(px(14.))
-                                            .text_color(rgb(if all_good {
-                                                t.colors.success
-                                            } else {
-                                                t.colors.muted
-                                            }))
-                                            .child(if all_good {
-                                                format!("{done} of {total}, all good")
-                                            } else {
-                                                // T-119: say what is counted.
-                                                format!("{done} of {total} changes approved")
-                                            }),
-                                    ),
-                            )
-                            .when(all_good && step + 1 < self.nav.total_steps, |d| {
-                                d.child(
-                                    div()
-                                        .relative()
-                                        .left(px(12. * (1. - next_in)))
-                                        .opacity(next_in)
-                                        .child(
-                                            components::button(
-                                                t,
-                                                "next-step",
-                                                ButtonKind::Primary,
-                                                Some(Icon::ArrowRight),
-                                                "Next step",
-                                                Some(&self.kl(KeyAction::NextStep)),
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.go_step(1);
-                                                    cx.notify();
-                                                }),
-                                            ),
-                                        ),
-                                )
-                            }),
                     ),
             )
             .child(div().h(px(CARD_GAP)).flex_none())
@@ -7586,18 +7585,7 @@ impl AppView {
                             .text_size(px(19.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Comments"),
-                    )
-                    // T-119: a mint count like the queue's sections; the PR's
-                    // title is already in the sidebar.
-                    .when_some(entries.filter(|e| !e.is_empty()), |d, e| {
-                        d.child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(t.colors.brand))
-                                .child(e.len().to_string()),
-                        )
-                    }),
+                    ),
             )
             .child(
                 div()
