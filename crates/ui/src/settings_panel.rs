@@ -62,10 +62,12 @@ pub enum Item {
     UiFont,
     CodeFont,
     CodeSize,
+    Glass,
+    Backdrop,
     Motion,
 }
 
-pub const ITEMS: [Item; 15] = [
+pub const ITEMS: [Item; 17] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -80,6 +82,8 @@ pub const ITEMS: [Item; 15] = [
     Item::UiFont,
     Item::CodeFont,
     Item::CodeSize,
+    Item::Glass,
+    Item::Backdrop,
     Item::Motion,
 ];
 
@@ -139,6 +143,9 @@ const CODE_FONTS: &[&str] = &[
     "Input Mono",
 ];
 
+/// Glass tint changes in steps of 1/16.
+const TINT_STEP: i32 = 16;
+
 impl Item {
     pub fn label(self) -> &'static str {
         match self {
@@ -156,6 +163,8 @@ impl Item {
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
             Item::CodeSize => "Code size",
+            Item::Glass => "Glass tint",
+            Item::Backdrop => "Backdrop",
             Item::Motion => "Motion",
         }
     }
@@ -178,6 +187,10 @@ impl Item {
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
+            Item::Glass => "How dark the blurred window is",
+            Item::Backdrop => {
+                "Liquid glass, solid VS Code colours, or the videos' painted gradient"
+            }
             Item::Motion => "Reduced replaces movement with short fades",
         }
     }
@@ -345,6 +358,21 @@ impl Panel {
                 s.ui_font = ui.map(str::to_string);
                 true
             }
+            Item::Glass => {
+                let cur = i32::from(s.glass_tint.unwrap_or(crate::chrome::GLASS_TINT));
+                s.glass_tint = Some((cur + d * TINT_STEP).clamp(0, 255) as u8);
+                true
+            }
+            Item::Backdrop => {
+                let order = ["glass", "solid", "aurora"];
+                let cur = order
+                    .iter()
+                    .position(|n| Some(*n) == s.backdrop.as_deref())
+                    .unwrap_or(0) as i32;
+                let next = (cur + d.signum()).rem_euclid(order.len() as i32) as usize;
+                s.backdrop = Some(order[next].into());
+                true
+            }
             Item::Motion => {
                 let order = [None, Some(true), Some(false)];
                 s.reduced_motion = cycle(&order, &s.reduced_motion, d);
@@ -435,6 +463,15 @@ pub fn value(s: &Settings, item: Item) -> String {
                 .find(|c| c.id == id)
                 .map_or(id, |c| c.name.to_string())
         }
+        Item::Glass => format!(
+            "{}%",
+            (f32::from(s.glass_tint.unwrap_or(crate::chrome::GLASS_TINT)) / 2.55).round()
+        ),
+        Item::Backdrop => match s.backdrop.as_deref() {
+            Some("aurora") => "Aurora gradient".into(),
+            Some("solid") => "Solid (VS Code)".into(),
+            _ => "Glass".into(),
+        },
         Item::Motion => match s.reduced_motion {
             None => "Follow macOS".into(),
             Some(true) => "Reduced".into(),
@@ -776,7 +813,7 @@ mod tests {
         p.change(&mut s, Item::Palette, 1);
         assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark", "it wraps");
         p.change(&mut s, Item::Palette, -1);
-        assert_eq!(value(&s, Item::Palette), "Cute Cupcake");
+        assert_eq!(value(&s, Item::Palette), "Rosé Pine Dawn");
     }
 
     #[test]
@@ -808,6 +845,10 @@ mod tests {
         assert_eq!(s.code_size, Some(15));
         p.change(&mut s, Item::Motion, 1);
         assert_eq!(s.reduced_motion, Some(true));
+        p.change(&mut s, Item::Backdrop, 1);
+        assert_eq!(s.backdrop.as_deref(), Some("solid"));
+        p.change(&mut s, Item::Backdrop, 1);
+        assert_eq!(s.backdrop.as_deref(), Some("aurora"));
         assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
         assert_eq!(value(&s, Item::DiffView), "Split");
@@ -825,6 +866,19 @@ mod tests {
         s.code_font = Some("Comic Mono".into());
         p.change(&mut s, Item::CodeFont, -1);
         assert_eq!(s.code_font.as_deref(), Some("JetBrains Mono"));
+    }
+
+    #[test]
+    fn glass_tint_steps_and_clamps() {
+        let p = panel();
+        let mut s = Settings::defaults();
+        s.glass_tint = Some(250);
+        p.change(&mut s, Item::Glass, 1);
+        assert_eq!(s.glass_tint, Some(255));
+        s.glass_tint = Some(8);
+        p.change(&mut s, Item::Glass, -1);
+        assert_eq!(s.glass_tint, Some(0));
+        assert_eq!(value(&s, Item::Glass), "0%");
     }
 
     #[test]
