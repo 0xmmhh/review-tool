@@ -3963,16 +3963,6 @@ impl AppView {
         self.follow = true;
     }
 
-    /// Room above a centred column `width` wide so it clears the window's
-    /// traffic lights when the window is too narrow to keep them beside it.
-    fn lights_inset(&self, width: f32) -> f32 {
-        if (self.win_w - width) / 2. < 90. {
-            34.
-        } else {
-            0.
-        }
-    }
-
     /// esc on the queue filter: everything shows again.
     fn drop_filter(&mut self) {
         self.queue.set_filter("");
@@ -4430,7 +4420,6 @@ impl AppView {
         // Translucent like the rest of the queue (it looked solid at 88%).
         let header = self
             .card()
-            .mt(px(self.lights_inset(806.)))
             .bg(rgba(t.colors.glass_surface))
             .shadow_lg()
             .px(px(20.))
@@ -4593,7 +4582,9 @@ impl AppView {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(4.))
+            // Same top margin as the description sheet, so the column
+            // clears the window buttons and floats evenly (T-146).
+            .pt(px(42.))
             .child(
                 div()
                     .id("queue-scroll")
