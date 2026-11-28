@@ -867,14 +867,18 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                             .text_color(rgb(t.colors.brand))
                             .child(category_label(cat)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(components::keycap(t, "space"))
-                            .child("expand"),
-                    ),
+                    // Only on the row the cursor is on (it was shown on every
+                    // folded row while another change had the focus).
+                    .when(focused > 0.5, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(components::keycap(t, "space"))
+                                .child("expand"),
+                        )
+                    }),
             )
         })
         .when(approved, |d| {

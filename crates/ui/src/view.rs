@@ -22,8 +22,10 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use shell::keymap::{Feed, Key, Keymap, Mode, SEQUENCE_TIMEOUT_MS};
 use shell::theme::scale;
 
-/// Card corner radius in the videos.
-const CARD_RADIUS: f32 = 14.;
+/// Corner radius of cards: round for glass, nearly square for Solid.
+fn card_radius() -> f32 {
+    if crate::settings::solid() { 4. } else { 14. }
+}
 /// A click on a `path:line` link: (path, line).
 type RefHandler = Rc<dyn Fn(String, u32, &mut gpui::App)>;
 
@@ -4352,7 +4354,7 @@ impl AppView {
     /// A glass card as in the videos: dark navy, slightly translucent, hairline border.
     fn card(&self) -> gpui::Div {
         div()
-            .rounded(px(CARD_RADIUS))
+            .rounded(px(card_radius()))
             .bg(rgba(self.theme.colors.card))
             .border_1()
             .border_color(rgba(self.theme.colors.hairline_strong))
@@ -4417,6 +4419,12 @@ impl AppView {
             QueueStatus::Offline => "local review".to_string(),
             _ => format!("{} open pull requests", self.queue.count()),
         };
+        let waiting = self
+            .queue
+            .items
+            .iter()
+            .filter(|it| it.section == QueueSection::WaitingForYou)
+            .count();
         // Translucent like the rest of the queue (it looked solid at 88%).
         let header = self
             .card()
@@ -4461,21 +4469,43 @@ impl AppView {
                             }),
                     ),
             )
-            // T-116: the spinner while GitHub answers (settings and refresh
-            // live in the bottom bar now).
-            .when(self.refreshing.is_some() && !self.quiet_refresh, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(14.))
-                        .text_color(rgb(t.colors.muted))
-                        .opacity(shimmer(Instant::now()))
-                        .child(components::icon(Icon::RefreshCw, 15., t.colors.muted))
-                        .child("Refreshing…"),
-                )
-            });
+            // The right side balances the title: the spinner while GitHub
+            // answers (T-116), then what is waiting for you, or the filter key.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .when(self.refreshing.is_some() && !self.quiet_refresh, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(14.))
+                                .text_color(rgb(t.colors.muted))
+                                .opacity(shimmer(Instant::now()))
+                                .child(components::icon(Icon::RefreshCw, 15., t.colors.muted))
+                                .child("Refreshing…"),
+                        )
+                    })
+                    .when(waiting > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(12.))
+                                .py(px(5.))
+                                .rounded_full()
+                                .bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
+                                .text_color(rgb(t.colors.brand))
+                                .text_size(px(14.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(format!("{waiting} waiting for you")),
+                        )
+                    })
+                    .when(waiting == 0, |d| {
+                        d.child(self.hint(&self.kl(KeyAction::Filter), "filter"))
+                    }),
+            );
         let rows = self.queue.rows().into_iter().map(|row| match &row {
             QueueRow::Section { section, count } => div()
                 .flex()
@@ -4626,7 +4656,7 @@ impl AppView {
                                 .mt(px(12.))
                                 .px(px(8.))
                                 .pb(px(8.))
-                                .rounded(px(CARD_RADIUS))
+                                .rounded(px(card_radius()))
                                 .bg(rgba(t.colors.glass_surface))
                                 .border_1()
                                 .border_color(rgba(t.colors.hairline_strong))
@@ -6882,11 +6912,11 @@ impl AppView {
         let dots = self.step_hunks().iter().enumerate().map(|(i, &k)| {
             let approved = self.approved.contains(&self.s.hunks[k].id);
             let cur = i == self.hunk_cur;
-            // M4: the elongated pill slides to the newly focused dot.
+            // M4: the focused dot grows, the previous one shrinks back.
             let wide = match focus_p {
-                Some((_, p)) if cur => motion::lerp(6., 18., p),
-                Some((prev, p)) if i == prev => motion::lerp(18., 6., p),
-                _ if cur => 18.,
+                Some((_, p)) if cur => motion::lerp(6., 9., p),
+                Some((prev, p)) if i == prev => motion::lerp(9., 6., p),
+                _ if cur => 9.,
                 _ => 6.,
             };
             // M6: a newly approved dot turns green (cross-fade).
@@ -6901,7 +6931,7 @@ impl AppView {
                 (t.colors.faint << 8) | 0x80
             };
             div()
-                .h(px(6.))
+                .h(px(wide))
                 .w(px(wide))
                 .rounded_full()
                 .bg(rgba(diffview::mix_rgba(
@@ -8283,7 +8313,7 @@ impl AppView {
                                         .bottom(px(12.))
                                         .left_0()
                                         .right(px(12.))
-                                        .rounded(px(CARD_RADIUS))
+                                        .rounded(px(card_radius()))
                                         .bg(rgb(self.theme.colors.surface)),
                                 )
                                 .child(self.render_ask()),
@@ -8351,7 +8381,7 @@ impl AppView {
                 .w(b.size.width)
                 .h(b.size.height)
                 .overflow_hidden()
-                .rounded(px(motion::lerp(22., CARD_RADIUS, p)))
+                .rounded(px(motion::lerp(22., card_radius(), p)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_strong))

@@ -240,6 +240,39 @@ impl Theme {
         }
     }
 
+    /// The "Solid" look: opaque VS Code (Dark+/Light+) greys instead of
+    /// glass. The palette keeps its accent and syntax colours.
+    pub fn solid(mut self) -> Self {
+        let dark = self.appearance == Appearance::Dark;
+        let c = &mut self.colors;
+        // (editor, side bar, raised, hover, selected, border)
+        let (editor, side, raised, hover, selected, border) = if dark {
+            (0x1e1e1e, 0x252526, 0x2d2d30, 0x2a2d2e, 0x37373d, 0x3c3c3c)
+        } else {
+            (0xffffff, 0xf3f3f3, 0xececec, 0xe8e8e8, 0xe4e6f1, 0xd4d4d4)
+        };
+        let opaque = |v: u32| (v << 8) | 0xff;
+        c.surface = side;
+        c.sunken = editor;
+        c.sunken2 = raised;
+        c.code_bg = editor;
+        c.frame = editor;
+        c.glass_base = editor;
+        c.hairline = opaque(border);
+        c.hairline_strong = opaque(border);
+        c.glass_subtle = opaque(hover);
+        c.glass_surface = opaque(side);
+        c.glass_hover = opaque(selected);
+        c.glass_strong = opaque(side);
+        c.glass_border = opaque(border);
+        c.tooltip_bg = opaque(raised);
+        c.card = opaque(side);
+        c.panel = opaque(side);
+        self.diff.hunk_bg = editor;
+        self.diff.border = border;
+        self
+    }
+
     pub fn dark() -> Self {
         Self::palette(PALETTES[0].id)
     }
