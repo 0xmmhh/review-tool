@@ -179,6 +179,8 @@ pub struct AppView {
     last_tab: Option<Tab>,
     /// Whether the full sidebar showed last frame (T-124).
     last_side: Option<bool>,
+    /// Whether an overlay (settings, setup, keys) showed last frame (T-127).
+    last_overlay: bool,
     /// The agent summary shown whole, not in four lines (T-124).
     summary_open: bool,
     tab_spots: [crate::transitions::Spot; 3],
@@ -587,6 +589,8 @@ struct Fx {
     tab_change: Option<(Tab, Instant)>,
     /// The sidebar folding into the rail or opening again (T-124).
     side_slide: Option<Instant>,
+    /// Settings, setup or the key sheet opening (T-127).
+    overlay_in: Option<Instant>,
     verdict_in: Option<Instant>,
     /// M9: when each tool line of the Ask log first appeared.
     tool_in: RefCell<HashMap<String, Instant>>,
@@ -660,6 +664,7 @@ impl Fx {
         done(&mut self.visual_in, motion::dur::MICRO);
         done(&mut self.verdict_in, DONUT_IN);
         done(&mut self.side_slide, motion::dur::LAYOUT);
+        done(&mut self.overlay_in, motion::dur::CONTENT);
         if self
             .tab_change
             .is_some_and(|(_, s)| !live(s, motion::dur::CONTENT))
@@ -715,6 +720,7 @@ impl Fx {
             || self.verdict_in.is_some()
             || self.tab_change.is_some()
             || self.side_slide.is_some()
+            || self.overlay_in.is_some()
             || self.ask_dock.is_some()
             || !self.approved_at.is_empty()
             || !self.bar_from.is_empty()
@@ -762,6 +768,7 @@ impl AppView {
             ws_spot: Default::default(),
             last_tab: None,
             last_side: None,
+            last_overlay: false,
             summary_open: false,
             tab_spots: Default::default(),
             tabs_spot: Default::default(),
@@ -3340,6 +3347,30 @@ impl AppView {
         };
         row.origin.y += self.queue_scroll.offset().y;
         keep_in_view(&self.queue_scroll, row);
+    }
+
+    /// An overlay as it opens (T-127): fades in over 250 ms while rising
+    /// 8 px (`--duration-fast`, `--distance-base`). Nothing once it is open.
+    fn overlay_in(&self, overlay: gpui::Div) -> gpui::Div {
+        match self.fx.overlay_in {
+            Some(start) => {
+                let p = eased(start, motion::dur::CONTENT, Instant::now());
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .opacity(p)
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(8. * (1. - p)))
+                            .size_full()
+                            .child(overlay),
+                    )
+            }
+            None => overlay,
+        }
     }
 
     /// The local working-tree review, wherever it currently is.
@@ -6814,8 +6845,20 @@ impl AppView {
         } else {
             (Icon::Check, t.colors.success, TOAST)
         };
-        (now.saturating_duration_since(*at) < up).then(|| {
+        let since = now.saturating_duration_since(*at);
+        // In: 140 ms rise and fade. Out: the last 150 ms fade (T-127).
+        let enter = eased(*at, motion::dur::MICRO, now);
+        let left = up.saturating_sub(since);
+        let exit = if motion::reduced_motion() {
+            1.
+        } else {
+            (left.as_secs_f32() / 0.15).min(1.)
+        };
+        (since < up).then(|| {
             bar()
+                .relative()
+                .top(px(6. * (1. - enter)))
+                .opacity(enter * exit)
                 .max_w(px(720.))
                 .child(components::icon(icon, 15., color))
                 .child(
@@ -7850,8 +7893,18 @@ impl AppView {
             Tab::Verdict => self.render_verdict(),
         };
         // M12: the new tab's column fades in.
+        // It starts at 40 % and 8 px low, not from nothing: Tab is pressed
+        // often, and a blank column between two tabs read as a blink (T-127).
         let main = match self.fx.tab_change {
-            Some((_, start)) => main.opacity(eased(start, motion::dur::CONTENT, Instant::now())),
+            Some((_, start)) => {
+                let p = eased(start, motion::dur::CONTENT, Instant::now());
+                div()
+                    .relative()
+                    .top(px(8. * (1. - p)))
+                    .opacity(0.4 + 0.6 * p)
+                    .size_full()
+                    .child(main)
+            }
             None => main,
         };
         div()
@@ -8298,6 +8351,16 @@ impl AppView {
                 self.smooth.to(&self.scroll, target, now);
             }
         }
+        // A toast fades in and out: keep frames coming for both ends (T-127).
+        if let Some((_, at)) = self.toast.as_ref() {
+            let up = if self.toast_error { TOAST_ERROR } else { TOAST };
+            let since = now.saturating_duration_since(*at);
+            if since < motion::dur::MICRO + Duration::from_millis(30)
+                || (since < up && up - since < Duration::from_millis(200))
+            {
+                window.request_animation_frame();
+            }
+        }
         let scrolling = self.smooth.tick(&self.scroll, now);
         // M9: the "Thinking…" pulse keeps frames coming while the agent works.
         let moving = scrolling || self.fx.active(now) || (self.ask_open && self.ask_running());
@@ -8543,6 +8606,14 @@ impl Render for AppView {
             }
             self.last_tab = shown;
         }
+        // T-127: an overlay opening fades and rises in; closing stays instant
+        // (a close should get out of the way).
+        let overlay = self.help || self.setup.is_some() || self.settings.is_some();
+        if overlay && !self.last_overlay {
+            self.fx.overlay_in = Some(now);
+            window.request_animation_frame();
+        }
+        self.last_overlay = overlay;
         // T-124: the sidebar folds into the rail (and back) over a moment.
         let side =
             matches!(self.nav.screen, Screen::Workspace { .. }).then(|| self.sidebar_shown());
@@ -8727,13 +8798,13 @@ impl Render for AppView {
             .child(chrome::chrome(t, body.into_any_element()))
             .child(crate::transitions::probe(&self.root_spot))
             .children(hero)
-            .when(self.help, |d| d.child(self.render_help()))
+            .when(self.help, |d| d.child(self.overlay_in(self.render_help())))
             .when_some(self.setup.as_ref(), |d, st| {
-                d.child(crate::setup::render(
+                d.child(self.overlay_in(crate::setup::render(
                     t,
                     st,
                     self.setup_handler.as_ref().expect("set in new"),
-                ))
+                )))
             })
             .when_some(self.settings.as_ref(), |d, panel| {
                 let field = self
@@ -8741,14 +8812,14 @@ impl Render for AppView {
                     .as_ref()
                     .filter(|_| self.composing == Some(Field::Agent))
                     .map(|f| Textarea::new(f).into_any_element());
-                d.child(crate::settings_panel::render(
+                d.child(self.overlay_in(crate::settings_panel::render(
                     t,
                     panel,
                     &crate::settings::get(),
                     field,
                     &self.settings_scroll,
                     self.settings_handler.as_ref().expect("set in new"),
-                ))
+                )))
             })
     }
 }
