@@ -1574,6 +1574,13 @@ impl AppView {
             return None;
         }
         let round = self.round.as_ref().filter(|r| r.pr == *pr);
+        // You went through everything pushed since your review: the old
+        // verdict card steps aside for the form, to give a new one (T-144).
+        if round
+            .is_some_and(|r| !r.new.is_empty() && r.new.iter().all(|id| self.approved.contains(id)))
+        {
+            return None;
+        }
         let local = self.submitted.as_ref().filter(|x| x.pr == *pr);
         match (local, round) {
             (Some(x), r) => Some(Submitted {
@@ -1807,6 +1814,9 @@ impl AppView {
         let Some(st) = self.s.steps.get(i) else {
             return 0;
         };
+        if !crate::settings::ai_notes() {
+            return 0;
+        }
         self.s
             .notes
             .iter()
@@ -2216,6 +2226,9 @@ impl AppView {
 
     /// Every agent note in review order: (note, step, hunk in the step, line).
     fn notes_in_order(&self) -> Vec<(usize, usize, usize, usize)> {
+        if !crate::settings::ai_notes() {
+            return Vec::new();
+        }
         let mut v: Vec<_> = (self.s.notes.iter().enumerate())
             .filter_map(|(i, n)| {
                 let (k, line) = self.s.note_pos(n)?;
@@ -6458,36 +6471,19 @@ impl AppView {
             .text_size(px(15.));
         match &self.s.pr {
             Some(d) => {
-                let (state, color) = pr_state(t, Some(d));
                 let excerpt = markdown::excerpt(&d.body);
                 [
-                    meta.child(
-                        div()
-                            .font_family(diffview::mono())
-                            .text_color(rgb(t.colors.faint))
-                            .child(format!("#{}", d.pr.number)),
-                    )
-                    .child(pill(t, state, color))
-                    // T-110: how hard the agent is told to look.
-                    .map(|d| match self.s.importance() {
-                        agent::style::Importance::Normal => d,
+                    // The number, state and author are on the description
+                    // page; only the importance mark stays (T-144).
+                    meta.map(|d| match self.s.importance() {
+                        agent::style::Importance::Normal => d.hidden(),
                         agent::style::Importance::Important => {
                             d.child(pill(t, "Important", t.colors.note_fg))
                         }
                         agent::style::Importance::Critical => {
                             d.child(pill(t, "Critical", t.colors.deletion))
                         }
-                    })
-                    .child(self.user_avatar(&d.author, 18.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(rgb(t.colors.muted))
-                            .child(d.author.clone()),
-                    ),
+                    }),
                     title(queue::plain_title(&d.title)),
                     card(if let Some(summary) = self.sidebar_summary() {
                         summary
@@ -6593,7 +6589,13 @@ impl AppView {
                 );
             }
         }
-        for (idx, n) in self.s.notes.iter().enumerate() {
+        for (idx, n) in self
+            .s
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|_| crate::settings::ai_notes())
+        {
             if let Some((k, line)) = self.s.note_pos(n)
                 && let Some(&i) = local.get(&k)
             {
@@ -7865,7 +7867,11 @@ impl AppView {
             Some(d) => format!("#{} - {}", d.pr.number, queue::plain_title(&d.title)),
             None => format!("{} - {}", self.s.branch, self.s.target),
         };
-        let notes = self.s.notes.len();
+        let notes = if crate::settings::ai_notes() {
+            self.s.notes.len()
+        } else {
+            0
+        };
         let went_through = section().child(label("Your review")).child(
             div()
                 .flex()
@@ -7878,20 +7884,17 @@ impl AppView {
                     d.child(format!("{notes} agent note{} open", plural(notes)))
                 }),
         );
-        let checks = self.s.pr.as_ref().map(|d| {
+        // No card while loading or when the repo has no CI at all (T-144).
+        let checks = self.s.pr.as_ref().and_then(|d| {
             let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
-                None => div()
-                    .text_color(rgb(t.colors.faint))
-                    .child("Loading CI checks…"),
+                None => return None,
                 Some((_, Err(err))) => div()
                     .text_color(rgb(t.colors.deletion))
                     .child(format!("Could not load the checks: {err}")),
-                Some((_, Ok(runs))) if runs.is_empty() => div()
-                    .text_color(rgb(t.colors.faint))
-                    .child("No CI checks on this commit."),
+                Some((_, Ok(runs))) if runs.is_empty() => return None,
                 Some((_, Ok(runs))) => self.render_checks(runs),
             };
-            section().child(body)
+            Some(section().child(body))
         });
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
         let verdict_label = match held {

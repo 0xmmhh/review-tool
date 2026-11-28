@@ -38,6 +38,8 @@ pub struct Settings {
     pub diff_view: Option<String>,
     /// Wrap long lines instead of scrolling them sideways (T-124).
     pub diff_wrap: Option<bool>,
+    /// Show the agent's notes in the diff (default on, T-144).
+    pub ai_notes: Option<bool>,
     /// How strict the agent reviews: gentle, balanced, strict, critical
     /// (T-110). A PR marked important or critical raises it.
     pub strictness: Option<String>,
@@ -73,6 +75,7 @@ impl Settings {
             code_size: Some(CODE_SIZE),
             diff_view: Some("unified".into()),
             diff_wrap: Some(false),
+            ai_notes: Some(true),
             strictness: Some("balanced".into()),
             answer_style: Some("concise".into()),
             instructions: None,
@@ -309,6 +312,11 @@ pub fn installed_agents() -> Vec<(&'static str, &'static str)> {
 /// Long lines wrap instead of scrolling sideways (T-124).
 pub fn wrap_lines() -> bool {
     get().diff_wrap == Some(true)
+}
+
+/// The agent's notes show in the diff (T-144).
+pub fn ai_notes() -> bool {
+    get().ai_notes != Some(false)
 }
 
 /// Old and new side by side instead of one column.
