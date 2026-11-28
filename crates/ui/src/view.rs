@@ -43,14 +43,20 @@ fn opened_ago(rel: &str) -> String {
 
 /// A branch name in a small monospace chip.
 fn branch_chip(t: &Theme, name: &str) -> gpui::Div {
+    // Cut in the middle: branches share their start (`dependabot/cargo/…`)
+    // and differ at the end (T-123).
+    let shown = queue::middle(name, 40);
     div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
         .px(px(7.))
         .rounded(px(6.))
         .bg(rgba(t.colors.glass_hover))
         .font_family(diffview::mono())
         .text_size(px(13.))
         .text_color(rgb(t.colors.muted))
-        .child(name.to_string())
+        .child(shown)
 }
 
 /// M9: the "Thinking…" pulse, 0.45…1 over a 1.2 s loop.
@@ -903,6 +909,24 @@ impl AppView {
         // (dev; useful where real keystrokes can't be synthesised).
         if let Ok(keys) = std::env::var("REVIEW_KEYS") {
             me.replay_keys(&keys, cx);
+        }
+        // REVIEW_KEYS_LATE="jjj" replays keys 9 s after launch, once GitHub's
+        // data is in (dev; with REVIEW_WORST screenshots).
+        if let Ok(keys) = std::env::var("REVIEW_KEYS_LATE") {
+            let keys = keys.replace("\\n", "\n").replace("\\e", "\u{1b}");
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(9)).await;
+                for k in keys.chars() {
+                    let _ = this.update(cx, |view, cx| {
+                        view.replay_keys(&k.to_string(), cx);
+                        cx.notify();
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(60))
+                        .await;
+                }
+            })
+            .detach();
         }
         me
     }
@@ -2426,6 +2450,11 @@ impl AppView {
             return;
         };
         // Dev: a long made-up conversation instead of GitHub's (T-115).
+        if crate::worst::enabled() {
+            self.conversation = Some((pr, crate::worst::conversation()));
+            self.conversation_error = None;
+            return;
+        }
         if let Some(n) = std::env::var("REVIEW_MOCK_COMMENTS")
             .ok()
             .and_then(|n| n.parse().ok())
@@ -3246,9 +3275,15 @@ impl AppView {
             self.start_prepare(d, cx);
         }
         let fetch_pr = pr.clone();
-        let fetch = cx
-            .background_executor()
-            .spawn(async move { GithubRest::new(SystemRunner).pr_detail(&fetch_pr) });
+        let fetch = cx.background_executor().spawn(async move {
+            GithubRest::new(SystemRunner).pr_detail(&fetch_pr).map(|d| {
+                if crate::worst::enabled() {
+                    crate::worst::detail(d)
+                } else {
+                    d
+                }
+            })
+        });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
             let _ = this.update(cx, |view, cx| {
@@ -3258,8 +3293,10 @@ impl AppView {
                 }
                 match result {
                     Ok(detail) => {
-                        let _ = JsonCache::new(JsonCache::default_dir())
-                            .save(&detail_key(&pr), &detail);
+                        if !crate::worst::enabled() {
+                            let _ = JsonCache::new(JsonCache::default_dir())
+                                .save(&detail_key(&pr), &detail);
+                        }
                         // A newer head than the cached detail: prepare again.
                         let stale = view
                             .detail
@@ -3324,9 +3361,15 @@ impl AppView {
         if let QueueStatus::Failed(_) = self.queue.status {
             self.queue.status = QueueStatus::Loading;
         }
-        let fetch = cx
-            .background_executor()
-            .spawn(async move { GithubRest::new(SystemRunner).queue() });
+        let fetch = cx.background_executor().spawn(async move {
+            GithubRest::new(SystemRunner).queue().map(|items| {
+                if crate::worst::enabled() {
+                    crate::worst::queue(items)
+                } else {
+                    items
+                }
+            })
+        });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
             // Long enough to be seen, even when GitHub is quick.
@@ -3340,7 +3383,10 @@ impl AppView {
                 view.refreshing = None;
                 match result {
                     Ok(items) => {
-                        let _ = JsonCache::new(JsonCache::default_dir()).save(QUEUE_KEY, &items);
+                        if !crate::worst::enabled() {
+                            let _ =
+                                JsonCache::new(JsonCache::default_dir()).save(QUEUE_KEY, &items);
+                        }
                         let n = items.len();
                         view.queue.set_items(items);
                         view.queue.status = QueueStatus::Fresh;
@@ -4023,16 +4069,19 @@ impl AppView {
                     self.queue.is_selected(&row),
                     components::avatar(t, &l.repo_name, 30., t.colors.brand),
                     l.branch.clone(),
-                    if l.hunks.is_empty() {
-                        "no changes to review".to_string()
-                    } else {
-                        format!(
-                            "{} · {} changes in {} files",
-                            l.repo_name,
-                            l.hunks.len(),
-                            l.steps.len()
-                        )
-                    },
+                    (
+                        if l.hunks.is_empty() {
+                            "no changes to review".to_string()
+                        } else {
+                            format!(
+                                "{} · {} changes in {} files",
+                                l.repo_name,
+                                l.hunks.len(),
+                                l.steps.len()
+                            )
+                        },
+                        String::new(),
+                    ),
                     l.target.clone(),
                     false,
                 )
@@ -4042,17 +4091,17 @@ impl AppView {
                 let comments = match it.comments {
                     0 => String::new(),
                     1 => " · 1 comment".to_string(),
-                    n => format!(" · {n} comments"),
+                    n => format!(" · {} comments", queue::count(n.into())),
                 };
                 self.queue_row(
                     gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
                     self.queue.is_selected(&row),
                     // The author's GitHub picture.
                     self.user_avatar(&it.author, 30.),
-                    it.title.clone(),
-                    format!(
-                        "{}/{} #{} · {}{}",
-                        it.pr.owner, it.pr.repo, it.pr.number, it.author, comments
+                    queue::plain_title(&it.title),
+                    (
+                        format!("{}/{}", it.pr.owner, it.pr.repo),
+                        format!(" #{} · {}{}", it.pr.number, it.author, comments),
                     ),
                     queue::relative_time(&it.updated_at, now),
                     it.is_draft,
@@ -4172,7 +4221,7 @@ impl AppView {
         selected: bool,
         avatar: gpui::Div,
         title: String,
-        meta: String,
+        meta: (String, String),
         right: String,
         draft: bool,
     ) -> gpui::Div {
@@ -4213,6 +4262,7 @@ impl AppView {
                                 .when(draft, |d| {
                                     d.child(
                                         div()
+                                            .flex_none()
                                             .px(px(7.))
                                             .rounded(px(6.))
                                             .bg(rgba(t.colors.glass_hover))
@@ -4222,14 +4272,29 @@ impl AppView {
                                     )
                                 }),
                         )
+                        // The repository gives way; the number, author and
+                        // comment count stay (T-123).
                         .child(
                             div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
+                                .flex()
                                 .text_size(px(14.))
                                 .text_color(rgb(t.colors.muted))
-                                .child(meta),
+                                .whitespace_nowrap()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(meta.0),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .max_w(relative(0.75))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(meta.1),
+                                ),
                         ),
                 )
                 .child(
@@ -4580,10 +4645,12 @@ impl AppView {
             .map_or(0, |d| d.as_secs() as i64);
         let item = self.queue.item(pr);
         let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
-        let title = detail
-            .map(|d| d.title.clone())
-            .or_else(|| item.map(|it| it.title.clone()))
-            .unwrap_or_else(|| pr.key());
+        let title = queue::plain_title(
+            &detail
+                .map(|d| d.title.clone())
+                .or_else(|| item.map(|it| it.title.clone()))
+                .unwrap_or_else(|| pr.key()),
+        );
         let author = detail
             .map(|d| d.author.clone())
             .or_else(|| item.map(|it| it.author.clone()))
@@ -4706,6 +4773,8 @@ impl AppView {
                                         .flex()
                                         .items_center()
                                         .gap(px(8.))
+                                        .min_w_0()
+                                        .max_w_full()
                                         .child(branch_chip(t, &d.head_ref))
                                         .child(div().text_color(rgb(t.colors.faint)).child("→"))
                                         .child(branch_chip(t, &d.base_ref)),
@@ -4718,19 +4787,15 @@ impl AppView {
                                         .flex()
                                         .gap(px(6.))
                                         .whitespace_nowrap()
-                                        .child(
-                                            div()
-                                                .text_color(rgb(t.colors.success))
-                                                .child(format!("+{}", d.additions)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(rgb(t.colors.deletion))
-                                                .child(format!("−{}", d.deletions)),
-                                        )
+                                        .child(div().text_color(rgb(t.colors.success)).child(
+                                            format!("+{}", queue::count(d.additions.into())),
+                                        ))
+                                        .child(div().text_color(rgb(t.colors.deletion)).child(
+                                            format!("−{}", queue::count(d.deletions.into())),
+                                        ))
                                         .child(format!(
                                             "in {} file{}",
-                                            d.changed_files,
+                                            queue::count(d.changed_files.into()),
                                             if d.changed_files == 1 { "" } else { "s" }
                                         )),
                                 )
@@ -5304,7 +5369,7 @@ impl AppView {
                     d.child(
                         div()
                             .text_color(rgb(t.colors.muted))
-                            .child(comments.to_string()),
+                            .child(queue::count(comments.into())),
                     )
                 })
         });
@@ -5598,7 +5663,12 @@ impl AppView {
                                     // worktree path on disk (T-119).
                                     .child(match &self.s.pr {
                                         Some(d) => {
-                                            format!("{}/{} · {}", d.pr.owner, d.pr.repo, d.head_ref)
+                                            format!(
+                                                "{}/{} · {}",
+                                                d.pr.owner,
+                                                d.pr.repo,
+                                                queue::middle(&d.head_ref, 48)
+                                            )
                                         }
                                         None => format!("From {}", home_relative(&self.s.repo)),
                                     }),
@@ -5742,6 +5812,10 @@ impl AppView {
                 .text_size(px(20.))
                 .line_height(px(25.))
                 .font_weight(gpui::FontWeight::BOLD)
+                // A 256-character title would push the step list off the
+                // sidebar (T-123); the description page shows it whole.
+                .line_clamp(4)
+                .text_ellipsis()
                 .child(text)
         };
         let card = |summary: gpui::Div| {
@@ -5808,7 +5882,7 @@ impl AppView {
                             .text_color(rgb(t.colors.muted))
                             .child(d.author.clone()),
                     ),
-                    title(d.title.clone()),
+                    title(queue::plain_title(&d.title)),
                     card(if let Some(summary) = self.sidebar_summary() {
                         summary
                     } else if excerpt.is_empty() {
@@ -6576,9 +6650,10 @@ impl AppView {
                 line,
                 entries,
             } => {
+                // Paths differ at both ends: cut in the middle (T-123).
                 let place = match line {
-                    Some(l) => format!("{path}:{l}"),
-                    None => path.to_string(),
+                    Some(l) => format!("{}:{l}", queue::middle(path, 64)),
+                    None => queue::middle(path, 64),
                 };
                 row()
                     .child(marker(dot(Icon::MessageSquare, t.colors.brand)))
@@ -7064,7 +7139,7 @@ impl AppView {
                 )
         };
         let subtitle = match &self.s.pr {
-            Some(d) => format!("#{} · {}", d.pr.number, d.title),
+            Some(d) => format!("#{} · {}", d.pr.number, queue::plain_title(&d.title)),
             None => format!("{} · {}", self.s.branch, self.s.target),
         };
         let went_through = section()

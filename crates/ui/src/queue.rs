@@ -289,8 +289,69 @@ pub fn repo_color(repo: &str) -> u32 {
     PALETTE[h as usize % PALETTE.len()]
 }
 
+/// `12345` as `12,345`: counts are never shown as a raw digit run.
+pub fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `s` cut in the middle to at most `max` characters (`dependabot/ca…refresh`),
+/// for text that differs at both ends: branches, paths, repository names.
+pub fn middle(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max || max < 3 {
+        return s.to_string();
+    }
+    let keep = max - 1;
+    let head = keep.div_ceil(2);
+    let tail = keep - head;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+/// A PR title for places that draw plain text: GitHub shows `code` spans
+/// in titles, here the backticks would only show up as noise.
+pub fn plain_title(title: &str) -> String {
+    title.replace('`', "")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counts_get_thousands_separators() {
+        assert_eq!(count(0), "0");
+        assert_eq!(count(999), "999");
+        assert_eq!(count(1_000), "1,000");
+        assert_eq!(count(12_345), "12,345");
+        assert_eq!(count(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn middle_keeps_both_ends() {
+        assert_eq!(middle("short", 10), "short");
+        let m = middle("dependabot/cargo/crates/fff-nvim/lockfile-refresh", 20);
+        assert_eq!(m.chars().count(), 20);
+        assert!(m.starts_with("dependabot"));
+        assert!(m.ends_with("refresh"));
+        assert!(m.contains('…'));
+        // Multi-byte text is cut on characters, never inside one.
+        assert_eq!(middle("修正修正修正修正修正", 5).chars().count(), 5);
+    }
+
+    #[test]
+    fn plain_title_drops_backticks() {
+        assert_eq!(plain_title("use `LazyLock` here"), "use LazyLock here");
+    }
+
     use super::*;
 
     fn item(n: u64, section: QueueSection) -> QueueItem {
