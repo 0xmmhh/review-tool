@@ -47,6 +47,18 @@ gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 
+/// Characters that fit a unified row in a diff column `width` px wide
+/// (T-124). Monospace advance is ~0.6 em.
+pub fn unified_cols(width: f32) -> usize {
+    // Two gutters, the bar, the marker, the gaps and the padding.
+    let text = width - 2. * GUTTER_W - 3. - 10. - 4. * 8. - 12.;
+    let char_w = f32::from(code_px()) * 0.6;
+    if width <= 0. || text <= char_w {
+        return 0;
+    }
+    (text / char_w).floor() as usize
+}
+
 /// Characters that fit one side of a split row in a diff column `width`
 /// px wide (T-117): the half, less gutter, bar, marker, gaps and padding.
 /// Monospace advance is ~0.6 em.
@@ -108,6 +120,8 @@ pub struct Ctx<'a> {
     pub on_note: Option<NoteHandler>,
     /// M10: how far the composer has opened (0…1); lines below move down.
     pub composer_open: f32,
+    /// The unified view's sideways scroll, px (T-124).
+    pub hscroll: f32,
     /// A text field has the keys: the note keys (⇧M, x) don't work then.
     pub typing: bool,
 }
@@ -252,11 +266,12 @@ fn line_row(t: &Theme, cx: &Ctx, row: &Row) -> gpui::Div {
         line,
         body,
         reveal,
+        wrap,
     } = row
     else {
         return div();
     };
-    line_cell(t, cx, *hunk, line, *body, *reveal, Gutter::Both, 1)
+    line_cell(t, cx, *hunk, line, *body, *reveal, Gutter::Both, *wrap)
 }
 
 /// Split view (T-106): the old side and the new side next to each other;
@@ -438,7 +453,14 @@ fn line_cell(
                 .when(wrap <= 1, |d| d.whitespace_nowrap())
                 .text_color(rgb(t.diff.text))
                 .opacity(opacity)
-                .child(StyledText::new(text).with_highlights(highlights)),
+                .child(
+                    div()
+                        .relative()
+                        .when(cx.hscroll > 0.5 && gutter == Gutter::Both, |d| {
+                            d.left(px(-cx.hscroll))
+                        })
+                        .child(StyledText::new(text).with_highlights(highlights)),
+                ),
         )
 }
 
@@ -714,13 +736,38 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
     let category = only
         .filter(|s| s.collapsed && !s.approved)
         .and_then(|s| s.category);
+    // T-124: a folded row (approved, low risk) has no code to carry the
+    // cursor, so the row itself takes a mint outline and tint while focused.
+    let row_focus = if collapsed { focused } else { 0. };
     div()
+        .relative()
         .h(px(HEADER_H))
         .flex_none()
         .flex()
         .items_center()
         .gap_2()
         .px_3()
+        .when(row_focus > 0.01, |d| {
+            d.bg(rgba(mix_rgba(
+                0,
+                components::with_alpha(t.colors.accent_border, 0x26),
+                row_focus,
+            )))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgba(mix_rgba(
+                        0,
+                        components::with_alpha(t.colors.accent_border, 0xff),
+                        row_focus,
+                    ))),
+            )
+        })
         .when(approved && collapsed, |d| {
             d.child(components::icon(Icon::CircleCheck, 16., t.colors.success))
         })
@@ -826,6 +873,18 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
 /// with a hairline; the frame's fixed header stands in for the first's.
 /// `window` is the part of the card's rows (px below its header) to build;
 /// the rest is kept as empty space of the same height (T-092).
+/// The height `file_card` draws for `card`: its header plus the body, which a
+/// folded or collapsing hunk shrinks (T-124).
+pub fn card_height(card: &CardModel, hunks: &[HunkState]) -> f32 {
+    let only = (card.hunks.len() == 1).then(|| &hunks[card.hunks[0]]);
+    let body = match only {
+        Some(s) if s.collapsed && s.body.is_none() => 0.,
+        Some(HunkState { body: Some(f), .. }) => card.body_height() * f,
+        _ => card.body_height(),
+    };
+    card.header_h() + body
+}
+
 pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> gpui::Div {
     let shell = div()
         .flex()
