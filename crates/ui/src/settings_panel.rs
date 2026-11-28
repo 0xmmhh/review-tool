@@ -558,13 +558,16 @@ pub fn render(
         .items_center()
         .justify_center()
         .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
+        // Clicks do not reach the screen behind the panel (T-132).
+        .occlude()
         .child(
             div()
                 .w(px(760.))
                 .rounded(px(14.))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
-                .bg(rgba(t.colors.glass_strong))
+                // Solid, so what lies behind never shows through (T-132).
+                .bg(rgb(t.colors.surface))
                 .shadow_lg()
                 .p(px(20.))
                 .flex()
@@ -622,10 +625,10 @@ pub fn render(
                                 .on_click(move |_, _, cx| open_file(Event::OpenFile, cx))
                                 .flex()
                                 .gap(px(14.))
-                                .child(components::hint(t, "J K", "pick"))
-                                .child(components::hint(t, "H L", "change"))
-                                .child(components::hint(t, "E", "edit the file"))
-                                .child(components::hint(t, "W", "setup")),
+                                .child(components::hint(t, "j k", "pick"))
+                                .child(components::hint(t, "h l", "change"))
+                                .child(components::hint(t, "e", "edit the file"))
+                                .child(components::hint(t, "w", "setup")),
                         ),
                 ),
         )

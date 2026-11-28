@@ -769,9 +769,6 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .when(approved && collapsed, |d| {
             d.child(components::icon(Icon::CircleCheck, 16., t.colors.success))
         })
-        .when(category.is_some(), |d| {
-            d.child(div().text_color(rgb(t.colors.muted)).child("⌄"))
-        })
         .child(
             div()
                 .px_1p5()
@@ -839,17 +836,34 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(14.))
                     .text_xs()
                     .text_color(rgb(t.colors.muted))
-                    .child(category_label(cat))
-                    .child(components::keycap(t, "space"))
-                    .child("expand"),
+                    // The category is a label of its own; the key hint is a
+                    // separate group, so "space" does not read as part of it
+                    // (T-132).
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgba(t.colors.hairline_strong))
+                            .child(category_label(cat)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(components::keycap(t, "space"))
+                            .child("expand"),
+                    ),
             )
         })
         .when(approved, |d| {
             d.child(div().text_color(rgb(t.colors.success)).child("Approved"))
-                .child(action(t, Icon::Undo2, t.colors.muted, "U", focused, false))
+                .child(action(t, Icon::Undo2, t.colors.muted, "u", focused, false))
         })
         .when(!approved, |d| {
             d.when(!collapsed, |d| {
@@ -857,12 +871,12 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     t,
                     Icon::MessageSquare,
                     t.colors.muted,
-                    "M",
+                    "m",
                     focused,
                     false,
                 ))
             })
-            .child(action(t, Icon::Check, t.colors.success, "L", focused, true))
+            .child(action(t, Icon::Check, t.colors.success, "l", focused, true))
         })
 }
 

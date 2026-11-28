@@ -479,7 +479,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             "setup-recheck",
                             ButtonKind::Ghost,
                             "Check again",
-                            "R",
+                            "r",
                             Event::Recheck,
                             on,
                         ))
