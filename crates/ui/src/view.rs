@@ -4494,7 +4494,7 @@ impl AppView {
                             div()
                                 .px(px(12.))
                                 .py(px(5.))
-                                .rounded_full()
+                                .rounded(px(crate::settings::pill()))
                                 .bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
                                 .text_color(rgb(t.colors.brand))
                                 .text_size(px(14.))
@@ -4525,7 +4525,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(crate::settings::pill()))
                         // "Waiting for you" is the one that asks for action: its
                         // count carries the accent (T-135).
                         .when(*section == Some(QueueSection::WaitingForYou), |d| {
@@ -4931,7 +4931,7 @@ impl AppView {
                                 )
                                 .h(px(40.))
                                 .px(px(18.))
-                                .rounded_full()
+                                .rounded(px(crate::settings::pill()))
                                 .text_size(px(16.))
                                 .shadow_lg(),
                             ),
@@ -5380,7 +5380,7 @@ impl AppView {
                                 .gap(px(8.))
                                 .h(px(40.))
                                 .px(px(16.))
-                                .rounded_full()
+                                .rounded(px(crate::settings::pill()))
                                 .bg(rgba(t.colors.glass_strong))
                                 .border_1()
                                 .border_color(rgba(t.colors.glass_border))
@@ -5399,7 +5399,7 @@ impl AppView {
                             )
                             .h(px(40.))
                             .px(px(18.))
-                            .rounded_full()
+                            .rounded(px(crate::settings::pill()))
                             .text_size(px(16.))
                             .shadow_lg()
                         };
@@ -8958,7 +8958,7 @@ fn pill(t: &Theme, label: &'static str, color: u32) -> gpui::Div {
         .items_center()
         .gap(px(6.))
         .px(px(8.))
-        .rounded_full()
+        .rounded(px(crate::settings::pill()))
         .border_1()
         .border_color(rgba(t.colors.hairline_strong))
         .text_color(rgb(t.colors.muted))

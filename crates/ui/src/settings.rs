@@ -194,8 +194,15 @@ pub fn palette_id_of(s: &Settings) -> String {
 
 /// The theme of the chosen palette.
 pub fn theme() -> shell::Theme {
-    let t = shell::Theme::palette(&palette_id());
-    if solid() { t.solid() } else { t }
+    let id = palette_id();
+    let t = shell::Theme::palette(&id);
+    // A theme ported 1:1 already is solid; the generic Solid greys would
+    // overwrite its colours.
+    if solid() && !shell::themes::is_exact(&id) {
+        t.solid()
+    } else {
+        t
+    }
 }
 
 fn backdrop_name() -> String {
@@ -206,12 +213,18 @@ fn backdrop_name() -> String {
 }
 
 pub fn aurora() -> bool {
-    backdrop_name() == "aurora"
+    backdrop_name() == "aurora" && !shell::themes::is_exact(&palette_id())
 }
 
 /// Opaque VS Code colours and square corners instead of liquid glass.
 pub fn solid() -> bool {
-    backdrop_name() == "solid"
+    backdrop_name() == "solid" || shell::themes::is_exact(&palette_id())
+}
+
+/// The radius of a pill (a label, badge or bar that is fully round in
+/// Glass): a few px in Solid. Circles keep `rounded_full`.
+pub fn pill() -> f32 {
+    if solid() { 4. } else { 999. }
 }
 
 /// A corner radius: as given for glass, nearly square for Solid.

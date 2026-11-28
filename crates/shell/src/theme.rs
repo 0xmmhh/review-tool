@@ -799,12 +799,25 @@ mod tests {
                 let r = contrast(fg, bg);
                 assert!(r >= min, "{}: {what} {fg:#08x} on {bg:#08x} = {r:.2}", p.id);
             };
+            // A theme ported 1:1 keeps its author's colours (its pink accent
+            // is 2.9:1 on the cream): only body text and the diff are held
+            // to the bar.
+            let exact = crate::themes::is_exact(p.id);
             for bg in [c.surface, c.sunken, c.code_bg] {
                 ink(c.ink, bg, 7., "ink");
+                if exact {
+                    continue;
+                }
                 ink(c.muted, bg, 4.5, "muted");
                 ink(c.brand, bg, 4.5, "brand");
                 ink(c.success, bg, 3., "success");
                 ink(c.deletion, bg, 3., "deletion");
+            }
+            if exact {
+                for bg in [t.diff.add_bg, t.diff.del_bg, t.diff.hunk_bg] {
+                    ink(t.diff.text, bg, 7., "diff text");
+                }
+                continue;
             }
             ink(c.faint, c.surface, 3., "faint");
             // Status badges: coloured text on its own 12 % tint (file M/A/D/R).

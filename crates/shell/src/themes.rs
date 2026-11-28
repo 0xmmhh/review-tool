@@ -125,6 +125,10 @@ pub const THEMES: &[ThemeDef] = &[
         ok 0x40a02b, bad 0xd20f39, warn 0xdf8e1d,
         syn [0x8c8fa1, 0x8839ef, 0x40a02b, 0xfe640b, 0xdf8e1d, 0x1e66f5, 0x179299, 0xd20f39, 0xdf8e1d, 0x179299, 0x4c4f69, 0xd20f39],
         code Some(JB), ui None),
+    def!("cute-cupcake", "Cute Cupcake", Light, bg 0xf4f1c6, fg 0x3a3618, accent 0xe55aae,
+        ok 0x1e8a52, bad 0xc03a4e, warn 0x9a7020,
+        syn [0x7e7a52, 0x7a33b0, 0x8a6a00, 0x117a4d, 0x0c8480, 0x1f6fb8, 0x0c8480, 0xb83a8e, 0x1a8242, 0xb83a8e, 0x3a3618, 0xc03a4e],
+        code None, ui None),
     def!("github-light", "GitHub Light", Light, bg 0xffffff, fg 0x1f2328, accent 0x0969da,
         ok 0x1a7f37, bad 0xcf222e, warn 0x9a6700,
         syn [0x6e7781, 0xcf222e, 0x0a3069, 0x0550ae, 0x953800, 0x8250df, 0x0550ae, 0x116329, 0x0550ae, 0xcf222e, 0x1f2328, 0x82071e],
@@ -159,8 +163,82 @@ fn rgba(rgb: u32, alpha: u32) -> u32 {
     (rgb << 8) | alpha
 }
 
+/// Themes carried over 1:1 from an editor theme: opaque colours exactly as
+/// the original sets them (no contrast nudging, no glass), shown with the
+/// Solid look whatever the Background setting says.
+pub fn is_exact(id: &str) -> bool {
+    id == "cute-cupcake"
+}
+
+/// "Cute Cupcake" by jenna-studio (MIT), from its `cute-cupcake` VS Code
+/// theme: buttercream editor, periwinkle side bar, pink buttons.
+fn cute_cupcake(d: &ThemeDef) -> Theme {
+    let rgba_ff = |c: u32| (c << 8) | 0xff;
+    let (editor, side, panel, line_hl, selection) =
+        (0xf4f1c6, 0xdadcf6, 0xece7bc, 0xeae6a4, 0xe3b6e3);
+    let (side_border, group_border, widget, focus) = (0xc4c7ee, 0xc0a4d4, 0xfbfae6, 0xc088c0);
+    let (button, ink, muted, faint) = (0xe55aae, 0x3a3618, 0x5a5882, 0x7e7a52);
+    let (ok, bad, warn) = (0x1e8a52, 0xc03a4e, 0x9a7020);
+    let colors = Colors {
+        brand: button,
+        brand_fg: 0xffffff,
+        ink,
+        muted,
+        faint,
+        surface: editor,
+        sunken: panel,
+        sunken2: line_hl,
+        code_bg: editor,
+        hairline: rgba_ff(side_border),
+        hairline_strong: rgba_ff(group_border),
+        glass_subtle: rgba_ff(line_hl),
+        glass_surface: rgba_ff(editor),
+        glass_hover: rgba_ff(selection),
+        glass_strong: rgba_ff(editor),
+        glass_border: rgba_ff(group_border),
+        accent: button,
+        accent_hover: mix(button, 0x000000, 0.1),
+        accent_pressed: mix(button, 0x000000, 0.2),
+        accent_border: focus,
+        success: ok,
+        deletion: bad,
+        note_fg: warn,
+        note_bg: mix(editor, warn, 0.18),
+        tooltip_bg: rgba_ff(widget),
+        frame: panel,
+        card: rgba_ff(editor),
+        panel: rgba_ff(side),
+        aurora: [editor, editor, editor],
+        glass_base: panel,
+    };
+    let diff = DiffColors {
+        text: ink,
+        muted,
+        faint: 0xb6ae6c,
+        border: side_border,
+        add_bg: mix(editor, ok, 0.16),
+        del_bg: mix(editor, bad, 0.16),
+        add_word_bg: mix(editor, ok, 0.32),
+        del_word_bg: mix(editor, bad, 0.32),
+        // The editor's own gutter colours for added and deleted lines.
+        add_rail: 0x6fa86f,
+        del_rail: 0xc86a6a,
+        hunk_bg: editor,
+    };
+    Theme {
+        appearance: d.appearance,
+        colors,
+        diff,
+        repo_color: None,
+        syn: Some(d.syn),
+    }
+}
+
 /// The whole UI theme of `d`.
 pub fn build(d: &ThemeDef) -> Theme {
+    if d.id == "cute-cupcake" {
+        return cute_cupcake(d);
+    }
     let dark = d.appearance == Appearance::Dark;
     let (black, white) = (0x000000, 0xffffff);
     let toward = if dark { white } else { black };
