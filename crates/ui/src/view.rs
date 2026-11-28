@@ -5980,9 +5980,9 @@ impl AppView {
                         .when(!self.summary_open, |d| d.line_clamp(4).text_ellipsis())
                         .child(self.s.summary.clone()),
                 )
-                // Roughly four sidebar lines: past that, the rest is behind
+                // About four sidebar lines (the narrowest sidebar fits ~100 characters): past that, the rest is behind
                 // a click or `gs` (T-124).
-                .when(self.s.summary.chars().count() > 150, |d| {
+                .when(self.s.summary.chars().count() > 100, |d| {
                     d.child(
                         div()
                             .id("summary-toggle")
@@ -6360,7 +6360,9 @@ impl AppView {
             (0., 0.)
         };
         // Not laid out yet: assume a tall window.
-        let view_h = if view_h > 0. { view_h } else { 2000. };
+        // A frame that fitted its short content reports a small viewport: rows
+        // must still be drawn for the frame that grows back (T-125).
+        let view_h = view_h.max(1600.);
         let margin = view_h;
         let mut model_top = 0.;
         let windows: Vec<std::ops::Range<f32>> = cards
@@ -6517,7 +6519,9 @@ impl AppView {
         // small hunk) gets a frame of its own height, not an empty window.
         // The last frame's viewport says whether the code fits.
         let viewport_h = f32::from(self.scroll.bounds().size.height);
-        let fit = leaving.is_none() && viewport_h > 0. && content_h + 8. < viewport_h;
+        // Once fitted the viewport equals the content, so `<=` is stable (a
+        // strict test flipped every frame and made the frame blink).
+        let fit = leaving.is_none() && viewport_h > 0. && content_h <= viewport_h + 1.;
         // T-120: one fixed frame under the step header. Its top row names
         // the file at the top of the view; only the code below it scrolls,
         // so nothing shows through the frame's rounded corners.

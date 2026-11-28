@@ -364,6 +364,9 @@ impl Session {
             .collect();
         self.notes = plan.notes.clone();
         self.summary = plan.summary.clone();
+        if crate::worst::enabled() {
+            self.summary = crate::worst::summary();
+        }
         self.planned_by_agent = by_agent;
     }
 
