@@ -147,6 +147,19 @@ fn body() -> String {
     )
 }
 
+/// A long agent summary, to try the sidebar card and `gs`.
+pub fn summary() -> String {
+    [
+        "Adds retry with exponential backoff to Client.get for 5xx and 429 responses, ",
+        "with configurable retries and an injectable fetch. The change touches the public ",
+        "ClientOptions interface and the error path: a thrown error now keeps the final ",
+        "status and the request path. Risk is moderate: the doubling delay is capped at ",
+        "30 s, but nothing limits the total wait, so a caller with many retries can block ",
+        "for minutes. Tests cover the retryable statuses, not the cap.",
+    ]
+    .concat()
+}
+
 /// A conversation of hostile-but-real comments, one per shape.
 pub fn conversation() -> Vec<Entry> {
     let long = "This is a very long review comment that goes on and on because the reviewer wrote a whole essay about the eviction order, the lock contention, the benchmark numbers and why the old code did it differently. ".repeat(40);
