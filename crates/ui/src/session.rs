@@ -52,9 +52,8 @@ pub struct Session {
     seen: RefCell<Option<HashSet<(String, u32)>>>,
     /// Per hunk, the nearest other hunks of its file (computed once).
     neighbors: Vec<Neighbors>,
-    /// `context` per hunk and `scope` per line, computed once (T-092).
+    /// `context` per hunk, computed once (T-092).
     contexts: RefCell<HashMap<usize, Option<HunkContext>>>,
-    scopes: RefCell<HashMap<(String, u32), String>>,
     /// The PR's importance, read from the store once (T-110).
     importance: std::cell::Cell<Option<agent::style::Importance>>,
 }
@@ -240,7 +239,6 @@ impl Session {
         let mut s = Self {
             neighbors: neighbors(&hunks),
             contexts: Default::default(),
-            scopes: Default::default(),
             importance: Default::default(),
             repo,
             repo_name,
@@ -619,34 +617,6 @@ impl Session {
         self.neighbors[i]
     }
 
-    /// Signature of the innermost scope around `line` (1-based), trimmed.
-    /// Uses tree-sitter when the language is supported, else a text heuristic.
-    pub fn scope(&self, path: &str, line: u32) -> String {
-        let key = (path.to_string(), line);
-        if let Some(s) = self.scopes.borrow().get(&key) {
-            return s.clone();
-        }
-        let s = self.scope_uncached(path, line);
-        self.scopes.borrow_mut().insert(key, s.clone());
-        s
-    }
-
-    fn scope_uncached(&self, path: &str, line: u32) -> String {
-        if let Some(file) = self.parsed(path) {
-            return diff::enclosing_scope(&file, line)
-                .map(|s| s.signature)
-                .unwrap_or_default();
-        }
-        let file = self.file(path);
-        let upto = (line as usize).saturating_sub(1).min(file.len());
-        file[..upto]
-            .iter()
-            .rev()
-            .find(|l| is_scope_header(l))
-            .map(|l| l.trim().to_string())
-            .unwrap_or_default()
-    }
-
     /// Hunks that touch nothing but imports/blank lines are "Low risk" (collapsed by default).
     /// The category a hunk is folded under: the agent's, or for the
     /// fallback plan "Low risk" when it only touches imports.
@@ -755,30 +725,6 @@ pub fn app_support_dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Support/review"))
 }
 
-fn is_scope_header(l: &str) -> bool {
-    let t = l.trim_start();
-    let indent = l.len() - t.len();
-    let t = t
-        .strip_prefix("pub ")
-        .or_else(|| t.strip_prefix("pub(crate) "))
-        .unwrap_or(t);
-    let t = t.strip_prefix("async ").unwrap_or(t);
-    indent <= 4
-        && [
-            "fn ",
-            "impl",
-            "mod ",
-            "struct ",
-            "enum ",
-            "trait ",
-            "def ",
-            "class ",
-            "function ",
-        ]
-        .iter()
-        .any(|p| t.starts_with(p))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,7 +810,6 @@ mod tests {
         assert_eq!(s.hunks.len(), 2);
         assert_eq!(s.steps.len(), 2);
         assert_eq!(s.steps[0].hunks, vec![0]);
-        assert_eq!(s.scope("a.rs", 5), "fn bar() {");
     }
 
     #[test]

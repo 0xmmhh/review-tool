@@ -37,7 +37,7 @@ impl Tab {
             // T-112: the user's names (the videos say Changes /
             // Conversation / Verdict).
             Tab::Changes => "Code",
-            Tab::Conversation => "Comments",
+            Tab::Conversation => "Conversation",
             Tab::Verdict => "Submit",
         }
     }

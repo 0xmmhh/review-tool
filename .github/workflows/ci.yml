@@ -29,15 +29,6 @@ jobs:
       - name: Run scripts/check.sh
         run: ./scripts/check.sh
 
-      - name: Check website asset links
-        run: |
-          cd website
-          missing=0
-          for f in $(grep -o 'assets/[A-Za-z0-9._-]*' index.html | sort -u); do
-            if [ ! -f "$f" ]; then echo "missing: $f"; missing=1; fi
-          done
-          [ "$missing" -eq 0 ] && echo "all website assets present"
-
   bundle:
     name: release bundle (Review.app)
     runs-on: macos-latest

@@ -61,6 +61,7 @@ pub enum Item {
     Palette,
     UiFont,
     CodeFont,
+    UiSize,
     CodeSize,
     Glass,
     Backdrop,
@@ -68,7 +69,7 @@ pub enum Item {
     KeyMotion,
 }
 
-pub const ITEMS: [Item; 18] = [
+pub const ITEMS: [Item; 19] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -82,6 +83,7 @@ pub const ITEMS: [Item; 18] = [
     Item::Palette,
     Item::UiFont,
     Item::CodeFont,
+    Item::UiSize,
     Item::CodeSize,
     Item::Glass,
     Item::Backdrop,
@@ -158,16 +160,17 @@ impl Item {
             Item::Instructions => "Extra instructions",
             Item::DescStyle => "Drafted descriptions",
             Item::DescInstructions => "Extra instructions for descriptions",
-            Item::DiffView => "Code view",
+            Item::DiffView => "Diff view",
             Item::DiffWrap => "Long lines",
             Item::AiNotes => "Agent notes",
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
+            Item::UiSize => "Interface size",
             Item::CodeSize => "Code size",
-            Item::Glass => "Glass darkness",
+            Item::Glass => "Glass tint",
             Item::Backdrop => "Window style",
-            Item::Motion => "Animations",
+            Item::Motion => "Motion",
             Item::KeyMotion => "Animate key presses",
         }
     }
@@ -183,16 +186,17 @@ impl Item {
             Item::DescInstructions => {
                 "Only for descriptions, e.g. \"Use our template: Why / What / Risk\""
             }
-            Item::DiffView => "One column, or old and new side by side (S)",
+            Item::DiffView => "Unified (one column) or split (old and new side by side), S",
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
             Item::UiFont => "Everything except code",
             Item::CodeFont => "Diff, code blocks, branch names",
-            Item::CodeSize => "Rows stay 20 px tall",
+            Item::UiSize => "Text size of everything except code",
+            Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
             Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
-            Item::Motion => "Minimal replaces movement with short fades",
+            Item::Motion => "Reduced replaces movement with short fades",
             Item::KeyMotion => {
                 "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
             }
@@ -342,6 +346,11 @@ impl Panel {
                 s.code_font = Some(cycle(&self.code_fonts, &cur, d));
                 true
             }
+            Item::UiSize => {
+                let cur = s.ui_size.unwrap_or(settings::UI_SIZE);
+                s.ui_size = Some(cycle(&settings::UI_SIZES, &cur, d));
+                true
+            }
             Item::CodeSize => {
                 let cur = s.code_size.unwrap_or(settings::CODE_SIZE);
                 s.code_size = Some(cycle(&settings::CODE_SIZES, &cur, d));
@@ -446,8 +455,8 @@ pub fn value(s: &Settings, item: Item) -> String {
             .filter(|i| !i.trim().is_empty())
             .unwrap_or_else(|| "None".into()),
         Item::DiffView => match s.diff_view.as_deref() {
-            Some("split") => "Side by side".into(),
-            _ => "One column".into(),
+            Some("split") => "Split".into(),
+            _ => "Unified".into(),
         },
         Item::DiffWrap => if s.diff_wrap == Some(true) {
             "Wrap"
@@ -463,6 +472,7 @@ pub fn value(s: &Settings, item: Item) -> String {
         .into(),
         Item::UiFont => s.ui_font.clone().unwrap_or_else(|| "System".into()),
         Item::CodeFont => s.code_font.clone().unwrap_or(settings::CODE_FONT.into()),
+        Item::UiSize => format!("{} px", s.ui_size.unwrap_or(settings::UI_SIZE)),
         Item::CodeSize => format!("{} px", s.code_size.unwrap_or(settings::CODE_SIZE)),
         Item::Palette => {
             let id = settings::palette_id_of(s);
@@ -487,7 +497,7 @@ pub fn value(s: &Settings, item: Item) -> String {
         }),
         Item::Motion => match s.reduced_motion {
             None => "Follow system".into(),
-            Some(true) => "Minimal".into(),
+            Some(true) => "Reduced".into(),
             Some(false) => "Full".into(),
         },
     }
@@ -503,6 +513,8 @@ pub enum Event {
     OpenFile,
     /// The first-run checklist (T-111).
     Setup,
+    /// Start typing in the search box (`/`).
+    Search,
     Close,
 }
 
@@ -532,6 +544,25 @@ fn arrow(
 
 /// The panel: a card of rows over a dimmed screen. `field` is the text
 /// field of the row being edited (`panel.editing`).
+/// A footer key hint that is also a button.
+fn footer_btn(
+    id: &'static str,
+    t: &Theme,
+    cap: &str,
+    label: &str,
+    on: &Handler,
+    ev: Event,
+) -> gpui::Stateful<gpui::Div> {
+    let on = on.clone();
+    div()
+        .id(id)
+        .cursor_pointer()
+        .rounded(px(crate::settings::rr(6.)))
+        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+        .on_click(move |_, _, cx| on(ev, cx))
+        .child(components::hint(t, cap, label))
+}
+
 pub fn render(
     t: &Theme,
     panel: &Panel,
@@ -575,7 +606,8 @@ pub fn render(
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .when(mono, |d| {
-                                d.font_family(crate::diffview::mono()).text_size(px(13.))
+                                d.font_family(crate::diffview::mono())
+                                    .text_size(crate::components::fs(13.))
                             })
                             .child(shown)
                     })
@@ -629,10 +661,14 @@ pub fn render(
                         .flex_col()
                         .flex_none()
                         .w(px(260.))
-                        .child(div().text_size(px(15.)).child(item.label()))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(crate::components::fs(15.))
+                                .child(item.label()),
+                        )
+                        .child(
+                            div()
+                                .text_size(crate::components::fs(12.))
                                 .text_color(rgb(t.colors.faint))
                                 .child(item.hint()),
                         ),
@@ -643,13 +679,13 @@ pub fn render(
                         .min_w_0()
                         .flex()
                         .justify_end()
-                        .text_size(px(15.))
+                        .text_size(crate::components::fs(15.))
                         .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
                         .child(value),
                 )
         });
     let close = on.clone();
-    let open_file = on.clone();
+    let footer = on.clone();
     div()
         .absolute()
         .top_0()
@@ -681,7 +717,7 @@ pub fn render(
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(22.))
+                                .text_size(crate::components::fs(22.))
                                 .font_weight(FontWeight::BOLD)
                                 .child("Settings"),
                         )
@@ -708,7 +744,7 @@ pub fn render(
                             } else {
                                 t.colors.hairline_strong
                             }))
-                            .text_size(px(15.))
+                            .text_size(crate::components::fs(15.))
                             .child(components::icon(Icon::Search, 15., t.colors.muted))
                             .child(
                                 div()
@@ -749,7 +785,7 @@ pub fn render(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_size(px(13.))
+                        .text_size(crate::components::fs(13.))
                         .text_color(rgb(t.colors.faint))
                         .child(match &panel.error {
                             Some(e) => div()
@@ -759,18 +795,36 @@ pub fn render(
                         })
                         .child(
                             div()
-                                .id("settings-file")
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| open_file(Event::OpenFile, cx))
                                 .flex()
                                 .flex_wrap()
                                 .justify_end()
                                 .gap(px(14.))
-                                .child(components::hint(t, "/", "search"))
+                                .child(footer_btn(
+                                    "settings-search",
+                                    t,
+                                    "/",
+                                    "search",
+                                    &footer,
+                                    Event::Search,
+                                ))
                                 .child(components::hint(t, "j k", "pick"))
                                 .child(components::hint(t, "h l", "change"))
-                                .child(components::hint(t, "e", "edit the file"))
-                                .child(components::hint(t, "w", "setup")),
+                                .child(footer_btn(
+                                    "settings-file",
+                                    t,
+                                    "e",
+                                    "edit the file",
+                                    &footer,
+                                    Event::OpenFile,
+                                ))
+                                .child(footer_btn(
+                                    "settings-setup",
+                                    t,
+                                    "w",
+                                    "setup",
+                                    &footer,
+                                    Event::Setup,
+                                )),
                         ),
                 ),
         )
@@ -856,6 +910,9 @@ mod tests {
 
         p.change(&mut s, Item::CodeSize, 1);
         assert_eq!(s.code_size, Some(15));
+        p.change(&mut s, Item::UiSize, 1);
+        assert_eq!(s.ui_size, Some(15));
+        assert_eq!(value(&s, Item::UiSize), "15 px");
         p.change(&mut s, Item::Motion, 1);
         assert_eq!(s.reduced_motion, Some(true));
         p.change(&mut s, Item::Backdrop, 1);
@@ -868,9 +925,9 @@ mod tests {
         assert_eq!(value(&s, Item::KeyMotion), "Off");
         assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
-        assert_eq!(value(&s, Item::DiffView), "Side by side");
+        assert_eq!(value(&s, Item::DiffView), "Split");
         p.change(&mut s, Item::DiffView, -1);
-        assert_eq!(value(&s, Item::DiffView), "One column");
+        assert_eq!(value(&s, Item::DiffView), "Unified");
     }
 
     #[test]

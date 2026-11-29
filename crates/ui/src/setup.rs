@@ -237,14 +237,14 @@ fn command(t: &Theme, id: (&'static str, usize), cmd: &str, key: &str, on: &Hand
                 .rounded(px(crate::settings::rr(6.)))
                 .bg(rgba(t.colors.glass_hover))
                 .font_family(crate::diffview::mono())
-                .text_size(px(13.))
+                .text_size(crate::components::fs(13.))
                 .child(cmd.to_string()),
         )
         .child(
             div()
                 .id(id)
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(crate::components::fs(13.))
                 .text_color(rgb(t.colors.brand))
                 .on_click(move |_, _, cx| on(Event::Copy(text.clone()), cx))
                 .child("Copy"),
@@ -269,7 +269,7 @@ fn item(t: &Theme, ok: Option<bool>, title: &str, body: gpui::Div) -> gpui::Div 
             div()
                 .w(px(20.))
                 .flex_none()
-                .text_size(px(17.))
+                .text_size(crate::components::fs(17.))
                 .text_color(rgb(color))
                 .child(mark),
         )
@@ -282,11 +282,14 @@ fn item(t: &Theme, ok: Option<bool>, title: &str, body: gpui::Div) -> gpui::Div 
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(crate::components::fs(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.to_string()),
                 )
-                .child(body.text_size(px(14.)).text_color(rgb(t.colors.muted))),
+                .child(
+                    body.text_size(crate::components::fs(14.))
+                        .text_color(rgb(t.colors.muted)),
+                ),
         )
 }
 
@@ -346,7 +349,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             .child(
                                 div()
                                     .font_family(crate::diffview::mono())
-                                    .text_size(px(22.))
+                                    .text_size(crate::components::fs(22.))
                                     .text_color(rgb(t.colors.ink))
                                     .child(code.clone()),
                             )
@@ -457,13 +460,13 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .gap(px(14.))
                 .child(
                     div()
-                        .text_size(px(22.))
+                        .text_size(crate::components::fs(22.))
                         .font_weight(FontWeight::BOLD)
                         .child("Set up Review"),
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(crate::components::fs(14.))
                         .text_color(rgb(t.colors.muted))
                         .child("Two things and you are ready: a GitHub account and an AI agent."),
                 )

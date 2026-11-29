@@ -86,7 +86,7 @@ fn branch_chip(t: &Theme, name: &str) -> gpui::Stateful<gpui::Div> {
         .rounded(px(crate::settings::rr(6.)))
         .bg(rgba(t.colors.glass_hover))
         .font_family(diffview::mono())
-        .text_size(px(13.))
+        .text_size(crate::components::fs(13.))
         .text_color(rgb(t.colors.muted))
         .child(shown)
 }
@@ -345,6 +345,7 @@ pub struct AppView {
     desc_scroll: ScrollHandle,
     /// Clicks on note cards ("Comment with this", "Dismiss"), set at start.
     note_handler: Option<diffview::NoteHandler>,
+    row_handler: Option<diffview::RowHandler>,
     /// The session being planned by the agent (its key) and since when;
     /// the last planning error (T-071).
     planning: Option<(String, Instant)>,
@@ -555,7 +556,17 @@ pub const KEY_CONTEXT: &str = "ReviewApp";
 // The Ask panel's buttons (T-073).
 gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk, SendReply]);
 // The sidebar's "Show more" under a long agent summary (T-124).
-gpui::actions!(sidebar, [ToggleSummaryAct, RetryAct]);
+gpui::actions!(
+    sidebar,
+    [
+        ToggleSummaryAct,
+        RetryAct,
+        ReadDescriptionAct,
+        AskBackAct,
+        VisualYankAct,
+        VisualEscAct
+    ]
+);
 gpui::actions!(
     describe,
     [DraftDesc, SaveDesc, DiscardDesc, DescWrite, DescPreview]
@@ -895,6 +906,7 @@ impl AppView {
             planning: None,
             plan_error: None,
             note_handler: None,
+            row_handler: None,
             ask_open: false,
             ask_msgs: Vec::new(),
             ask_field: None,
@@ -1008,11 +1020,15 @@ impl AppView {
                 let _ = view.update(app, |v, cx| v.settings_event(ev, cx));
             }
         }));
-        me.note_handler = Some(std::rc::Rc::new(
+        me.note_handler = Some(std::rc::Rc::new({
+            let view = view.clone();
             move |idx, comment, app: &mut gpui::App| {
                 let _ = view.update(app, |v, cx| v.note_action(idx, comment, cx));
-            },
-        ));
+            }
+        }));
+        me.row_handler = Some(std::rc::Rc::new(move |a, app: &mut gpui::App| {
+            let _ = view.update(app, |v, cx| v.row_action(a, cx));
+        }));
         me.sync_queue_count();
         // REVIEW_OPEN=owner/repo#N opens that PR at start (dev); with
         // REVIEW_AUTOSTART=1 the review starts as soon as it is prepared.
@@ -3127,6 +3143,11 @@ impl AppView {
                 self.close_settings();
                 self.open_setup(cx);
             }
+            Event::Search => {
+                if let Some(panel) = self.settings.as_mut() {
+                    panel.searching = true;
+                }
+            }
             Event::Close => self.close_settings(),
         }
         cx.notify();
@@ -3898,6 +3919,35 @@ impl AppView {
     }
 
     /// Title-bar tabs for the current navigation state.
+    /// A click on a key of a diff row: put the cursor on that change and do
+    /// what the key does (T-156).
+    fn row_action(&mut self, a: diffview::RowAction, cx: &mut Context<Self>) {
+        use diffview::RowAction as R;
+        let (h, key) = match a {
+            R::Approve(h) => (h, KeyAction::Approve),
+            R::Undo(h) => (h, KeyAction::UndoApprove),
+            R::Comment(h) => (h, KeyAction::Comment),
+            R::Toggle(h) => (h, KeyAction::ToggleFold),
+            R::GapAbove(h) => (h, KeyAction::ExpandAbove),
+            R::GapBelow(h) => (h, KeyAction::ExpandBelow),
+        };
+        if h != self.hunk_cur {
+            self.hunk_cur = h;
+            self.line_cur = 0;
+        }
+        self.dispatch(key, cx);
+        cx.notify();
+    }
+
+    /// A click on a tab of the sidebar: what its key does.
+    fn select_tab(&mut self, tab: Tab) {
+        match tab {
+            Tab::Changes => self.nav.set_tab(Tab::Changes),
+            Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
+            Tab::Verdict => self.workspace_key(KeyAction::VerdictTab),
+        }
+    }
+
     fn workspace_key(&mut self, a: KeyAction) {
         match a {
             KeyAction::NextStep => self.go_step(1),
@@ -4430,6 +4480,48 @@ impl AppView {
         components::hint(&self.theme, cap, label)
     }
 
+    /// Like [`Self::key_btn`] for code that has no `cx`: the click sends an
+    /// action the view handles.
+    fn act_btn(
+        &self,
+        id: &'static str,
+        cap: &str,
+        label: &'static str,
+        act: fn() -> Box<dyn gpui::Action>,
+    ) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .id(id)
+            .cursor_pointer()
+            .rounded(px(crate::settings::rr(6.)))
+            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+            .child(components::hint(t, cap, label))
+            .on_click(move |_, w, cx| w.dispatch_action(act(), cx))
+    }
+
+    /// A key hint that is also a button: a click does what the key does
+    /// (T-156: whatever shows a key can be clicked).
+    fn key_btn(
+        &self,
+        id: &'static str,
+        cap: &str,
+        label: &'static str,
+        action: KeyAction,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .id(id)
+            .cursor_pointer()
+            .rounded(px(crate::settings::rr(6.)))
+            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+            .child(components::hint(t, cap, label))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.dispatch(action, cx);
+                cx.notify();
+            }))
+    }
+
     /// A glass card as in the videos: dark navy, slightly translucent, hairline border.
     fn card(&self) -> gpui::Div {
         div()
@@ -4469,7 +4561,7 @@ impl AppView {
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(20.))
+                        .text_size(crate::components::fs(20.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(title),
                 )
@@ -4520,8 +4612,8 @@ impl AppView {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(30.))
-                            .line_height(px(36.))
+                            .text_size(crate::components::fs(30.))
+                            .line_height(crate::components::fs(36.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("Review queue"),
                     )
@@ -4529,7 +4621,7 @@ impl AppView {
                         div()
                             .flex()
                             .gap(px(10.))
-                            .text_size(px(15.))
+                            .text_size(crate::components::fs(15.))
                             .child(div().text_color(rgb(t.colors.muted)).child(
                                 if self.queue.filter.trim().is_empty() {
                                     subtitle
@@ -4561,7 +4653,7 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .text_size(px(14.))
+                                .text_size(crate::components::fs(14.))
                                 .text_color(rgb(t.colors.muted))
                                 .opacity(shimmer(Instant::now()))
                                 .child(components::icon(Icon::RefreshCw, 15., t.colors.muted))
@@ -4576,13 +4668,19 @@ impl AppView {
                                 .rounded(px(crate::settings::pill()))
                                 .bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
                                 .text_color(rgb(t.colors.brand))
-                                .text_size(px(14.))
+                                .text_size(crate::components::fs(14.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(format!("{waiting} waiting for you")),
                         )
                     })
                     .when(waiting == 0, |d| {
-                        d.child(self.hint(&self.kl(KeyAction::Filter), "filter"))
+                        d.child(self.key_btn(
+                            "queue-filter-top",
+                            &self.kl(KeyAction::Filter),
+                            "filter",
+                            KeyAction::Filter,
+                            cx,
+                        ))
                     }),
             );
         let rows = self.queue.rows().into_iter().map(|row| match &row {
@@ -4615,7 +4713,7 @@ impl AppView {
                             d.bg(rgba(t.colors.glass_hover))
                                 .text_color(rgb(t.colors.ink))
                         })
-                        .text_size(px(12.))
+                        .text_size(crate::components::fs(12.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(count.to_string()),
                 ),
@@ -4673,7 +4771,7 @@ impl AppView {
                         .id(gpui::ElementId::Name(format!("older-{section:?}").into()))
                         .px(px(26.))
                         .py(px(8.))
-                        .text_size(px(16.))
+                        .text_size(crate::components::fs(16.))
                         .text_color(rgb(t.colors.muted))
                         .cursor_pointer()
                         .hover(|d| d.text_color(rgb(t.colors.ink)))
@@ -4764,8 +4862,14 @@ impl AppView {
                     components::glass_bar(t)
                         .gap(px(16.))
                         .child(self.hint(&self.kl2(KeyAction::MoveDown, KeyAction::MoveUp), "move"))
-                        .child(self.hint("↵", "review"))
-                        .child(self.hint(&self.kl(KeyAction::Filter), "filter"))
+                        .child(self.key_btn("queue-open", "↵", "review", KeyAction::Confirm, cx))
+                        .child(self.key_btn(
+                            "queue-filter",
+                            &self.kl(KeyAction::Filter),
+                            "filter",
+                            KeyAction::Filter,
+                            cx,
+                        ))
                         .when(self.github, |d| {
                             d.child(
                                 div()
@@ -4785,8 +4889,20 @@ impl AppView {
                                     cx.notify();
                                 })),
                         )
-                        .child(self.hint(&self.kl(KeyAction::Help), "all keys"))
-                        .child(self.hint(&self.kl(KeyAction::BackToQueue), "quit")),
+                        .child(self.key_btn(
+                            "queue-keys",
+                            &self.kl(KeyAction::Help),
+                            "all keys",
+                            KeyAction::Help,
+                            cx,
+                        ))
+                        .child(self.key_btn(
+                            "queue-quit",
+                            &self.kl(KeyAction::BackToQueue),
+                            "quit",
+                            KeyAction::BackToQueue,
+                            cx,
+                        )),
                 ),
             )
     }
@@ -4852,7 +4968,7 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .text_size(px(16.))
+                                .text_size(crate::components::fs(16.))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -4868,7 +4984,7 @@ impl AppView {
                                             .px(px(7.))
                                             .rounded(px(crate::settings::rr(6.)))
                                             .bg(rgba(t.colors.glass_hover))
-                                            .text_size(px(12.))
+                                            .text_size(crate::components::fs(12.))
                                             .text_color(rgb(t.colors.muted))
                                             .child("Draft"),
                                     )
@@ -4879,7 +4995,7 @@ impl AppView {
                         .child(
                             div()
                                 .flex()
-                                .text_size(px(14.))
+                                .text_size(crate::components::fs(14.))
                                 .text_color(rgb(t.colors.muted))
                                 .whitespace_nowrap()
                                 .child(
@@ -4902,7 +5018,7 @@ impl AppView {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(13.))
+                        .text_size(crate::components::fs(13.))
                         .text_color(rgb(t.colors.muted))
                         .opacity(0.75)
                         .child(right),
@@ -4938,13 +5054,13 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .text_size(px(17.))
-                    .line_height(px(24.))
+                    .text_size(crate::components::fs(15.))
+                    .line_height(crate::components::fs(22.))
                     .child(
                         div()
                             .relative()
-                            .text_size(px(30.))
-                            .line_height(px(38.))
+                            .text_size(crate::components::fs(30.))
+                            .line_height(crate::components::fs(38.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(s.branch.clone())
                             .child(crate::transitions::probe(&self.desc_title_spot)),
@@ -4995,7 +5111,7 @@ impl AppView {
                                     .py_0()
                                     .px(px(16.))
                                     .gap(px(8.))
-                                    .text_size(px(15.))
+                                    .text_size(crate::components::fs(15.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(self.plan_status(s)),
                             )
@@ -5011,7 +5127,7 @@ impl AppView {
                                 .h(px(40.))
                                 .px(px(18.))
                                 .rounded(px(crate::settings::pill()))
-                                .text_size(px(16.))
+                                .text_size(crate::components::fs(16.))
                                 .shadow_lg(),
                             ),
                     ),
@@ -5062,7 +5178,7 @@ impl AppView {
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
-                .text_size(px(15.))
+                .text_size(crate::components::fs(15.))
                 .when(!drafting, |d| {
                     d.cursor_pointer()
                         .text_color(rgb(t.colors.brand))
@@ -5097,15 +5213,15 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .text_size(px(13.))
+                                    .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.faint))
                                     .child(components::agent_icon(t, &agent, 14.))
                                     .child("AI summary"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(16.))
-                                    .line_height(px(23.))
+                                    .text_size(crate::components::fs(16.))
+                                    .line_height(crate::components::fs(23.))
                                     .child(text.to_string()),
                             ),
                     )
@@ -5139,7 +5255,7 @@ impl AppView {
                 .py(px(4.))
                 .rounded(px(crate::settings::rr(7.)))
                 .cursor_pointer()
-                .text_size(px(14.))
+                .text_size(crate::components::fs(14.))
                 .when(on, |d| {
                     d.bg(rgba(t.colors.glass_hover))
                         .text_color(rgb(t.colors.ink))
@@ -5171,7 +5287,7 @@ impl AppView {
             div().children(
                 self.desc_field
                     .as_ref()
-                    .map(|f| Textarea::new(f).text_size(px(15.))),
+                    .map(|f| Textarea::new(f).text_size(crate::components::fs(15.))),
             )
         } else if draft.text.trim().is_empty() {
             // Three soft bars while the first words are on their way.
@@ -5210,7 +5326,11 @@ impl AppView {
                                 .child("Draft of your description"),
                         )
                         .child(div().flex_1())
-                        .child(status.text_size(px(14.)).text_color(rgb(t.colors.muted)))
+                        .child(
+                            status
+                                .text_size(crate::components::fs(14.))
+                                .text_color(rgb(t.colors.muted)),
+                        )
                         .when(!draft.writing, |d| d.child(tabs)),
                 )
                 .child(
@@ -5306,8 +5426,8 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .text_size(px(17.))
-                    .line_height(px(24.))
+                    .text_size(crate::components::fs(15.))
+                    .line_height(crate::components::fs(22.))
                     // Repo and number, with the way out to GitHub.
                     .child(
                         div()
@@ -5321,7 +5441,7 @@ impl AppView {
                                     .items_center()
                                     .gap(px(8.))
                                     .min_w_0()
-                                    .text_size(px(15.))
+                                    .text_size(crate::components::fs(15.))
                                     .text_color(rgb(t.colors.muted))
                                     // The repository gives way, never the number.
                                     .child(
@@ -5342,7 +5462,7 @@ impl AppView {
                                             .bg(rgba(t.colors.glass_subtle))
                                             .border_1()
                                             .border_color(rgba(t.colors.hairline))
-                                            .text_size(px(13.))
+                                            .text_size(crate::components::fs(13.))
                                             .text_color(rgb(t.colors.muted))
                                             .child(format!("#{}", pr.number)),
                                     ),
@@ -5365,8 +5485,8 @@ impl AppView {
                     .child(
                         div()
                             .relative()
-                            .text_size(px(26.))
-                            .line_height(px(33.))
+                            .text_size(crate::components::fs(26.))
+                            .line_height(crate::components::fs(33.))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(title)
                             .child(crate::transitions::probe(&self.desc_title_spot)),
@@ -5379,7 +5499,7 @@ impl AppView {
                             .items_center()
                             .gap_x(px(12.))
                             .gap_y(px(6.))
-                            .text_size(px(15.))
+                            .text_size(crate::components::fs(15.))
                             .text_color(rgb(t.colors.muted))
                             .child(pill(t, state, state_color))
                             .child(self.user_avatar(&author, 20.))
@@ -5464,7 +5584,7 @@ impl AppView {
                                 .border_1()
                                 .border_color(rgba(t.colors.glass_border))
                                 .shadow_lg()
-                                .text_size(px(15.))
+                                .text_size(crate::components::fs(15.))
                                 .text_color(rgb(color))
                         };
                         let main = |id: &'static str, label: &str| {
@@ -5479,7 +5599,7 @@ impl AppView {
                             .h(px(40.))
                             .px(px(18.))
                             .rounded(px(crate::settings::pill()))
-                            .text_size(px(16.))
+                            .text_size(crate::components::fs(16.))
                             .shadow_lg()
                         };
                         let bar = div().flex().items_center().gap(px(10.));
@@ -5889,15 +6009,15 @@ impl AppView {
                             .border_b_1()
                             .border_color(rgba(t.colors.hairline_strong))
                     })
-                    .text_size(px(match level {
-                        1 => 24.,
-                        2 => 20.,
-                        _ => 17.,
+                    .text_size(crate::components::fs(match level {
+                        1 => 21.,
+                        2 => 18.,
+                        _ => 16.,
                     }))
-                    .line_height(px(match level {
-                        1 => 30.,
-                        2 => 26.,
-                        _ => 23.,
+                    .line_height(crate::components::fs(match level {
+                        1 => 27.,
+                        2 => 23.,
+                        _ => 21.,
                     }))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(t.colors.ink))
@@ -5964,8 +6084,8 @@ impl AppView {
                     .px(px(14.))
                     .py(px(10.))
                     .font_family(diffview::mono())
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_size(crate::components::fs(14.))
+                    .line_height(crate::components::fs(20.))
                     .text_color(rgb(t.diff.text))
                     .children(code.lines().map(|l| div().child(l.to_string()))),
                 Block::Quote(runs) => div()
@@ -5986,8 +6106,8 @@ impl AppView {
                             .min_w_0()
                             .px(px(12.))
                             .py(px(7.))
-                            .text_size(px(15.))
-                            .line_height(px(21.))
+                            .text_size(crate::components::fs(15.))
+                            .line_height(crate::components::fs(21.))
                             .child(if head {
                                 styled(runs, t.colors.ink, gpui::FontWeight::BOLD)
                             } else {
@@ -6053,11 +6173,6 @@ impl AppView {
         let t = &self.theme;
         let now = Instant::now();
         let prog = self.progress();
-        let comments = match (&self.conversation, &self.s.pr) {
-            (Some((p, entries)), Some(d)) if *p == d.pr => entries.len() as u32,
-            (_, Some(d)) => d.comments,
-            _ => 0,
-        };
         let sliding = self.fx.tab_change.is_some();
         let well = shell::theme::mix(
             t.colors.panel >> 8,
@@ -6085,7 +6200,7 @@ impl AppView {
                 .border_1()
                 .border_color(rgba(0))
                 .whitespace_nowrap()
-                .text_size(px(14.))
+                .text_size(crate::components::fs(14.))
                 .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
                 .when(active && !sliding, |d| {
                     d.bg(rgb(t.colors.surface))
@@ -6094,14 +6209,16 @@ impl AppView {
                 .relative()
                 .child(crate::transitions::probe(spot))
                 .child(x.label())
-                .when(x == Tab::Conversation && comments > 0, |d| {
-                    d.child(
-                        div()
-                            .text_color(rgb(t.colors.muted))
-                            .child(queue::count(comments.into())),
-                    )
-                })
+                // Clickable like the key (tab, c, v) that does the same.
+                .id(("tab", tab_index(x)))
+                .cursor_pointer()
+                .when(!active, |d| d.hover(|d| d.text_color(rgb(t.colors.ink))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_tab(x);
+                    cx.notify();
+                }))
         });
+        let tabs: Vec<_> = tabs.into_iter().collect();
         let steps = self
             .s
             .steps
@@ -6164,7 +6281,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(13.))
+                            .text_size(crate::components::fs(13.))
                             .bg(rgba(components::with_alpha(
                                 t.colors.accent,
                                 (255. * hl).round() as u8,
@@ -6206,7 +6323,7 @@ impl AppView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(px(16.))
+                                            .text_size(crate::components::fs(16.))
                                             .child(step_title(&st.title)),
                                     )
                                     // ◇ N: the agent's notes in this step (C.1 item 7).
@@ -6214,7 +6331,7 @@ impl AppView {
                                         d.child(
                                             div()
                                                 .flex_none()
-                                                .text_size(px(14.))
+                                                .text_size(crate::components::fs(14.))
                                                 .text_color(rgb(t.colors.note_fg))
                                                 .child(format!(
                                                     "{notes} note{}",
@@ -6225,7 +6342,7 @@ impl AppView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(format!("{file}, {done}/{total}")),
                             )
@@ -6329,7 +6446,7 @@ impl AppView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(14.))
+                                    .text_size(crate::components::fs(14.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(prog.counter()),
                             )
@@ -6343,7 +6460,7 @@ impl AppView {
                                     .items_center()
                                     .gap(px(6.))
                                     .cursor_pointer()
-                                    .text_size(px(13.))
+                                    .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.faint))
                                     .hover(|d| d.text_color(rgb(t.colors.muted)))
                                     .child("Keys")
@@ -6395,7 +6512,7 @@ impl AppView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(14.))
+                                .text_size(crate::components::fs(14.))
                                 .text_color(rgb(t.colors.ink))
                                 .child(me),
                         )
@@ -6408,7 +6525,7 @@ impl AppView {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(13.))
+                                .text_size(crate::components::fs(13.))
                                 .text_color(rgb(t.colors.faint))
                                 .child(format!("From {}", home_relative(&self.s.repo))),
                         )
@@ -6434,7 +6551,7 @@ impl AppView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(crate::components::fs(13.))
                 .when(cur, |d| {
                     d.bg(rgb(t.colors.accent))
                         .text_color(rgb(t.colors.brand_fg))
@@ -6552,14 +6669,14 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(px(12.))
+                        .text_size(crate::components::fs(12.))
                         .text_color(rgb(t.colors.faint))
                         .child(components::agent_icon(t, &agent_name(), 12.))
                         .child("AI summary"),
                 )
                 .child(
                     div()
-                        .line_height(px(21.))
+                        .line_height(crate::components::fs(21.))
                         .when(!self.summary_open, |d| d.line_clamp(4).text_ellipsis())
                         .child(self.s.summary.clone()),
                 )
@@ -6573,7 +6690,7 @@ impl AppView {
                             .items_center()
                             .gap(px(8.))
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_size(crate::components::fs(13.))
                             .text_color(rgb(t.colors.muted))
                             .hover(|d| d.text_color(rgb(t.colors.ink)))
                             .child(if self.summary_open {
@@ -6595,8 +6712,8 @@ impl AppView {
         let title = |text: String| {
             div()
                 .px(px(6.))
-                .text_size(px(20.))
-                .line_height(px(25.))
+                .text_size(crate::components::fs(20.))
+                .line_height(crate::components::fs(25.))
                 .font_weight(gpui::FontWeight::BOLD)
                 // A 256-character title would push the step list off the
                 // sidebar (T-123); the description page shows it whole.
@@ -6605,37 +6722,45 @@ impl AppView {
                 .child(text)
         };
         let card = |summary: gpui::Div| {
-            div()
-                .rounded(px(crate::settings::rr(10.)))
-                .bg(rgba(t.colors.glass_subtle))
-                .border_1()
-                .border_color(rgba(t.colors.hairline))
-                .px(px(12.))
-                .py(px(9.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .text_size(px(15.))
-                .child(summary.text_color(rgb(t.colors.muted)))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_color(rgb(t.colors.brand))
-                                .child("Read the description"),
-                        )
-                        .child(self.keycap("d")),
-                )
+            // A plain Div around the clickable card: the intro is a list of Divs.
+            div().child(
+                div()
+                    // The whole card is the button behind `d` (T-156).
+                    .id("read-description")
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(ReadDescriptionAct), cx))
+                    .rounded(px(crate::settings::rr(10.)))
+                    .bg(rgba(t.colors.glass_subtle))
+                    .border_1()
+                    .border_color(rgba(t.colors.hairline))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .text_size(crate::components::fs(15.))
+                    .child(summary.text_color(rgb(t.colors.muted)))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_color(rgb(t.colors.brand))
+                                    .child("Read the description"),
+                            )
+                            .child(self.keycap("d")),
+                    ),
+            )
         };
         let meta = div()
             .px(px(6.))
             .flex()
             .gap_2()
             .items_center()
-            .text_size(px(15.));
+            .text_size(crate::components::fs(15.));
         match &self.s.pr {
             Some(d) => {
                 let excerpt = markdown::excerpt(&d.body);
@@ -6660,7 +6785,7 @@ impl AppView {
                             .child("No description provided.")
                     } else {
                         div()
-                            .line_height(px(21.))
+                            .line_height(crate::components::fs(21.))
                             .line_clamp(2)
                             .text_ellipsis()
                             .child(excerpt)
@@ -6866,7 +6991,6 @@ impl AppView {
                 diffview::HunkState {
                     k,
                     new_since: self.is_new_since(&h.id),
-                    scope: self.s.scope(&h.path, h.new.start),
                     approved: self.approved.contains(&h.id),
                     category: self.s.category(k),
                     collapsed: self.collapsed(k),
@@ -6905,6 +7029,7 @@ impl AppView {
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,
             on_note: self.note_handler.clone(),
+            on_row: self.row_handler.clone(),
             typing: self.composing.is_some(),
             // Closing plays the opening backwards (T-116: `1 - eased`
             // dropped fast first and felt abrupt).
@@ -7123,6 +7248,7 @@ impl AppView {
                 self.card()
                     .flex_none()
                     .w_full()
+                    .overflow_hidden()
                     .bg(rgba(t.colors.glass_strong | 0xff))
                     .px(px(16.))
                     .py(px(8.))
@@ -7144,7 +7270,8 @@ impl AppView {
                                     .h(px(32.))
                                     .child(
                                         div()
-                                            .text_size(px(12.))
+                                            .flex_none()
+                                            .text_size(crate::components::fs(12.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(t.colors.brand))
                                             .child(format!(
@@ -7158,17 +7285,23 @@ impl AppView {
                                             .flex()
                                             .items_center()
                                             .gap(px(12.))
-                                            .flex_none()
+                                            // T-156: with the Ask panel open the header is
+                                            // narrow: the count gives way (it is cut with an
+                                            // ellipsis), the Next step button never leaves its card.
+                                            .min_w_0()
                                             .child(
                                                 div()
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(4.))
+                                                    .min_w_0()
                                                     .children(dots)
                                                     .child(
                                                         div()
                                                             .ml(px(6.))
-                                                            .text_size(px(14.))
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_size(crate::components::fs(14.))
                                                             .text_color(rgb(t.colors.muted))
                                                             // T-119: say what is counted. No "all good"
                                                             // label: the green dots and the Next step
@@ -7183,6 +7316,7 @@ impl AppView {
                                                 |d| {
                                                     d.child(
                                                         div()
+                                                            .flex_none()
                                                             .relative()
                                                             .left(px(12. * (1. - next_in)))
                                                             .opacity(next_in)
@@ -7213,7 +7347,7 @@ impl AppView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(19.))
+                                    .text_size(crate::components::fs(19.))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .line_clamp(2)
                                     .text_ellipsis()
@@ -7236,8 +7370,8 @@ impl AppView {
                                         ))
                                     })
                                     .pt(px(3.))
-                                    .text_size(px(16.))
-                                    .line_height(px(23.))
+                                    .text_size(crate::components::fs(16.))
+                                    .line_height(crate::components::fs(23.))
                                     // About four lines (tall enough for a
                                     // paragraph), the rest on hover.
                                     .max_h(px(23. * 4. + 2.))
@@ -7333,7 +7467,7 @@ impl AppView {
                                 components::glass_bar(t)
                                     .gap(px(14.))
                                     .py(px(6.))
-                                    .text_size(px(14.))
+                                    .text_size(crate::components::fs(14.))
                                     .child(self.hint(
                                         &format!(
                                             "{} {}",
@@ -7342,11 +7476,41 @@ impl AppView {
                                         ),
                                         "move",
                                     ))
-                                    .child(self.hint(&k(KeyAction::Approve), "approve"))
-                                    .child(self.hint(&k(KeyAction::Comment), "comment"))
-                                    .child(self.hint(&k(KeyAction::AskAgent), "ask"))
-                                    .child(self.hint(&k(KeyAction::NextStep), "next step"))
-                                    .child(self.hint(&k(KeyAction::Help), "all keys")),
+                                    .child(self.key_btn(
+                                        "bar-approve",
+                                        &k(KeyAction::Approve),
+                                        "approve",
+                                        KeyAction::Approve,
+                                        cx,
+                                    ))
+                                    .child(self.key_btn(
+                                        "bar-comment",
+                                        &k(KeyAction::Comment),
+                                        "comment",
+                                        KeyAction::Comment,
+                                        cx,
+                                    ))
+                                    .child(self.key_btn(
+                                        "bar-ask",
+                                        &k(KeyAction::AskAgent),
+                                        "ask",
+                                        KeyAction::AskAgent,
+                                        cx,
+                                    ))
+                                    .child(self.key_btn(
+                                        "bar-next-step",
+                                        &k(KeyAction::NextStep),
+                                        "next step",
+                                        KeyAction::NextStep,
+                                        cx,
+                                    ))
+                                    .child(self.key_btn(
+                                        "bar-keys",
+                                        &k(KeyAction::Help),
+                                        "all keys",
+                                        KeyAction::Help,
+                                        cx,
+                                    )),
                             ),
                         )
                     })
@@ -7359,7 +7523,7 @@ impl AppView {
                                     .id("ask-pill")
                                     .cursor_pointer()
                                     .py(px(6.))
-                                    .text_size(px(15.))
+                                    .text_size(crate::components::fs(15.))
                                     .child(components::agent_icon(t, &agent_name(), 18.))
                                     .child(format!("Ask {}", agent_name()))
                                     .child(components::keycap(
@@ -7388,7 +7552,11 @@ impl AppView {
     /// "VISUAL LINE · y copies · esc" (v1-12) or a fresh toast.
     fn bottom_pill(&self, now: Instant) -> Option<gpui::Div> {
         let t = &self.theme;
-        let bar = || components::glass_bar(t).py(px(6.)).text_size(px(15.));
+        let bar = || {
+            components::glass_bar(t)
+                .py(px(6.))
+                .text_size(crate::components::fs(15.))
+        };
         if self.visual.is_some() {
             // M11: the pill fades and rises in.
             let p = self
@@ -7406,8 +7574,12 @@ impl AppView {
                             .text_color(rgb(t.colors.brand))
                             .child("VISUAL LINE"),
                     )
-                    .child(self.hint(&self.kl(KeyAction::Yank), "copies"))
-                    .child(self.hint("esc", "")),
+                    .child(
+                        self.act_btn("visual-copy", &self.kl(KeyAction::Yank), "copies", || {
+                            Box::new(VisualYankAct)
+                        }),
+                    )
+                    .child(self.act_btn("visual-esc", "esc", "", || Box::new(VisualEscAct))),
             );
         }
         let (text, at) = self.toast.as_ref()?;
@@ -7452,7 +7624,7 @@ impl AppView {
         let t = &self.theme;
         let when = |e: &git::Entry| {
             div()
-                .text_size(px(13.))
+                .text_size(crate::components::fs(13.))
                 .text_color(rgb(t.colors.faint))
                 .child(queue::relative_time(&e.created_at, now))
         };
@@ -7502,7 +7674,7 @@ impl AppView {
                 .bg(rgba(t.colors.glass_hover))
                 .border_b_1()
                 .border_color(rgba(t.colors.hairline))
-                .text_size(px(14.))
+                .text_size(crate::components::fs(14.))
         };
         let name = |who: &str| {
             div()
@@ -7560,7 +7732,7 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .text_size(px(14.))
+                                .text_size(crate::components::fs(14.))
                                 .child(self.user_avatar(&e.author, 18.))
                                 .child(name(&e.author))
                                 .child(div().text_color(rgb(color)).child(what))
@@ -7597,7 +7769,7 @@ impl AppView {
                                             .whitespace_nowrap()
                                             .text_ellipsis()
                                             .font_family(diffview::mono())
-                                            .text_size(px(13.))
+                                            .text_size(crate::components::fs(13.))
                                             .text_color(rgb(t.colors.ink))
                                             .child(place),
                                     )
@@ -7607,7 +7779,7 @@ impl AppView {
                                     .child(div().flex_1())
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            .text_size(crate::components::fs(13.))
                                             .text_color(rgb(t.colors.faint))
                                             .child(match entries.len() {
                                                 1 => "1 comment".to_string(),
@@ -7633,7 +7805,7 @@ impl AppView {
                                             .flex()
                                             .items_center()
                                             .gap(px(8.))
-                                            .text_size(px(14.))
+                                            .text_size(crate::components::fs(14.))
                                             .child(self.user_avatar(&e.author, 20.))
                                             .child(name(&e.author))
                                             .child(when(e)),
@@ -7662,7 +7834,7 @@ impl AppView {
                 .border_color(rgba(t.colors.hairline))
                 .font_family(diffview::mono())
                 .text_size(diffview::code_px())
-                .line_height(px(20.))
+                .line_height(crate::components::fs(20.))
                 .children((from..=l).map(|n| {
                     let here = n == l;
                     div()
@@ -7749,9 +7921,9 @@ impl AppView {
                     .border_color(rgba(t.colors.hairline))
                     .child(
                         div()
-                            .text_size(px(19.))
+                            .text_size(crate::components::fs(19.))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child("Comments"),
+                            .child("Conversation"),
                     ),
             )
             .child(
@@ -7763,8 +7935,8 @@ impl AppView {
                     .overflow_y_scroll()
                     .px(px(20.))
                     .py(px(18.))
-                    .text_size(px(15.))
-                    .line_height(px(22.))
+                    .text_size(crate::components::fs(15.))
+                    .line_height(crate::components::fs(22.))
                     .flex()
                     .flex_col()
                     .gap(px(18.))
@@ -7790,7 +7962,7 @@ impl AppView {
                             .flex()
                             .justify_end()
                             .gap(px(14.))
-                            .text_size(px(14.))
+                            .text_size(crate::components::fs(14.))
                             .text_color(rgb(t.colors.muted))
                             .map(|d| {
                                 if self.posting {
@@ -7901,7 +8073,7 @@ impl AppView {
                 .bg(rgba(components::with_alpha(t.colors.brand, 0x1a)))
                 .border_1()
                 .border_color(rgba(components::with_alpha(t.colors.brand, 0x55)))
-                .text_size(px(15.))
+                .text_size(crate::components::fs(15.))
                 .child(components::icon(Icon::RefreshCw, 16., t.colors.brand))
                 .child(format!(
                     "{author} pushed {commits} since your review, touching {changes}."
@@ -7935,19 +8107,19 @@ impl AppView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(22.))
+                                    .text_size(crate::components::fs(22.))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .child(title),
                             )
                             .child(
                                 div()
-                                    .text_size(px(15.))
+                                    .text_size(crate::components::fs(15.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(sent_line),
                             )
                             .children(x.notice.as_ref().map(|n| {
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(crate::components::fs(14.))
                                     .text_color(rgb(t.colors.faint))
                                     .child(n.clone())
                             })),
@@ -8022,7 +8194,7 @@ impl AppView {
         let plural = |n: usize| if n == 1 { "" } else { "s" };
         let label = |text: &str| {
             div()
-                .text_size(px(13.))
+                .text_size(crate::components::fs(13.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(t.colors.faint))
                 .child(text.to_uppercase())
@@ -8094,7 +8266,7 @@ impl AppView {
             .when(own, |d| {
                 d.child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(crate::components::fs(14.))
                         .text_color(rgb(t.colors.muted))
                         .child(
                             "This is your own pull request, so GitHub takes a comment from you but no approval.",
@@ -8124,7 +8296,7 @@ impl AppView {
                     ))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(crate::components::fs(14.))
                             .text_color(rgb(t.colors.muted))
                             .child(if self.composing == Some(Field::Verdict) {
                                 self.hint("esc", "stop writing").into_any_element()
@@ -8174,15 +8346,15 @@ impl AppView {
                                         .border_color(rgba(t.colors.hairline))
                                         .bg(rgba(t.colors.glass_subtle))
                                         .font_family(diffview::mono())
-                                        .text_size(px(15.))
+                                        .text_size(crate::components::fs(15.))
                                         .text_color(rgb(t.colors.muted))
                                         .child(n)
                                 }))
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .text_size(px(26.))
-                                        .line_height(px(33.))
+                                        .text_size(crate::components::fs(26.))
+                                        .line_height(crate::components::fs(33.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .line_clamp(2)
                                         .text_ellipsis()
@@ -8197,7 +8369,7 @@ impl AppView {
                             |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(16.))
+                                        .text_size(crate::components::fs(16.))
                                         .text_color(rgb(t.colors.muted))
                                         .child(p.headline_remaining()),
                                 )
@@ -8276,12 +8448,12 @@ impl AppView {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(17.)).child(headline))
+                            .child(div().text_size(crate::components::fs(17.)).child(headline))
                             .child(
                                 div()
                                     .flex()
                                     .gap(px(12.))
-                                    .text_size(px(14.))
+                                    .text_size(crate::components::fs(14.))
                                     .text_color(rgb(t.colors.muted))
                                     .children(count(sum.failed, "failed", t.colors.deletion))
                                     .children(count(sum.pending, "running", t.colors.note_fg))
@@ -8313,7 +8485,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .text_size(px(15.))
+                    .text_size(crate::components::fs(15.))
                     .child(components::icon(icon, 15., c))
                     .child(div().child(r.name.clone()))
                     .child(
@@ -8573,11 +8745,15 @@ impl AppView {
                         .child(
                             div()
                                 .font_family(diffview::mono())
-                                .text_size(px(13.))
+                                .text_size(crate::components::fs(13.))
                                 .text_color(rgb(t.colors.brand))
                                 .child(anchor.clone()),
                         )
-                        .child(div().text_size(px(15.)).child(text.clone())),
+                        .child(
+                            div()
+                                .text_size(crate::components::fs(15.))
+                                .child(text.clone()),
+                        ),
                 ),
                 ask::Msg::Agent { parts, error, .. } => div()
                     .flex()
@@ -8587,7 +8763,7 @@ impl AppView {
                         match p {
                             ask::Part::Text(text) => self
                                 .render_markdown(&markdown::parse(text))
-                                .text_size(px(15.)),
+                                .text_size(crate::components::fs(15.)),
                             ask::Part::Tool(tool) => {
                                 let (icon, color) = match tool.done {
                                     Some(true) => ("✓", t.colors.success),
@@ -8620,7 +8796,7 @@ impl AppView {
                                         .rounded(px(crate::settings::rr(8.)))
                                         .bg(rgba(t.colors.glass_subtle))
                                         .font_family(diffview::mono())
-                                        .text_size(px(13.))
+                                        .text_size(crate::components::fs(13.))
                                         .child(div().text_color(rgb(color)).child(icon))
                                         .child(
                                             div()
@@ -8639,7 +8815,7 @@ impl AppView {
                     .when_some(ask::status(m), |d, s| {
                         d.child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(crate::components::fs(14.))
                                 .text_color(rgb(t.colors.muted))
                                 // M9: a soft shimmer while it works (GPUI
                                 // has no text gradient: a slow pulse).
@@ -8655,7 +8831,7 @@ impl AppView {
                                 .gap(px(6.))
                                 .child(
                                     div()
-                                        .text_size(px(14.))
+                                        .text_size(crate::components::fs(14.))
                                         .text_color(rgb(t.colors.deletion))
                                         .child(ask::tidy_error(&e)),
                                 )
@@ -8667,7 +8843,7 @@ impl AppView {
                                         .items_center()
                                         .gap(px(8.))
                                         .cursor_pointer()
-                                        .text_size(px(13.))
+                                        .text_size(crate::components::fs(13.))
                                         .text_color(rgb(t.colors.muted))
                                         .hover(|d| d.text_color(rgb(t.colors.ink)))
                                         .on_click(|_, w, cx| {
@@ -8710,9 +8886,13 @@ impl AppView {
                                     .child(name.clone()),
                             )
                             .child(if writing {
-                                self.hint("esc", "Back").into_any_element()
+                                self.act_btn("ask-back", "esc", "Back", || Box::new(AskBackAct))
+                                    .into_any_element()
                             } else {
-                                self.hint(&self.kl(KeyAction::AskAgent), "Ask").into_any_element()
+                                self.act_btn("ask-focus", &self.kl(KeyAction::AskAgent), "Ask", || {
+                                    Box::new(OpenAsk)
+                                })
+                                .into_any_element()
                             }),
                     )
                     .child(
@@ -8730,7 +8910,7 @@ impl AppView {
                             .when(self.ask_msgs.is_empty(), |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(15.))
+                                        .text_size(crate::components::fs(15.))
                                         .text_color(rgb(t.colors.muted))
                                         .child(
                                             "Ask what a line does, why it changed, who calls it, or anything else about this pull request.",
@@ -8758,7 +8938,7 @@ impl AppView {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .font_family(diffview::mono())
-                                        .text_size(px(13.))
+                                        .text_size(crate::components::fs(13.))
                                         .text_color(rgb(t.colors.brand))
                                         .child(label),
                                 )
@@ -8769,7 +8949,7 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .text_size(px(13.))
+                                    .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.faint))
                                     .child("⇧↵ for a new line")
                                     .child(if running {
@@ -8946,14 +9126,14 @@ impl AppView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(15.))
+                                .text_size(crate::components::fs(15.))
                                 .text_color(rgb(if sel { t.colors.ink } else { t.colors.muted }))
                                 .child(label),
                         )
                         .when(custom && !capturing, |d| {
                             d.child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(crate::components::fs(12.))
                                     .text_color(rgb(t.colors.faint))
                                     .child("changed"),
                             )
@@ -8967,7 +9147,7 @@ impl AppView {
                                 .rounded(px(crate::settings::rr(6.)))
                                 .border_1()
                                 .border_color(rgb(t.colors.brand))
-                                .text_size(px(13.))
+                                .text_size(crate::components::fs(13.))
                                 .text_color(rgb(t.colors.brand))
                                 .child("press a key…")
                         } else {
@@ -9014,7 +9194,7 @@ impl AppView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(22.))
+                                    .text_size(crate::components::fs(22.))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .child("Keyboard"),
                             )
@@ -9037,7 +9217,7 @@ impl AppView {
                             .items_center()
                             .justify_between()
                             .gap(px(12.))
-                            .text_size(px(13.))
+                            .text_size(crate::components::fs(13.))
                             .text_color(rgb(t.colors.faint))
                             .child(match &self.help_msg {
                                 Some(m) => {
@@ -9111,7 +9291,7 @@ fn pill(t: &Theme, label: &'static str, color: u32) -> gpui::Div {
         .border_1()
         .border_color(rgba(t.colors.hairline_strong))
         .text_color(rgb(t.colors.muted))
-        .text_size(px(13.))
+        .text_size(crate::components::fs(13.))
         .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
         .child(label)
 }
@@ -9165,6 +9345,8 @@ impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = Instant::now();
         diffview::load_fonts();
+        // text_xs / text_sm follow the interface size too (T-156).
+        window.set_rem_size(px(16. * crate::settings::ui_scale()));
         // A palette picked in Settings applies at once (T-131).
         let wanted = crate::settings::palette_id();
         if wanted != self.palette {
@@ -9341,6 +9523,22 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &RetryAct, _w, cx| {
                 this.retry_agent(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &AskBackAct, _w, cx| {
+                this.dispatch(KeyAction::Cancel, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &VisualYankAct, _w, cx| {
+                this.dispatch(KeyAction::Yank, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &VisualEscAct, _w, cx| {
+                this.dispatch(KeyAction::Cancel, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
+                this.dispatch(KeyAction::ReadDescription, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleSummaryAct, _w, cx| {

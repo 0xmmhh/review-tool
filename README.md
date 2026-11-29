@@ -24,7 +24,7 @@ A pull request page shows every file at once and leaves you to find the order, t
 2. **Description.** Read the PR text, then start the review.
 3. **Steps.** The agent groups the changes into ordered steps ("Step 3 of 7") with a short instruction and notes on specific changes (interesting, risk, question, nit). Without an agent you get one step per file.
 4. **Code.** Move with `j` / `k`, approve a change with `l`, comment with `m`, ask the agent with `a`. Low-risk changes fold into one line.
-5. **Comments.** The PR conversation from GitHub, with replies.
+5. **Conversation.** The PR conversation from GitHub, with replies.
 6. **Submit.** Coverage, CI checks and your comments in one place. Approve, request changes or comment, and the review goes to GitHub as one review. Or copy it as a prompt for a coding agent (`Y`).
 
 Approvals are saved per change and survive when the PR is updated, so the second round starts with what changed since your review.
@@ -50,8 +50,8 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `a` | ask the agent about the cursor line |
 | `]n` / `[n` | next / previous agent note (`⇧M` turns it into a comment, `x` hides it) |
 | `]t` / `[t` | next / previous comment thread |
-| `s` | one column or side by side |
-| `tab` | next tab (Code, Comments, Submit) |
+| `s` | unified or split |
+| `tab` | next tab (Code, Conversation, Submit) |
 | `d` | read the description |
 | `gd` | have the agent draft the description of your own PR |
 | `Y` | copy the review as a prompt for an AI agent |
@@ -95,7 +95,7 @@ Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample
 
 ## Settings
 
-`⌘,` opens them; they are saved in `settings.json`. Agent and model, review strictness, answer length, your own instructions to the agent, how PR descriptions are drafted, one column or side by side, wrapping, agent notes, theme, fonts, code size, window style (solid, glass, aurora), and animations.
+`⌘,` opens them; they are saved in `settings.json`. Agent and model, review strictness, answer length, your own instructions to the agent, how PR descriptions are drafted, the diff view (unified or split), wrapping, agent notes, theme, fonts, code size, window style (solid, glass, aurora), and motion.
 
 ## Built with
 
@@ -124,4 +124,4 @@ Work is tracked in `tasks/` (one card per task, see [tasks/INDEX.md](tasks/INDEX
 
 ## License
 
-MIT, see the `license` field in [Cargo.toml](Cargo.toml).
+MIT, see [LICENSE](LICENSE).

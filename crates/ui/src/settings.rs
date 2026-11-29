@@ -37,6 +37,9 @@ pub struct Settings {
     pub code_font: Option<String>,
     /// The diff's text size in px (rows stay 20 px tall).
     pub code_size: Option<u8>,
+    /// The interface's text size in px (everything but code, T-156);
+    /// 14 is the size the layout was drawn for.
+    pub ui_size: Option<u8>,
     /// "unified" (default) or "split" (T-106).
     pub diff_view: Option<String>,
     /// Wrap long lines instead of scrolling them sideways (T-124).
@@ -59,6 +62,10 @@ pub struct Settings {
 /// The diff font and size when nothing is set.
 pub const CODE_FONT: &str = "Menlo";
 pub const CODE_SIZE: u8 = 14;
+/// The interface text size the layout is drawn for, and the sizes offered.
+pub const UI_SIZE: u8 = 14;
+pub const UI_SIZES: [u8; 5] = [12, 13, 14, 15, 16];
+
 /// Code sizes that fit the fixed 20 px rows.
 pub const CODE_SIZES: [u8; 4] = [12, 13, 14, 15];
 
@@ -77,6 +84,7 @@ impl Settings {
             keys: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
+            ui_size: Some(UI_SIZE),
             diff_view: Some("unified".into()),
             diff_wrap: Some(false),
             ai_notes: Some(true),
@@ -260,6 +268,14 @@ pub fn ui_font() -> Option<String> {
 
 pub fn code_font() -> String {
     resolve(env("REVIEW_CODE_FONT"), get().code_font, CODE_FONT.into())
+}
+
+/// How much bigger or smaller than drawn the interface text is.
+pub fn ui_scale() -> f32 {
+    // Read under the lock, not through `get()` (a clone of every setting):
+    // every text size in a frame asks.
+    let size = store().read().ok().and_then(|s| s.ui_size);
+    f32::from(size.unwrap_or(UI_SIZE).clamp(11, 18)) / f32::from(UI_SIZE)
 }
 
 pub fn code_size() -> u8 {

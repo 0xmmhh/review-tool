@@ -78,12 +78,27 @@ const DIM: f32 = 0.55;
 /// A note card's button handler: (note index, "Comment with this"?).
 pub type NoteHandler = std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>;
 
+/// What a click on a row of the diff asks for (T-156): the same as the key
+/// shown on it. The numbers are step-local hunk indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    Approve(usize),
+    Undo(usize),
+    Comment(usize),
+    /// Fold or expand the change.
+    Toggle(usize),
+    /// Show more lines of a gap: 20 above the hunk below it, or 20 below the
+    /// hunk above it.
+    GapAbove(usize),
+    GapBelow(usize),
+}
+
+pub type RowHandler = std::rc::Rc<dyn Fn(RowAction, &mut gpui::App)>;
+
 /// View state of one hunk of the step (indexed by its step index).
 pub struct HunkState<'a> {
     /// Index into `Session::hunks`.
     pub k: usize,
-    /// Enclosing scope signature for the header.
-    pub scope: String,
     pub approved: bool,
     /// Agent category ("Plumbing"), folded by default.
     pub category: Option<&'a str>,
@@ -118,6 +133,8 @@ pub struct Ctx<'a> {
     /// A note card's button: (note index, `true` = "Comment with this",
     /// `false` = "Dismiss").
     pub on_note: Option<NoteHandler>,
+    /// A click on a row's key (approve, comment, show more lines, …).
+    pub on_row: Option<RowHandler>,
     /// M10: how far the composer has opened (0…1); lines below move down.
     pub composer_open: f32,
     /// The unified view's sideways scroll, px (T-124).
@@ -180,32 +197,59 @@ fn dots_gutter(t: &Theme) -> [gpui::Div; 2] {
     })
 }
 
+/// Whether a gap's key is `[` (more lines above the hunk below it) rather
+/// than `]`: always for the top gap, never for the bottom one, and between
+/// two hunks when the one below has the cursor.
+fn key_is_above(place: &GapPlace, below: Option<usize>, cursor_hunk: Option<usize>) -> bool {
+    match place {
+        GapPlace::Top => true,
+        GapPlace::Bottom => false,
+        GapPlace::Between => below.is_some() && below == cursor_hunk,
+    }
+}
+
 /// `⌃ [ read file above`, `⇕ ] 172 lines collapsed`, `⌄ ] read file below` (v2-02).
-fn gap_row(t: &Theme, row: &Row, cursor_hunk: Option<usize>) -> gpui::Div {
+fn gap_row(
+    t: &Theme,
+    row: &Row,
+    cursor_hunk: Option<usize>,
+    on_row: Option<&RowHandler>,
+) -> gpui::AnyElement {
     let Row::Gap {
         place,
         hidden,
         collapsed,
         below,
-        ..
+        above,
     } = row
     else {
-        return div();
+        return div().into_any_element();
+    };
+    // What a click does: the key shown on the row.
+    let click = match (place, key_is_above(place, *below, cursor_hunk)) {
+        (_, true) => below.map(RowAction::GapAbove),
+        (_, false) => above.map(RowAction::GapBelow),
     };
     let (glyph, key) = match place {
         GapPlace::Top => ("⌃", "["),
         GapPlace::Bottom => ("⌄", "]"),
         // `[` grows the hunk below the gap when it has the cursor.
-        GapPlace::Between if below.is_some() && *below == cursor_hunk => ("⇕", "["),
+        GapPlace::Between if key_is_above(place, *below, cursor_hunk) => ("⇕", "["),
         GapPlace::Between => ("⇕", "]"),
     };
+    let id = (
+        "gap",
+        above.unwrap_or(9999) * 10_000 + below.unwrap_or(9999),
+    );
     let text = match place {
         GapPlace::Top if !collapsed => "read file above".to_string(),
         GapPlace::Bottom if !collapsed => "read file below".to_string(),
         _ if *hidden == 1 => "1 line collapsed".to_string(),
         _ => format!("{hidden} lines collapsed"),
     };
+    let on = on_row.cloned();
     div()
+        .id(id)
         .h(px(GAP_H))
         .flex_none()
         .flex()
@@ -213,6 +257,10 @@ fn gap_row(t: &Theme, row: &Row, cursor_hunk: Option<usize>) -> gpui::Div {
         .gap_2()
         .pr_3()
         .bg(rgb(t.diff.hunk_bg))
+        .when(click.is_some() && on.is_some(), |d| {
+            d.cursor_pointer()
+                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+        })
         .children(dots_gutter(t))
         .child(div().w(px(13.)).flex_none())
         .child(
@@ -226,6 +274,12 @@ fn gap_row(t: &Theme, row: &Row, cursor_hunk: Option<usize>) -> gpui::Div {
                 .child(components::keycap(t, key))
                 .child(text),
         )
+        .on_click(move |_, _, app| {
+            if let (Some(on), Some(a)) = (&on, click) {
+                on(a, app);
+            }
+        })
+        .into_any_element()
 }
 
 /// The enclosing function's signature with "read 20" / "all N lines" (C.3a).
@@ -482,9 +536,20 @@ fn line_cell(
 }
 
 /// A key chip next to its icon; unfocused hunks show the icon only (C.3).
-/// `focus` (0…1) fades the key chip in and out as focus moves (M4).
-fn action(t: &Theme, icon: Icon, color: u32, key: &str, focus: f32, tint: bool) -> gpui::Div {
+/// `focus` (0…1) fades the key chip in and out as focus moves (M4). A click
+/// does what the key does (T-156).
+fn action(
+    t: &Theme,
+    icon: Icon,
+    color: u32,
+    key: &str,
+    focus: f32,
+    tint: bool,
+    click: (&'static str, usize, Option<RowAction>, Option<RowHandler>),
+) -> gpui::Stateful<gpui::Div> {
+    let (id, idx, act, on) = click;
     div()
+        .id((id, idx))
         .flex()
         .items_center()
         .gap_1()
@@ -492,9 +557,18 @@ fn action(t: &Theme, icon: Icon, color: u32, key: &str, focus: f32, tint: bool) 
         .py(px(2.))
         .rounded(px(crate::settings::rr(8.)))
         .when(tint, |d| d.bg(rgba(components::with_alpha(color, 0x40))))
+        .when(act.is_some() && on.is_some(), |d| {
+            d.cursor_pointer()
+                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+        })
         .child(components::icon(icon, 13., color))
         .when(focus > 0.01, |d| {
             d.child(components::keycap(t, key.to_string()).opacity(focus))
+        })
+        .on_click(move |_, _, app| {
+            if let (Some(on), Some(a)) = (&on, act) {
+                on(a, app);
+            }
         })
 }
 
@@ -633,13 +707,13 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                                 .rounded(px(crate::settings::rr(6.)))
                                 .bg(rgba(components::with_alpha(tag_color, 0x2e)))
                                 .text_color(rgb(tag_color))
-                                .text_size(px(13.))
+                                .text_size(components::fs(13.))
                                 .child(tag.to_string()),
                         )
                         .child(div().flex_1())
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(components::fs(13.))
                                 .text_color(rgb(t.colors.faint))
                                 .child("Only you see this"),
                         ),
@@ -651,7 +725,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                         .h(px(42.))
                         .flex_none()
                         .overflow_hidden()
-                        .text_size(px(15.))
+                        .text_size(components::fs(15.))
                         .line_height(px(21.))
                         .line_clamp(2)
                         .text_ellipsis()
@@ -664,7 +738,7 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                         .flex()
                         .items_center()
                         .gap(px(20.))
-                        .text_size(px(14.))
+                        .text_size(components::fs(14.))
                         // While a field has the keys the actions don't apply:
                         // the row keeps its height but stays empty (T-117).
                         .when(!cx.typing, |d| {
@@ -712,7 +786,7 @@ fn draft_row(t: &Theme, text: &str) -> gpui::Div {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(px(12.))
+                        .text_size(components::fs(12.))
                         .text_color(rgb(t.colors.faint))
                         .child(components::icon(Icon::MessageSquare, 13., t.colors.faint))
                         .child("Pending comment")
@@ -721,7 +795,7 @@ fn draft_row(t: &Theme, text: &str) -> gpui::Div {
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(components::fs(14.))
                         .line_height(px(20.))
                         .line_clamp(2)
                         .text_ellipsis()
@@ -748,6 +822,14 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .iter()
         .map(|&i| cx.hunks[i].focus_mix)
         .fold(0., f32::max);
+    // The change the card's buttons act on: its only one, else the one
+    // under the cursor.
+    let target = cx
+        .cursor
+        .map(|(h, _)| h)
+        .filter(|h| card.hunks.contains(h))
+        .or_else(|| card.hunks.first().copied())
+        .unwrap_or(0);
     let approved = only.is_some_and(|s| s.approved);
     let collapsed = only.is_some_and(|s| s.collapsed);
     let category = only
@@ -764,6 +846,20 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         .items_center()
         .gap_2()
         .px_3()
+        // A folded row opens when you click it (its key is space); the
+        // buttons after it sit on top of this.
+        .when_some(cx.on_row.clone().filter(|_| collapsed), |d, on| {
+            d.child(
+                div()
+                    .id(("hdr-toggle", target))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .cursor_pointer()
+                    .on_click(move |_, _, app| on(RowAction::Toggle(target), app)),
+            )
+        })
         .when(row_focus > 0.01, |d| {
             // One curve with the frame around the row (minus its border), so
             // the outline and the tint do not show two different corners.
@@ -853,8 +949,10 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 .text_ellipsis()
                 .text_xs()
                 .text_color(rgb(t.colors.muted))
+                // A single change shows only the path: the scope text that
+                // used to follow it read as the file's first line (T-156).
                 .child(match only {
-                    Some(s) => s.scope.clone(),
+                    Some(_) => String::new(),
                     None => format!("{} changes", card.hunks.len()),
                 }),
         )
@@ -895,7 +993,20 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
         })
         .when(approved, |d| {
             d.child(div().text_color(rgb(t.colors.success)).child("Approved"))
-                .child(action(t, Icon::Undo2, t.colors.muted, "u", focused, false))
+                .child(action(
+                    t,
+                    Icon::Undo2,
+                    t.colors.muted,
+                    "u",
+                    focused,
+                    false,
+                    (
+                        "hdr-undo",
+                        target,
+                        Some(RowAction::Undo(target)),
+                        cx.on_row.clone(),
+                    ),
+                ))
         })
         .when(!approved, |d| {
             d.when(!collapsed, |d| {
@@ -906,9 +1017,28 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     "m",
                     focused,
                     false,
+                    (
+                        "hdr-comment",
+                        target,
+                        Some(RowAction::Comment(target)),
+                        cx.on_row.clone(),
+                    ),
                 ))
             })
-            .child(action(t, Icon::Check, t.colors.success, "l", focused, true))
+            .child(action(
+                t,
+                Icon::Check,
+                t.colors.success,
+                "l",
+                focused,
+                true,
+                (
+                    "hdr-approve",
+                    target,
+                    Some(RowAction::Approve(target)),
+                    cx.on_row.clone(),
+                ),
+            ))
         })
 }
 
@@ -955,13 +1085,15 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
         .when(before > 0., |d| d.child(div().flex_none().h(px(before))))
         .children({
             card.rows[shown].iter().map(move |row| match row {
-                Row::Gap { .. } => gap_row(t, row, cursor_hunk),
-                Row::Scope { row, .. } => scope_row(t, row),
-                Row::Line { .. } => line_row(t, cx, row),
-                Row::Split { .. } => split_row(t, cx, row),
-                Row::Composer { .. } => composer_row(t, cx),
-                Row::Draft { text, .. } => draft_row(t, text),
-                Row::Note { idx, tag, text, .. } => note_row(t, cx, *idx, tag, text),
+                Row::Gap { .. } => gap_row(t, row, cursor_hunk, cx.on_row.as_ref()),
+                Row::Scope { row, .. } => scope_row(t, row).into_any_element(),
+                Row::Line { .. } => line_row(t, cx, row).into_any_element(),
+                Row::Split { .. } => split_row(t, cx, row).into_any_element(),
+                Row::Composer { .. } => composer_row(t, cx).into_any_element(),
+                Row::Draft { text, .. } => draft_row(t, text).into_any_element(),
+                Row::Note { idx, tag, text, .. } => {
+                    note_row(t, cx, *idx, tag, text).into_any_element()
+                }
             })
         })
         .when(after > 0., |d| d.child(div().flex_none().h(px(after))));
