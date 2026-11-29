@@ -6511,7 +6511,7 @@ impl AppView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(px(8.))
                             .children(steps),
                     ),
             )
