@@ -1,5 +1,8 @@
 use super::*;
 
+/// Space under the description card for the floating start bar.
+const DESC_BAR_ROOM: f32 = 72.;
+
 impl AppView {
     /// `gd`: the agent drafts the description of your own PR (T-114). The
     /// draft streams into an editor on the description page; ⌘↵ saves it.
@@ -239,14 +242,13 @@ impl AppView {
             .flex_col()
             .items_center()
             .pt(px(42.))
+            .pb(px(DESC_BAR_ROOM))
             .child(
                 self.card()
                     .w_full()
                     .max_w(px(840.))
-                    .flex_1()
+                    .flex_initial()
                     .min_h_0()
-                    .rounded_b(px(0.))
-                    .border_b_0()
                     .px(px(28.))
                     .py(px(24.))
                     .flex()
@@ -607,20 +609,21 @@ impl AppView {
             .flex_col()
             .items_center()
             .pt(px(42.))
+            // The bar with Start the review floats in this band under the card (T-173).
+            .pb(px(DESC_BAR_ROOM))
             .child(
                 self.card()
                     .id("pr-description")
                     .track_scroll(&self.desc_scroll)
                     .w_full()
                     .max_w(px(840.))
-                    .flex_1()
+                    // As tall as its text, up to the window: a short or empty
+                    // description is not stretched over an empty page.
+                    .flex_initial()
                     .min_h_0()
-                    .rounded_b(px(0.))
-                    .border_b_0()
                     .overflow_y_scroll()
                     .px(px(28.))
-                    .pt(px(24.))
-                    .pb(px(90.))
+                    .py(px(24.))
                     .flex()
                     .flex_col()
                     .gap(px(14.))

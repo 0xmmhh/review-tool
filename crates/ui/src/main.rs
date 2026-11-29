@@ -43,6 +43,10 @@ fn use_login_path() {
     }
 }
 
+/// Narrowest window. A tiled half of a 1280 pt screen is 640 pt, and a window
+/// that cannot get that small sticks out past the screen edge (T-173).
+const MIN_WINDOW_W: f32 = 560.;
+
 fn main() {
     use_login_path();
     let app = Application::with_platform(gpui_platform::current_platform(false))
@@ -61,12 +65,20 @@ fn main() {
         // Text fields, the window's vibrancy and the toolkit follow the chosen
         // palette, whatever the system appearance is (T-131).
         chrome::apply_appearance(settings::theme().appearance, cx);
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        // REVIEW_WINDOW=640x800 opens the window at that size (dev, to try narrow layouts).
+        let (w, h) = std::env::var("REVIEW_WINDOW")
+            .ok()
+            .and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .unwrap_or((1280., 800.));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         cx.spawn(async move |cx| {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(760.), px(520.))),
+                    window_min_size: Some(size(px(MIN_WINDOW_W), px(520.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("review".into()),
                         appears_transparent: true,
