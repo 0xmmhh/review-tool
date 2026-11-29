@@ -179,6 +179,7 @@ impl AppView {
         self.visual = None;
         self.hunk_cur = 0;
         self.line_cur = 0;
+        self.ext_cur = None;
         // The very top, not `scroll_to_item(0)`: that puts the first card's
         // top at the viewport's, under the floating step header (T-118).
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -197,37 +198,97 @@ impl AppView {
         })
     }
 
+    /// The revealed context line the cursor stands on, if any.
+    pub(super) fn cursor_reveal(&self) -> Option<rows::Reveal> {
+        let (step, h, line, r) = self.ext_cur?;
+        (step == self.nav.step && h == self.hunk_cur && line == self.line_cur).then_some(r)
+    }
+
+    /// The stop the cursor is on now.
+    pub(super) fn cursor_stop(&self) -> rows::Stop {
+        match self.cursor_reveal() {
+            Some(r) => rows::Stop::Rev(r),
+            None => rows::Stop::Body(self.line_cur),
+        }
+    }
+
+    /// Put the cursor on a stop of the step's hunk `h`. A revealed line keeps
+    /// `line_cur` on the hunk line next to it, so the rest of the code
+    /// still has a sane line.
+    pub(super) fn set_stop(&mut self, h: usize, stop: rows::Stop) {
+        self.hunk_cur = h;
+        match stop {
+            rows::Stop::Body(b) => {
+                self.line_cur = b;
+                self.ext_cur = None;
+            }
+            rows::Stop::Rev(r) => {
+                let n = self
+                    .step_hunks()
+                    .get(h)
+                    .map_or(0, |&k| self.s.hunks[k].lines.len());
+                self.line_cur = match r {
+                    rows::Reveal::Above(_) => 0,
+                    rows::Reveal::Below(_) => n.saturating_sub(1),
+                };
+                self.ext_cur = Some((self.nav.step, h, self.line_cur, r));
+            }
+        }
+    }
+
+    /// Whether hunk `k` shows lines it did not change (expanded or the
+    /// automatic function context).
+    fn shows_context(&self, k: usize) -> bool {
+        self.revealed(k) > 0 || self.revealed_below(k) > 0
+    }
+
+    /// The cursor's stops in the step's hunk `i`, top to bottom: its lines
+    /// and the revealed lines around them (T-168); one for a collapsed hunk.
+    pub(super) fn stop_list(&self, i: usize) -> Vec<rows::Stop> {
+        let Some(&k) = self.step_hunks().get(i) else {
+            return Vec::new();
+        };
+        if self.collapsed(k) {
+            return vec![rows::Stop::Body(0)];
+        }
+        if !crate::settings::split_view() && !self.shows_context(k) {
+            return (0..self.s.hunks[k].lines.len())
+                .map(rows::Stop::Body)
+                .collect();
+        }
+        rows::hunk_stops(&self.card_models(self.nav.step), i)
+    }
+
+    /// Where the cursor is in `list`.
+    fn stop_index(&self, list: &[rows::Stop]) -> usize {
+        let here = self.cursor_stop();
+        if let Some(i) = list.iter().position(|s| *s == here) {
+            return i;
+        }
+        // Split view: the cursor may be on the other side of a row.
+        if let rows::Stop::Body(b) = here
+            && crate::settings::split_view()
+        {
+            let cards = self.card_models(self.nav.step);
+            if let Some((_, Some(other))) = rows::split_place(&cards, self.hunk_cur, b)
+                && let Some(i) = list.iter().position(|s| *s == rows::Stop::Body(other))
+            {
+                return i;
+            }
+        }
+        0
+    }
+
+    /// j/k: one stop up or down, spilling into the next hunk of the step at
+    /// the ends (side by side, one row at a time, T-117).
     pub(super) fn move_cursor(&mut self, d: isize) {
         if self.current_hunk().is_none() {
             return;
         }
-        // Side by side, j/k walk the rows (T-117).
-        if crate::settings::split_view() && !self.collapsed(self.step_hunks()[self.hunk_cur]) {
-            return self.move_split(d);
-        }
-        let n = self.stops(self.hunk_cur);
-        let next = self.line_cur as isize + d;
-        if next >= 0 && (next as usize) < n {
-            self.line_cur = next as usize;
-        } else if next < 0 && self.hunk_cur > 0 {
-            self.hunk_cur -= 1;
-            self.line_cur = self.stops(self.hunk_cur).saturating_sub(1);
-        } else if next >= n as isize && self.hunk_cur + 1 < self.step_hunks().len() {
-            self.hunk_cur += 1;
-            self.line_cur = 0;
-        }
-    }
-
-    /// j/k in split view: one row up or down, the new side when a row has
-    /// one, spilling into the next hunk at the ends.
-    pub(super) fn move_split(&mut self, d: isize) {
-        let cards = self.card_models(self.nav.step);
-        let order = rows::split_order(&cards, self.hunk_cur);
-        let here =
-            rows::split_place(&cards, self.hunk_cur, self.line_cur).map_or(0, |(stop, _)| stop);
-        let next = here as isize + d;
-        if next >= 0 && (next as usize) < order.len() {
-            self.line_cur = order[next as usize];
+        let list = self.stop_list(self.hunk_cur);
+        let next = self.stop_index(&list) as isize + d;
+        if next >= 0 && (next as usize) < list.len() {
+            self.set_stop(self.hunk_cur, list[next as usize]);
             return;
         }
         let n = self.step_hunks().len();
@@ -239,18 +300,9 @@ impl AppView {
         let Some(h) = to else {
             return;
         };
-        self.hunk_cur = h;
-        let k = self.step_hunks()[h];
-        if self.collapsed(k) {
-            self.line_cur = 0;
-            return;
-        }
-        let order = rows::split_order(&cards, h);
-        self.line_cur = if next < 0 {
-            order.last().copied().unwrap_or(0)
-        } else {
-            order.first().copied().unwrap_or(0)
-        };
+        let list = self.stop_list(h);
+        let stop = if next < 0 { list.last() } else { list.first() };
+        self.set_stop(h, stop.copied().unwrap_or(rows::Stop::Body(0)));
     }
 
     /// ← / → in split view: the line on the other side of the cursor row.
@@ -291,6 +343,7 @@ impl AppView {
         if let Some(i) = next {
             self.hunk_cur = i;
             self.line_cur = 0;
+            self.ext_cur = None;
         }
     }
 
@@ -594,7 +647,18 @@ impl AppView {
         let cx = diffview::Ctx {
             s: &self.s,
             hunks: &states,
-            cursor: cur.map(|h| (h, self.line_cur)),
+            cursor: cur.map(|h| {
+                // On a revealed line the arrow is on that row, not on a hunk line.
+                (
+                    h,
+                    if self.cursor_reveal().is_some() {
+                        usize::MAX
+                    } else {
+                        self.line_cur
+                    },
+                )
+            }),
+            cursor_reveal: cur.zip(self.cursor_reveal()),
             selection: self
                 .visual
                 .filter(|_| cur.is_some())
@@ -1014,8 +1078,10 @@ impl AppView {
                                             .flex()
                                             .flex_col()
                                             .children(cards)
-                                            // Room under the last card for the floating bars (T-167).
-                                            .child(div().h(px(64.)).flex_none()),
+                                            // Room under the last card for the floating bars
+                                            // (T-167); a frame that fits its content is
+                                            // short and clear of them.
+                                            .when(!fit, |d| d.child(div().h(px(64.)).flex_none())),
                                     )
                                     .when_some(leaving, |d, (prev, alpha)| {
                                         d.child(
@@ -1202,7 +1268,7 @@ impl AppView {
     /// Top of the cursor line in the diff column's content (unscrolled) px.
     pub(super) fn cursor_line_top(&self) -> Option<f32> {
         let cards = self.card_models(self.nav.step);
-        let (c, y) = rows::cursor_offset(&cards, self.hunk_cur, self.line_cur)?;
+        let (c, y) = rows::cursor_offset_at(&cards, self.hunk_cur, self.cursor_stop())?;
         // A collapsed hunk is drawn as its header only: the cursor is the card.
         let collapsed = self.step_hunks().get(self.hunk_cur).is_some_and(|&k| {
             self.collapsed(k) && !self.fx.collapse.contains_key(&self.s.hunks[k].id)

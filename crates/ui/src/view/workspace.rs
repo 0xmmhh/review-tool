@@ -17,6 +17,7 @@ impl AppView {
         if h != self.hunk_cur {
             self.hunk_cur = h;
             self.line_cur = 0;
+            self.ext_cur = None;
         }
         self.dispatch(key, cx);
         cx.notify();

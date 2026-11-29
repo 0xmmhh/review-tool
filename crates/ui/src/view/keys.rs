@@ -242,6 +242,14 @@ impl AppView {
                 let (before, step) = (self.hunk_cur, self.nav.step);
                 if action == KeyAction::AskAgent {
                     self.open_ask(cx);
+                } else if matches!(action, KeyAction::Comment | KeyAction::VisualLine)
+                    && self.cursor_reveal().is_some()
+                {
+                    // Revealed lines are not in the pull request's diff.
+                    self.show_toast(
+                        "Only changed lines can be commented on or selected".into(),
+                        cx,
+                    );
                 } else {
                     self.workspace_key(action);
                 }
@@ -453,6 +461,7 @@ impl AppView {
                 }
                 self.hunk_cur = h;
                 self.line_cur = line;
+                self.ext_cur = None;
                 self.follow = true;
             }
             KeyAction::NoteComment | KeyAction::NoteDismiss => {
@@ -831,15 +840,18 @@ impl AppView {
                 {
                     self.hunk_cur = h;
                     self.line_cur = l;
+                    self.ext_cur = None;
                 }
             }
             KeyAction::GoTop => {
                 self.hunk_cur = 0;
                 self.line_cur = 0;
+                self.ext_cur = None;
             }
             KeyAction::GoBottom => {
                 self.hunk_cur = self.step_hunks().len().saturating_sub(1);
                 self.line_cur = self.stops(self.hunk_cur).saturating_sub(1);
+                self.ext_cur = None;
             }
             KeyAction::ToggleFold => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone())

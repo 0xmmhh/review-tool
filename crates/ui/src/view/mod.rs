@@ -251,6 +251,9 @@ pub struct AppView {
     approved: HashSet<HunkId>,
     hunk_cur: usize,
     line_cur: usize,
+    /// The cursor stands on a revealed context line: step, hunk, the hunk line it
+    /// sits next to, and which line. Stale once any of the first three move (T-168).
+    ext_cur: Option<(usize, usize, usize, rows::Reveal)>,
     /// Context lines revealed above each hunk.
     expand: HashMap<HunkId, u32>,
     /// Context lines revealed below each hunk (`]`).
@@ -881,6 +884,7 @@ impl AppView {
             sidebar: true,
             hunk_cur: 0,
             line_cur: 0,
+            ext_cur: None,
             expand: HashMap::new(),
             expand_below: HashMap::new(),
             unfolded: HashSet::new(),

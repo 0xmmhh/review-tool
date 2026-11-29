@@ -115,6 +115,7 @@ impl AppView {
         }
         self.hunk_cur = h;
         self.line_cur = 0;
+        self.ext_cur = None;
         let k = self.s.steps[step].hunks[h];
         let id = self.s.hunks[k].id.clone();
         if self.collapsed(k) {

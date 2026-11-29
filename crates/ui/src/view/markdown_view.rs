@@ -152,6 +152,7 @@ impl AppView {
             .position(|&k| k == target.hunk)
             .unwrap_or(0);
         self.line_cur = target.line;
+        self.ext_cur = None;
         self.follow = true;
         if !target.exact {
             self.show_toast(

@@ -22,6 +22,9 @@ impl AppView {
     pub(super) fn ask_context(&self) -> Option<(String, String)> {
         let &k = self.step_hunks().get(self.hunk_cur)?;
         let h = &self.s.hunks[k];
+        if self.cursor_reveal().is_some() {
+            return None;
+        }
         let line_no = |l: &diff::Line| l.new_no.or(l.old_no);
         if let Some(a) = self.visual {
             let hunks: Vec<&Hunk> = self
