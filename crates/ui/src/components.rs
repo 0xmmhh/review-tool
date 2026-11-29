@@ -21,6 +21,12 @@ pub fn icon(icon: Icon, size: f32, color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
+/// A text size or line height drawn for the default interface size, scaled
+/// by the user's interface size (Settings, T-156).
+pub fn fs(v: f32) -> gpui::Pixels {
+    px((v * crate::settings::ui_scale()).round())
+}
+
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
 /// strong hairline border, `sunken2` fill, faint text.
 pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
@@ -36,7 +42,7 @@ pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
         .border_1()
         .border_color(rgba(t.colors.hairline_strong))
         .bg(rgb(t.colors.sunken2))
-        .text_size(px(scale::text("sm").0))
+        .text_size(fs(scale::text("sm").0))
         .line_height(px(KEYCAP_HEIGHT - 2.))
         .font_weight(FontWeight::MEDIUM)
         // muted, not faint: a key hint is read at a glance (T-136)
@@ -74,7 +80,7 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
         .flex()
         .items_center()
         .gap(px(scale::spacing(1.5)))
-        .text_size(px(scale::text("md").0))
+        .text_size(fs(scale::text("md").0))
         .text_color(rgb(t.colors.muted))
         .child(keycap(t, key.to_string()))
         .child(label.to_string())
@@ -83,7 +89,7 @@ pub fn hint(t: &Theme, key: &str, label: &str) -> Div {
 /// UPPERCASE, faint, small, medium weight: "YOUR PULL REQUESTS", "12 STEPS".
 pub fn section_label(t: &Theme, text: &str) -> Div {
     div()
-        .text_size(px(scale::text("sm").0))
+        .text_size(fs(scale::text("sm").0))
         .line_height(px(scale::text("sm").1))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(t.colors.faint))
@@ -133,7 +139,7 @@ pub fn button(
         .items_center()
         .gap(px(scale::spacing(1.5)))
         .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
-        .text_size(px(scale::text("md").0))
+        .text_size(fs(scale::text("md").0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(fg))
         .cursor_pointer()
@@ -218,7 +224,7 @@ pub fn badge(t: &Theme, text: impl Into<SharedString>) -> Div {
         .items_center()
         .rounded(px(crate::settings::rr(scale::RADIUS_LG)))
         .bg(rgb(t.colors.note_bg))
-        .text_size(px(scale::text("sm").0))
+        .text_size(fs(scale::text("sm").0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(t.colors.note_fg))
         .child(text.into())
@@ -310,7 +316,7 @@ impl Render for Tooltip {
             // A long value (a title, a path) wraps instead of running off
             // the screen (T-126).
             .max_w(px(520.))
-            .text_size(px(scale::text("sm").0))
+            .text_size(fs(scale::text("sm").0))
             .text_color(rgb(t.colors.ink))
             .child(self.text.clone())
             .when_some(self.key.clone(), |d, k| d.child(keycap(t, k)))
