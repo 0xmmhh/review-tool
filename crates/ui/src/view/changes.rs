@@ -1013,7 +1013,9 @@ impl AppView {
                                             .overflow_y_scroll()
                                             .flex()
                                             .flex_col()
-                                            .children(cards),
+                                            .children(cards)
+                                            // Room under the last card for the floating bars (T-167).
+                                            .child(div().h(px(64.)).flex_none()),
                                     )
                                     .when_some(leaving, |d, (prev, alpha)| {
                                         d.child(
@@ -1064,13 +1066,15 @@ impl AppView {
                                         KeyAction::Comment,
                                         cx,
                                     ))
-                                    .child(self.key_btn(
-                                        "bar-ask",
-                                        &k(KeyAction::AskAgent),
-                                        "ask",
-                                        KeyAction::AskAgent,
-                                        cx,
-                                    ))
+                                    .when(self.agent_available(), |d| {
+                                        d.child(self.key_btn(
+                                            "bar-ask",
+                                            &k(KeyAction::AskAgent),
+                                            "ask",
+                                            KeyAction::AskAgent,
+                                            cx,
+                                        ))
+                                    })
                                     .child(self.key_btn(
                                         "bar-next-step",
                                         &k(KeyAction::NextStep),
@@ -1088,26 +1092,31 @@ impl AppView {
                             ),
                         )
                     })
-                    .when(!self.ask_open && self.fx.ask_dock.is_none(), |d| {
-                        d.child(
-                            div().absolute().bottom(px(16.)).right(px(16.)).child(
-                                components::glass_bar(t)
-                                    .relative()
-                                    .child(crate::transitions::probe(&self.pill_spot))
-                                    .id("ask-pill")
-                                    .cursor_pointer()
-                                    .py(px(6.))
-                                    .text_size(crate::components::fs(15.))
-                                    .child(components::agent_icon(t, &agent_name(), 18.))
-                                    .child(format!("Ask {}", agent_name()))
-                                    .child(components::keycap(
-                                        t,
-                                        self.keymap.label(KeyAction::AskAgent),
-                                    ))
-                                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenAsk), cx)),
-                            ),
-                        )
-                    })
+                    .when(
+                        self.agent_available() && !self.ask_open && self.fx.ask_dock.is_none(),
+                        |d| {
+                            d.child(
+                                div().absolute().bottom(px(16.)).right(px(16.)).child(
+                                    components::glass_bar(t)
+                                        .relative()
+                                        .child(crate::transitions::probe(&self.pill_spot))
+                                        .id("ask-pill")
+                                        .cursor_pointer()
+                                        .py(px(6.))
+                                        .text_size(crate::components::fs(15.))
+                                        .child(components::agent_icon(t, &agent_name(), 18.))
+                                        .child(format!("Ask {}", agent_name()))
+                                        .child(components::keycap(
+                                            t,
+                                            self.keymap.label(KeyAction::AskAgent),
+                                        ))
+                                        .on_click(|_, w, cx| {
+                                            w.dispatch_action(Box::new(OpenAsk), cx)
+                                        }),
+                                ),
+                            )
+                        },
+                    )
                     .when_some(self.bottom_pill(now), |d, pill| {
                         d.child(
                             div()

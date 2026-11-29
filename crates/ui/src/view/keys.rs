@@ -240,7 +240,11 @@ impl AppView {
             } if self.note_key(action, cx) => {}
             Screen::Workspace { .. } => {
                 let (before, step) = (self.hunk_cur, self.nav.step);
-                self.workspace_key(action);
+                if action == KeyAction::AskAgent {
+                    self.open_ask(cx);
+                } else {
+                    self.workspace_key(action);
+                }
                 if self.hunk_cur != before && self.nav.step == step {
                     self.fx.focus = Some((before, Instant::now()));
                 }
@@ -872,7 +876,8 @@ impl AppView {
                     }
                 }
             }
-            KeyAction::AskAgent => self.open_ask(),
+            // Handled in `dispatch` (it needs the context for the "no agent" toast).
+            KeyAction::AskAgent => {}
             // esc closes the Ask panel first.
             KeyAction::Cancel if self.ask_open => {
                 self.ask_open = false;

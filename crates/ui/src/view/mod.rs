@@ -118,6 +118,29 @@ fn step_title(title: &str) -> String {
     }
 }
 
+/// A step row's second line. The file name is left out when the title
+/// already says it (the fallback plan titles a step by its path); the
+/// count reads in words.
+fn step_subtitle(title: &str, files: &str, done: u32, total: u32) -> String {
+    let (name, more) = match files.split_once(" +") {
+        Some((n, m)) => (n, Some(m)),
+        None => (files, None),
+    };
+    let count = format!("{done} of {total} reviewed");
+    let title = step_title(title);
+    let shown = if !name.is_empty() && title.contains(name) {
+        more.map(|m| format!("+{m} more files"))
+    } else if files.is_empty() {
+        None
+    } else {
+        Some(files.to_string())
+    };
+    match shown {
+        Some(f) => format!("{f}, {count}"),
+        None => count,
+    }
+}
+
 /// The fallback plan's instruction restates its title and says nothing new.
 fn is_fallback_instruction(text: &str) -> bool {
     text.starts_with("Read the changes in ") && text.ends_with("what the description says.")
@@ -384,6 +407,8 @@ pub struct AppView {
     settings_scroll: ScrollHandle,
     /// The first-run checklist while open, and its click handler (T-111).
     setup: Option<crate::setup::State>,
+    /// Whether the configured agent is installed; `None` until checked (T-167).
+    agent_ok: Option<bool>,
     setup_handler: Option<crate::setup::Handler>,
     /// The PR's importance changed: plan it again (T-110).
     replan: bool,
@@ -919,6 +944,7 @@ impl AppView {
             settings_scroll: ScrollHandle::new(),
             replan: false,
             setup: None,
+            agent_ok: None,
             setup_handler: None,
             planning: None,
             plan_error: None,
@@ -1018,6 +1044,7 @@ impl AppView {
             // T-111: a new user sees what is missing (gh, sign-in, agent).
             me.recheck_setup(cx, true);
         }
+        me.refresh_agent_ok(cx);
         let view = cx.entity().downgrade();
         me.ref_handler = Some(Rc::new({
             let view = view.clone();
@@ -1258,6 +1285,23 @@ fn scroll_by(handle: &ScrollHandle, a: KeyAction) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_step_row_does_not_repeat_the_file_its_title_names() {
+        use super::step_subtitle;
+        let t = "Review crates/shell/src/keymap.rs";
+        assert_eq!(step_subtitle(t, "keymap.rs", 0, 8), "0 of 8 reviewed");
+        assert_eq!(
+            step_subtitle(t, "keymap.rs +2", 1, 8),
+            "+2 more files, 1 of 8 reviewed"
+        );
+        // An agent's title says nothing about files: the name stays.
+        assert_eq!(
+            step_subtitle("Add the cache layer", "cache.rs +1", 0, 3),
+            "cache.rs +1, 0 of 3 reviewed"
+        );
+        assert_eq!(step_subtitle("x", "", 0, 0), "0 of 0 reviewed");
+    }
+
     #[test]
     fn history_goes_back_and_forward_and_forgets_the_future_on_a_new_screen() {
         use super::*;

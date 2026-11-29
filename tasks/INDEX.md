@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-166.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-167.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -57,6 +57,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-142 | Description page tidy-up, draft box, sidebar footer shows you | done (Opus) |
 | T-143 | PR description and step header, second pass | done |
 | T-144 | Agent notes switch, quieter sidebar and Submit | done |
+| T-167 | Step rows without repeated file, room under the last card, no Ask without an agent | done (Opus) |
 | T-166 | Split view.rs into 17 files under view/, no behaviour change | done (Opus) |
 | T-165 | Docs up to date: HANDOFF §0 plan, ARCHITECTURE rewritten | done (Opus) |
 | T-159 | Wider sidebar, Submit card explains what it does | done |

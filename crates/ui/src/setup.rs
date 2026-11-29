@@ -35,6 +35,11 @@ fn path() -> String {
     agent::acp::login_path().unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
 }
 
+/// Whether the configured agent's program is installed (T-167).
+pub fn agent_installed() -> bool {
+    program_found(&crate::settings::agent_cmd())
+}
+
 fn program_found(cmd: &str) -> bool {
     let Some(prog) = cmd.split_whitespace().next() else {
         return false;
