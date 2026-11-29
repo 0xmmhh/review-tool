@@ -45,7 +45,17 @@ All external processes go through `git::Runner`, so tests use `FakeRunner` and n
 | file | what it owns |
 |---|---|
 | `main.rs` | args, window (blurred, transparent title bar, min 1100×700), `--demo`, `--offline`, `--sandbox`, `--gallery`, `REPO [BASE]` |
-| `view.rs` | `AppView`: everything stateful about the UI: key dispatch, all screens (queue, description, sidebar, step header, changes, Comments, Submit, Ask, help, setup, settings entry), PR open/prepare, motion state `Fx`. **About 9.8k lines; T-166 splits it.** |
+| `view/mod.rs` | `AppView` (the state of the whole UI), `Options`, the motion state `Fx`, shared small types and helpers, `new`, toasts and the tests |
+| `view/render.rs` | `impl Render for AppView`: picks the screen and draws overlays |
+| `view/keys.rs`, `view/devhooks.rs` | key input: `on_key`, `dispatch` and the per-screen key handlers; the `REVIEW_KEYS*` replay hooks |
+| `view/queue_screen.rs`, `view/open.rs` | the queue screen; opening a PR (prepare, planning, round, checks, refresh) |
+| `view/description.rs`, `view/markdown_view.rs` | description page, summary, draft box, hero title; markdown blocks and `path:line` links |
+| `view/sidebar.rs`, `view/workspace.rs`, `view/widgets.rs` | sidebar and rail, history arrows, avatars; the workspace frame, tab switch, motion tick; small key/button widgets |
+| `view/changes.rs`, `view/composer.rs` | the Code tab: step cards, cursor, expand, approve, notes; the comment composer |
+| `view/comments.rs`, `view/submit.rs` | the Comments tab (timeline, replies); Submit (verdict, checks, sent review) |
+| `view/ask_panel.rs`, `view/settings_setup.rs` | the Ask panel and its morph; settings and setup entry, the `?` sheet |
+
+All of `view/*` are extra `impl AppView` blocks (T-166). Fields and helpers are private to `view` and visible to its children; a method used from another file is `pub(super)`. Add new screen code to the file of its screen, not to `mod.rs`.
 | `session.rs` | `Session` (see above) |
 | `rows.rs`, `diffview.rs` | row model and its drawing (`file_card`) |
 | `queue.rs` | `QueueModel` (sections, selection, filter, relative time) |

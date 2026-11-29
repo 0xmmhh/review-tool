@@ -1,17 +1,17 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-29 (after T-165). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
+Last updated: 2026-11-29 (after T-166). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
 ## 0. Start here: what to do next (2026-11-29)
-State: `main` is at T-165, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
+State: `main` is at T-166, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
 
 **Decisions the user made on 2026-11-29 (T-154):** keyboard actions are instant, with a Settings switch "Animate key presses"; Solid is the default look (Glass stays as an opt-in); the four ported themes bring their own fonts; Cute Cupcake's accent text is darkened; the footer name stays plain text until there is an account feature. **Skipped on purpose:** Impeccable `critique` and more VS Code themes (the user will say when). Feedback items 1-5 of the T-156 batch are all done (T-157, T-158); a terminal inside the Ask panel was dropped.
 
 **The plan (agreed with the user, 2026-11-29, after a general review). Functionality first, looks last. One task per line, in this order:**
 1. ~~T-165~~ docs brought up to date (this file, `ARCHITECTURE.md`, INDEX).
-2. **T-166: split `view.rs`** (about 9.8k lines, 200+ functions) into modules per screen (queue, description, workspace, Comments, Submit, Ask, keys/dispatch) with `AppView` and dispatch staying central. Move code only, no behaviour change: tests and `shot.sh` before/after must match. Update `ARCHITECTURE.md` (ui table) and §3 "ui modules" at the end.
+2. ~~T-166~~ done: `view.rs` (9.8k lines) is now `view/` with 17 files, see ARCHITECTURE. The biggest are `mod.rs` (1.3k) and `changes.rs` (1.2k).
 3. **T-167: small usability fixes.** (a) Sidebar step row: do not repeat the file name (`crates/x/y.rs` then `y.rs, 0/8`); show only the count. (b) The floating keys bar in the diff covers the last lines: leave room at the bottom or move it. (c) Hide the "Ask" pill when no agent is set up (no `a` key hint in the bar or in `?` either; pressing `a` shows a short "No agent set up" message). The pill reads "Ask false" today when the agent command is `false`.
 4. **T-168: full live review on `0xjjdd/review-playground`.** The user allowed (2026-11-29) posting **as the test account `0xjjdd`, without asking per post** (`GH_TOKEN=$(gh auth token -u 0xjjdd)`; keep the active `gh` account 0xmmhh; never post as 0xmmhh or anywhere else without asking). Cover: inline comment, held comments, submit as request changes and as approve, thread reply, second round after a new commit. Write the findings on the task card, fix in separate commits.
 5. **T-169: install and release.** `install.sh`, a GitHub Release with an ad-hoc signed `Review.app` (arm64 + x86_64), a Homebrew formula (§6 A item 29.4). Ask the user what goes into the public repo first (it is private today).
@@ -85,7 +85,7 @@ Source documents (in `../review-tool-handoff/`):
 
 ### `ui` modules
 - `main.rs`: args, window (blurred, transparent titlebar, min 1100×700, VibrantDark). `--demo`, `--offline`, `--sandbox`, `--gallery`, `REPO [BASE]`.
-- `view.rs`: `AppView`, the big one (about 9.8k lines; T-166 splits it) (also `History` for the sidebar arrows, `card_radius()`, `user_tile`). Key dispatch, screens (queue, description, sidebar, step header, changes, verdict, help), PR open/prepare, motion state `Fx`.
+- `view/` (T-166, was one 9.8k-line `view.rs`): `mod.rs` has `AppView`, `Fx` and shared helpers; the screens are in sibling files (table in `docs/ARCHITECTURE.md`). `AppView` (also `History` for the sidebar arrows, `card_radius()`, `user_tile`). Key dispatch, screens (queue, description, sidebar, step header, changes, verdict, help), PR open/prepare, motion state `Fx`.
 - `session.rs`: `Session` (one review: hunks, steps, files from disk, tree-sitter cache, store). Constructors: `load` (local git diff), `from_pr` (GitHub PR worktree), `demo`, `empty`.
 - `queue.rs`: `QueueModel` (sections, selection, show older, relative time).
 - `markdown.rs`: PR body → blocks.

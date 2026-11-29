@@ -1,0 +1,681 @@
+use super::*;
+
+impl AppView {
+    /// Threads on lines in the Comments timeline: (item index, the id to
+    /// reply to, "path:line").
+    pub(super) fn thread_places(&self) -> Vec<(usize, Option<u64>, String)> {
+        let Some((_, entries)) = &self.conversation else {
+            return Vec::new();
+        };
+        crate::timeline::timeline(entries)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| match item {
+                crate::timeline::Item::Thread {
+                    path,
+                    line,
+                    entries,
+                } => {
+                    let id = entries.iter().find_map(|e| match &e.kind {
+                        git::EntryKind::Inline { id, .. } => *id,
+                        _ => None,
+                    });
+                    let place = line.map_or(path.to_string(), |l| format!("{path}:{l}"));
+                    Some((i, id, place))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The conversation of the PR under review: from the cache at once,
+    /// then from GitHub in the background.
+    pub(super) fn load_conversation(&mut self, cx: &mut Context<Self>) {
+        self.fetch_conversation(false, cx);
+    }
+
+    /// Reload the open PR's comments and reviews. With `announce`, what
+    /// others added since the last load is said in a toast (T-121).
+    pub(super) fn fetch_conversation(&mut self, announce: bool, cx: &mut Context<Self>) {
+        let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
+            return;
+        };
+        // Dev: a long made-up conversation instead of GitHub's (T-115).
+        if crate::worst::enabled() {
+            self.conversation = Some((pr, crate::worst::conversation()));
+            self.conversation_error = None;
+            return;
+        }
+        if let Some(n) = std::env::var("REVIEW_MOCK_COMMENTS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+        {
+            self.conversation = Some((pr, crate::timeline::mock(n)));
+            self.conversation_error = None;
+            return;
+        }
+        if self.conversation.as_ref().is_none_or(|(p, _)| *p != pr) {
+            self.conversation = JsonCache::new(JsonCache::default_dir())
+                .load::<Vec<git::Entry>>(&git::conversation_key(&pr))
+                .map(|c| (pr.clone(), c.value));
+        }
+        self.conversation_error = None;
+        let fetch_pr = pr.clone();
+        let fetch = cx.background_executor().spawn(async move {
+            let gh = GithubRest::new(SystemRunner);
+            let me = if announce { my_login(&gh) } else { None };
+            gh.conversation(&fetch_pr).map(|e| (e, me))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = fetch.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.s.pr.as_ref().is_none_or(|d| d.pr != pr) {
+                    return;
+                }
+                match result {
+                    Ok((entries, me)) => {
+                        let _ = JsonCache::new(JsonCache::default_dir())
+                            .save(&git::conversation_key(&pr), &entries);
+                        let before = view
+                            .conversation
+                            .as_ref()
+                            .filter(|(p, _)| *p == pr)
+                            .map(|(_, e)| e.clone());
+                        if let (true, Some(before)) = (announce, before)
+                            && let Some(msg) = activity_toast(&before, &entries, me.as_deref())
+                        {
+                            view.show_toast(msg, cx);
+                        }
+                        view.conversation = Some((pr, entries));
+                    }
+                    Err(err) => view.conversation_error = Some(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Post the composer's text as a PR comment (the user pressed ⌘↵), then
+    /// reload the conversation.
+    pub(super) fn post_reply(&mut self, cx: &mut Context<Self>) {
+        let (Some(reply), Some(pr)) = (&self.reply, self.s.pr.as_ref().map(|d| d.pr.clone()))
+        else {
+            return;
+        };
+        let body = reply.read(cx).value().to_string();
+        if body.trim().is_empty() || self.posting {
+            return;
+        }
+        self.posting = true;
+        let job_pr = pr.clone();
+        // A selected thread gets the reply in it (T-117).
+        let thread = self
+            .thread_sel
+            .and_then(|i| self.thread_places().get(i).and_then(|(_, id, _)| *id));
+        let job = cx.background_executor().spawn(async move {
+            let gh = GithubRest::new(SystemRunner);
+            match thread {
+                Some(id) => gh.reply_inline(&job_pr, id, &body),
+                None => gh.add_comment(&job_pr, &body),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.posting = false;
+                match result {
+                    Ok(()) => {
+                        view.clear_reply = true;
+                        view.composing = None;
+                        view.focus_field = Some(None);
+                        view.toast = Some((format!("Commented on {}", pr.key()), Instant::now()));
+                        view.load_conversation(cx);
+                    }
+                    Err(err) => view.conversation_error = Some(format!("Could not post: {err}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Composer focus and clearing need the window: done at the start of a frame.
+    pub(super) fn sync_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.s.pr.is_some() && self.reply.is_none() {
+            self.reply = Some(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 8)
+                    .placeholder("Reply to the conversation…")
+            }));
+        }
+        if self.verdict_text.is_none() {
+            self.verdict_text = Some(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(3, 10)
+                    .placeholder("Add a note for the author, shown above your line comments")
+            }));
+        }
+        if self.ask_field.is_none() {
+            let field = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, 6)
+                    // ↵ asks, ⇧↵ is a new line (v1-10). The field's own
+                    // binding takes ↵ before the view sees it.
+                    .submit_on_enter(true)
+                    .placeholder("Ask about this line, or anything in the repository")
+            });
+            cx.subscribe(&field, |this, _, ev: &InputEvent, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.submit_ask(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.ask_field = Some(field);
+        }
+        if let Some(a) = self.ask_field.clone()
+            && std::mem::take(&mut self.clear_ask)
+        {
+            a.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        if self.agent_field.is_none() {
+            let field = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .submit_on_enter(true)
+                    .placeholder(agent::acp::DEFAULT_AGENT_CMD)
+            });
+            cx.subscribe(&field, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_agent_cmd(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.agent_field = Some(field);
+        }
+        if let Some(a) = self.agent_field.clone()
+            && let Some(text) = self.fill_agent.take()
+        {
+            a.update(cx, |r, cx| r.set_value(text, window, cx));
+        }
+        if self.filter_field.is_none() {
+            let field = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .submit_on_enter(true)
+                    .placeholder("Filter by title, repository, author or #number")
+            });
+            cx.subscribe(&field, |this, f, ev: &InputEvent, cx| match ev {
+                InputEvent::Change => {
+                    let v = f.read(cx).value().to_string();
+                    this.queue.set_filter(&v);
+                    cx.notify();
+                }
+                // ↵ keeps the filter and gives j/k back to the list.
+                InputEvent::PressEnter { .. } => {
+                    this.composing = None;
+                    this.focus_field = Some(None);
+                    cx.notify();
+                }
+                _ => {}
+            })
+            .detach();
+            self.filter_field = Some(field);
+        }
+        if let Some(f) = self.filter_field.clone()
+            && std::mem::take(&mut self.clear_filter)
+        {
+            f.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        if self.desc_field.is_none() {
+            self.desc_field = Some(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(8, 28)
+                    .placeholder("The description of your pull request")
+            }));
+        }
+        if let Some(f) = self.desc_field.clone()
+            && let Some(text) = self.fill_desc.take()
+        {
+            f.update(cx, |r, cx| r.set_value(text, window, cx));
+        }
+        if self.comment_field.is_none() {
+            self.comment_field = Some(cx.new(|cx| {
+                TextareaState::new(window, cx).placeholder("Leave a comment on this line")
+            }));
+        }
+        if let Some(reply) = self.reply.clone()
+            && std::mem::take(&mut self.clear_reply)
+        {
+            reply.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        if let Some(c) = self.comment_field.clone()
+            && std::mem::take(&mut self.clear_comment)
+        {
+            c.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        if let Some(v) = self.verdict_text.clone()
+            && std::mem::take(&mut self.clear_verdict)
+        {
+            v.update(cx, |r, cx| r.set_value("", window, cx));
+        }
+        match self.focus_field.take() {
+            Some(Some(f)) => {
+                if let Some(field) = self.field(f).cloned() {
+                    field.update(cx, |r, cx| r.focus(window, cx));
+                }
+            }
+            Some(None) => window.focus(&self.focus, cx),
+            None => {}
+        }
+    }
+
+    /// The Conversation tab (T-062): the PR's comments and reviews, oldest
+    /// first, and a reply composer at the bottom.
+    /// One timeline item of the Comments tab (T-115): a comment bubble, a
+    /// review event, or a thread of inline comments on one line.
+    pub(super) fn timeline_item(
+        &self,
+        item: &crate::timeline::Item,
+        now: i64,
+        selected: bool,
+    ) -> gpui::Div {
+        use crate::timeline::Item;
+        let t = &self.theme;
+        let when = |e: &git::Entry| {
+            div()
+                .text_size(crate::components::fs(13.))
+                .text_color(rgb(t.colors.faint))
+                .child(queue::relative_time(&e.created_at, now))
+        };
+        let body = |e: &git::Entry| {
+            div()
+                .min_w_0()
+                .child(self.render_markdown(&markdown::parse(&e.body)))
+        };
+        // The left column: a 32 px marker over the timeline's thread.
+        let marker = |inner: gpui::Div| {
+            div()
+                .flex_none()
+                .w(px(32.))
+                .flex()
+                .justify_center()
+                .child(inner)
+        };
+        let dot = |icon: Icon, color: u32| {
+            div()
+                .size(px(28.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(t.colors.surface))
+                .border_1()
+                .border_color(rgba(components::with_alpha(color, 0x66)))
+                .child(components::icon(icon, 14., color))
+        };
+        let bubble = || {
+            div()
+                .flex_1()
+                .min_w_0()
+                .rounded(px(crate::settings::rr(10.)))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
+                .overflow_hidden()
+        };
+        let bubble_head = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(14.))
+                .py(px(7.))
+                .bg(rgba(t.colors.glass_hover))
+                .border_b_1()
+                .border_color(rgba(t.colors.hairline))
+                .text_size(crate::components::fs(14.))
+        };
+        let name = |who: &str| {
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(t.colors.ink))
+                .child(who.to_string())
+        };
+        // Each item draws its piece of the timeline's thread behind the
+        // markers, so the items stay direct children of the scroll view
+        // (T-117: `]t` scrolls to a thread by index).
+        let row = || {
+            div().relative().flex().items_start().gap(px(12.)).child(
+                div()
+                    .absolute()
+                    .top(px(14.))
+                    .bottom(px(-18.))
+                    .left(px(15.))
+                    .w(px(2.))
+                    .bg(rgba(t.colors.hairline)),
+            )
+        };
+        match item {
+            Item::Comment(e) => row().child(marker(self.user_avatar(&e.author, 28.))).child(
+                bubble()
+                    .child(
+                        bubble_head()
+                            .child(name(&e.author))
+                            .child(div().text_color(rgb(t.colors.faint)).child("commented"))
+                            .child(div().flex_1())
+                            .child(when(e)),
+                    )
+                    .child(div().px(px(14.)).py(px(10.)).child(body(e))),
+            ),
+            Item::Review(e) => {
+                let state = match &e.kind {
+                    git::EntryKind::Review { state } => state.as_str(),
+                    _ => "",
+                };
+                let (icon, color, what) = match state {
+                    "APPROVED" => (Icon::Check, t.colors.success, "approved these changes"),
+                    "CHANGES_REQUESTED" => (Icon::X, t.colors.deletion, "requested changes"),
+                    "DISMISSED" => (Icon::Undo2, t.colors.faint, "had a review dismissed"),
+                    _ => (Icon::MessageSquare, t.colors.muted, "reviewed"),
+                };
+                row().child(marker(dot(icon, color))).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .h(px(28.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(crate::components::fs(14.))
+                                .child(self.user_avatar(&e.author, 18.))
+                                .child(name(&e.author))
+                                .child(div().text_color(rgb(color)).child(what))
+                                .child(when(e)),
+                        )
+                        .when(!e.body.trim().is_empty(), |d| {
+                            d.child(bubble().child(div().px(px(14.)).py(px(10.)).child(body(e))))
+                        }),
+                )
+            }
+            Item::Thread {
+                path,
+                line,
+                entries,
+            } => {
+                // Paths differ at both ends: cut in the middle (T-123).
+                let place = match line {
+                    Some(l) => format!("{}:{l}", queue::middle(path, 64)),
+                    None => queue::middle(path, 64),
+                };
+                row()
+                    .child(marker(dot(Icon::MessageSquare, t.colors.brand)))
+                    .child(
+                        bubble()
+                            .when(selected, |d| {
+                                d.border_color(rgba(components::with_alpha(t.colors.brand, 0xcc)))
+                            })
+                            .child(
+                                bubble_head()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .font_family(diffview::mono())
+                                            .text_size(crate::components::fs(13.))
+                                            .text_color(rgb(t.colors.ink))
+                                            .child(place),
+                                    )
+                                    .when(line.is_none(), |d| {
+                                        d.child(components::badge(t, "Outdated"))
+                                    })
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .text_size(crate::components::fs(13.))
+                                            .text_color(rgb(t.colors.faint))
+                                            .child(match entries.len() {
+                                                1 => "1 comment".to_string(),
+                                                n => format!("{n} comments"),
+                                            }),
+                                    ),
+                            )
+                            // T-116: the lines the thread is about, from the
+                            // PR's head, the commented one marked.
+                            .children(line.and_then(|l| self.thread_snippet(path, l)))
+                            .children(entries.iter().enumerate().map(|(i, e)| {
+                                div()
+                                    .px(px(14.))
+                                    .py(px(10.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .when(i > 0, |d| {
+                                        d.border_t_1().border_color(rgba(t.colors.hairline))
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .text_size(crate::components::fs(14.))
+                                            .child(self.user_avatar(&e.author, 20.))
+                                            .child(name(&e.author))
+                                            .child(when(e)),
+                                    )
+                                    .child(body(e))
+                            })),
+                    )
+            }
+        }
+    }
+
+    /// Up to three lines of `path` ending at `line`, for a comment thread.
+    pub(super) fn thread_snippet(&self, path: &str, line: u32) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let file = self.s.file(path);
+        let l = line as usize;
+        if l == 0 || l > file.len() {
+            return None;
+        }
+        let from = l.saturating_sub(2).max(1);
+        Some(
+            div()
+                .py(px(6.))
+                .bg(rgba(t.colors.sunken))
+                .border_b_1()
+                .border_color(rgba(t.colors.hairline))
+                .font_family(diffview::mono())
+                .text_size(diffview::code_px())
+                .line_height(crate::components::fs(20.))
+                .children((from..=l).map(|n| {
+                    let here = n == l;
+                    div()
+                        .flex()
+                        .px(px(14.))
+                        .when(here, |d| {
+                            d.bg(rgba(components::with_alpha(t.colors.brand, 0x1c)))
+                        })
+                        .child(
+                            div()
+                                .w(px(40.))
+                                .flex_none()
+                                .text_color(rgb(if here { t.colors.brand } else { t.colors.faint }))
+                                .child(n.to_string()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(rgb(if here { t.colors.ink } else { t.colors.muted }))
+                                .child(file[n - 1].replace('\t', "    ")),
+                        )
+                })),
+        )
+    }
+
+    pub(super) fn render_conversation(&self) -> gpui::Div {
+        let t = &self.theme;
+        let Some(detail) = &self.s.pr else {
+            return self
+                .card()
+                .p_4()
+                .text_color(rgb(t.colors.muted))
+                .child("A local review has no conversation. Open a GitHub PR to see one.");
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let entries = self
+            .conversation
+            .as_ref()
+            .filter(|(p, _)| *p == detail.pr)
+            .map(|(_, e)| e.as_slice());
+        let list: Vec<gpui::Div> = match entries {
+            None if self.conversation_error.is_none() => vec![
+                div()
+                    .text_color(rgb(t.colors.faint))
+                    .child("Loading the conversation…"),
+            ],
+            None => Vec::new(),
+            Some([]) => vec![
+                div()
+                    .text_color(rgb(t.colors.faint))
+                    .child("No comments yet."),
+            ],
+            Some(entries) => {
+                let mut thread = 0;
+                crate::timeline::timeline(entries)
+                    .into_iter()
+                    .map(|item| {
+                        let selected = matches!(item, crate::timeline::Item::Thread { .. })
+                            && self.thread_sel == Some(thread);
+                        if matches!(item, crate::timeline::Item::Thread { .. }) {
+                            thread += 1;
+                        }
+                        self.timeline_item(&item, now, selected)
+                    })
+                    .collect()
+            }
+        };
+        self.card()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(20.))
+                    .py(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(rgba(t.colors.hairline))
+                    .child(
+                        div()
+                            .text_size(crate::components::fs(19.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Conversation"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("conversation")
+                    .track_scroll(&self.conv_scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(20.))
+                    .py(px(18.))
+                    .text_size(crate::components::fs(15.))
+                    .line_height(crate::components::fs(22.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.))
+                    .when_some(self.conversation_error.clone(), |d, err| {
+                        d.child(div().text_color(rgb(t.colors.deletion)).child(err))
+                    })
+                    .children(list),
+            )
+            .child(
+                div()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgba(t.colors.hairline))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .when_some(self.reply.as_ref(), |d, reply| {
+                        d.child(Textarea::new(reply))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(14.))
+                            .text_size(crate::components::fs(14.))
+                            .text_color(rgb(t.colors.muted))
+                            .map(|d| {
+                                if self.posting {
+                                    d.child("Posting…")
+                                } else {
+                                    // T-117: replies go into a picked thread.
+                                    let place = self.thread_sel.and_then(|i| {
+                                        self.thread_places().get(i).map(|(_, _, p)| p.clone())
+                                    });
+                                    let target = match &place {
+                                        Some(p) => format!("reply on {p}"),
+                                        None => "comment on GitHub".to_string(),
+                                    };
+                                    if self.composing == Some(Field::Reply) {
+                                        d.child(self.hint("esc", "stop writing")).child(
+                                            components::button(
+                                                t,
+                                                "reply-send",
+                                                ButtonKind::Primary,
+                                                None,
+                                                &format!("Send {target}"),
+                                                Some("⌘↵"),
+                                            )
+                                            .on_click(
+                                                |_, w, cx| {
+                                                    w.dispatch_action(Box::new(SendReply), cx)
+                                                },
+                                            ),
+                                        )
+                                    } else {
+                                        d.child(self.hint(
+                                            "↵",
+                                            if place.is_some() {
+                                                "reply in thread"
+                                            } else {
+                                                "reply"
+                                            },
+                                        ))
+                                        .child(self.hint(
+                                            &self.kl2(KeyAction::NextThread, KeyAction::PrevThread),
+                                            "threads",
+                                        ))
+                                        .when(place.is_some(), |d| {
+                                            d.child(self.hint("esc", "whole conversation"))
+                                        })
+                                        .child(self.hint(
+                                            &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
+                                            "scroll",
+                                        ))
+                                    }
+                                }
+                            }),
+                    ),
+            )
+    }
+}

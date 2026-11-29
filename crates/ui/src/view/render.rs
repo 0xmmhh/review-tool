@@ -1,0 +1,289 @@
+use super::*;
+
+impl Render for AppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_start = Instant::now();
+        diffview::load_fonts();
+        // text_xs / text_sm follow the interface size too (T-156).
+        window.set_rem_size(px(16. * crate::settings::ui_scale()));
+        // A palette picked in Settings applies at once (T-131).
+        let wanted = crate::settings::palette_id();
+        if wanted != self.palette {
+            self.palette = wanted;
+            self.theme = crate::settings::theme();
+            chrome::apply_appearance(self.theme.appearance, cx);
+        }
+        // State only changes between frames: the cards are rebuilt once per frame.
+        self.frame_cards.get_mut().clear();
+        self.tick_motion(window);
+        if std::mem::take(&mut self.round_refresh) {
+            self.load_round(cx);
+        }
+        // T-115: a narrow window shows the step rail instead of the sidebar.
+        self.win_w = f32::from(window.viewport_size().width);
+        self.narrow = self.win_w < NARROW_W;
+        if self.sidebar_room() || !matches!(self.nav.screen, Screen::Workspace { .. }) {
+            self.side_overlay = false;
+        }
+        if self.refreshing.is_some() {
+            window.request_animation_frame();
+        }
+        self.sync_reply(window, cx);
+        let t = &self.theme;
+        let now = Instant::now();
+        // M12: a tab switch, however it happened (keys, clicks, esc).
+        let shown = match self.nav.screen {
+            Screen::Workspace { tab, .. } => Some(tab),
+            _ => None,
+        };
+        if shown != self.last_tab {
+            if let (Some(prev), Some(tab)) = (self.last_tab, shown) {
+                self.fx.tab_change = Some((prev, now));
+                // Noticed after this frame's tick: ask for the next frames.
+                window.request_animation_frame();
+                if tab == Tab::Verdict {
+                    self.fx.verdict_in = Some(now);
+                }
+            }
+            self.last_tab = shown;
+        }
+        // T-127: an overlay opening fades and rises in; closing stays instant
+        // (a close should get out of the way).
+        let overlay = self.help || self.setup.is_some() || self.settings.is_some();
+        if overlay && !self.last_overlay {
+            self.fx.overlay_in = Some(now);
+            window.request_animation_frame();
+        }
+        self.last_overlay = overlay;
+        // T-124: the sidebar folds into the rail (and back) over a moment.
+        let side =
+            matches!(self.nav.screen, Screen::Workspace { .. }).then(|| self.sidebar_shown());
+        if let (Some(prev), Some(now_shown)) = (self.last_side, side)
+            && prev != now_shown
+        {
+            self.fx.side_slide = Some(now);
+            window.request_animation_frame();
+        }
+        self.last_side = side;
+        // M3: the hero takes off once its landing spot has been laid out.
+        // With no sidebar to land in (collapsed), or no spot after a moment,
+        // there is no flight.
+        let waited_long = self
+            .fx
+            .ws_enter
+            .is_none_or(|s| now.saturating_duration_since(s) > Duration::from_millis(400));
+        if let Some(h) = self.fx.hero.as_mut()
+            && h.start.is_none()
+        {
+            if !(self.sidebar && !self.narrow)
+                || (waited_long && self.side_title_spot.get().is_none())
+            {
+                self.fx.hero = None;
+            } else if self.side_title_spot.get().is_some() {
+                h.start = Some(now);
+            }
+        }
+        let body = match self.nav.screen.clone() {
+            Screen::Queue => self.render_queue(cx),
+            Screen::Description { .. } => match self.fx.sheet {
+                // M2: the queue fades out under the sheet dropping in.
+                Some(start) => {
+                    use crate::transitions as tr;
+                    let queue_out = eased_after(start, Duration::ZERO, tr::QUEUE_OUT, now);
+                    let drop = eased_after(start, Duration::ZERO, tr::SHEET_IN, now);
+                    let fade = if motion::reduced_motion() {
+                        1.
+                    } else {
+                        (tr::progress(start, Duration::ZERO, tr::SHEET_IN, now) * 2.).min(1.)
+                    };
+                    div()
+                        .size_full()
+                        .relative()
+                        .when(queue_out < 1., |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .opacity(1. - queue_out)
+                                    .child(self.render_queue(cx)),
+                            )
+                        })
+                        .child(
+                            self.render_description()
+                                .top(px(-tr::SHEET_DROP * (1. - drop)))
+                                .opacity(fade),
+                        )
+                }
+                None => self.render_description(),
+            },
+            Screen::Workspace { tab, .. } => self.render_workspace(tab, cx),
+        };
+        let hero = self.render_hero(now);
+        // ... and dropped after it, so code between frames never sees stale ones.
+        self.frame_cards.get_mut().clear();
+        self.fetch_avatars(cx);
+        // REVIEW_PROFILE=1 logs slow frames (building the element tree).
+        if std::env::var_os("REVIEW_PROFILE").is_some() {
+            let ms = frame_start.elapsed().as_secs_f32() * 1000.;
+            let gap = self
+                .last_frame
+                .replace(frame_start)
+                .map_or(0., |l| (frame_start - l).as_secs_f32() * 1000.);
+            eprintln!("review: frame built in {ms:.1} ms, {gap:.1} ms since the last");
+        }
+        div()
+            .id("root")
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &NextTabKey, _w, cx| {
+                if this.composing.is_none() && !this.overlay_open() {
+                    this.dispatch(KeyAction::NextTab, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevTabKey, _w, cx| {
+                if this.composing.is_none() && !this.overlay_open() {
+                    this.dispatch(KeyAction::PrevTab, cx);
+                }
+            }))
+            .when_some(crate::settings::ui_font(), |d, f| d.font_family(f))
+            .track_focus(&self.focus)
+            // The composer's text field handles keys itself, so ⌘↵ and esc
+            // are taken in the capture phase, before it sees them.
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                // Typing goes to the field whenever it has focus, also after
+                // a mouse click into it (keymap `Insert` mode then).
+                this.composing = [
+                    Field::Reply,
+                    Field::Verdict,
+                    Field::Comment,
+                    Field::Ask,
+                    Field::Description,
+                    Field::Filter,
+                ]
+                .into_iter()
+                .find(|&f| {
+                    this.field(f)
+                        .is_some_and(|r| r.focus_handle(cx).is_focused(window))
+                });
+                if this.composing.is_some() && this.composer_key(ev, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, ev, _w, cx| this.on_key(ev, cx)))
+            .on_action(cx.listener(|this, _: &chrome::BackToQueue, _w, cx| this.go_to_queue(cx)))
+            .on_action(
+                cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
+            )
+            .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
+            .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
+                this.cancel_composer();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &RetryAct, _w, cx| {
+                this.retry_agent(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &AskBackAct, _w, cx| {
+                this.dispatch(KeyAction::Cancel, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &VisualYankAct, _w, cx| {
+                this.dispatch(KeyAction::Yank, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &VisualEscAct, _w, cx| {
+                this.dispatch(KeyAction::Cancel, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
+                this.dispatch(KeyAction::ReadDescription, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSummaryAct, _w, cx| {
+                this.summary_open = !this.summary_open;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
+                this.open_ask();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SubmitAsk, _w, cx| this.submit_ask(cx)))
+            .on_action(cx.listener(|this, _: &SendReply, _w, cx| this.post_reply(cx)))
+            .on_action(cx.listener(|this, _: &StopAsk, _w, _cx| this.stop_ask()))
+            .on_action(cx.listener(|this, _: &DraftDesc, _w, cx| {
+                this.draft_description(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SaveDesc, _w, cx| {
+                this.save_description(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DescWrite, _w, cx| {
+                this.desc_to_write();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DescPreview, _w, cx| {
+                this.desc_to_preview(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DiscardDesc, _w, cx| {
+                this.discard_description();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SubmitApprove, _w, cx| {
+                this.submit_review(git::Verdict::Approve, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SubmitRequestChanges, _w, cx| {
+                this.submit_review(git::Verdict::RequestChanges, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenGithubBtn, _w, cx| {
+                this.dispatch(KeyAction::OpenOnGithub, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReviewAgainBtn, _w, cx| {
+                if this.sent_view().is_some_and(|x| x.new > 0) {
+                    this.go_first_new();
+                } else {
+                    this.review_again();
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &CopyForAgentBtn, _w, cx| {
+                this.dispatch(KeyAction::CopyForAgent, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SubmitComment, _w, cx| {
+                this.submit_review(git::Verdict::Comment, cx)
+            }))
+            .size_full()
+            .relative()
+            .text_color(rgb(t.colors.ink))
+            .child(chrome::chrome(t, body.into_any_element()))
+            .child(crate::transitions::probe(&self.root_spot))
+            .children(hero)
+            .when(self.help, |d| {
+                d.child(self.overlay_in(self.render_help(cx)))
+            })
+            .when_some(self.setup.as_ref(), |d, st| {
+                d.child(self.overlay_in(crate::setup::render(
+                    t,
+                    st,
+                    self.setup_handler.as_ref().expect("set in new"),
+                )))
+            })
+            .when_some(self.settings.as_ref(), |d, panel| {
+                let field = self
+                    .agent_field
+                    .as_ref()
+                    .filter(|_| self.composing == Some(Field::Agent))
+                    .map(|f| Textarea::new(f).into_any_element());
+                d.child(self.overlay_in(crate::settings_panel::render(
+                    t,
+                    panel,
+                    &crate::settings::get(),
+                    field,
+                    &self.settings_scroll,
+                    self.settings_handler.as_ref().expect("set in new"),
+                )))
+            })
+    }
+}
