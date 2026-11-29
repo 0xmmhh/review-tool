@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-160.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-161.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -59,6 +59,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-144 | Agent notes switch, quieter sidebar and Submit | done |
 | T-159 | Wider sidebar, Submit card explains what it does | done |
 | T-160 | More vertical room between sidebar steps | done (Opus) |
+| T-161 | Review queue: "Reviewed by you" section | done (Opus) |
 | T-158 | Esc closes Ask for real, Reviewed wording, Tab blocked under overlays, visible `d` key | done |
 | T-157 | Ask esc closes at once, closing morph ends on the pill, no check durations | done |
 | T-156 | Feedback batch: interface size, Conversation tab, clickable keys, header overflow, licence, website removed | done |

@@ -59,14 +59,16 @@ pub fn section_title(section: Option<QueueSection>) -> &'static str {
         None => "Local changes",
         Some(QueueSection::Yours) => "Your pull requests",
         Some(QueueSection::WaitingForYou) => "Waiting for you",
+        Some(QueueSection::Reviewed) => "Reviewed by you",
         Some(QueueSection::Involved) => "Mentioned or commented",
     }
 }
 
 /// Display order: what waits for your review first (user's choice,
 /// 2026-11-28; the video had yours first).
-const ORDER: [QueueSection; 3] = [
+const ORDER: [QueueSection; 4] = [
     QueueSection::WaitingForYou,
+    QueueSection::Reviewed,
     QueueSection::Yours,
     QueueSection::Involved,
 ];
