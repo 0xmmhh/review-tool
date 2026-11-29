@@ -1,0 +1,72 @@
+name: Release
+
+# Tag `vX.Y.Z` to publish: builds Review.app for Apple silicon and Intel, zips
+# them, writes SHA256SUMS and attaches them (and install.sh) to a GitHub release.
+# Run by hand (workflow_dispatch) to build the zips as artifacts without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Review.app (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build and sign Review.app
+        run: REVIEW_TARGET=${{ matrix.target }} ./scripts/bundle.sh
+
+      - name: Zip
+        run: ditto -c -k --keepParent target/Review.app Review-${{ matrix.arch }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Review-${{ matrix.arch }}
+          path: Review-${{ matrix.arch }}.zip
+          retention-days: 7
+
+  release:
+    name: GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum Review-*.zip > SHA256SUMS && cat SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp scripts/install.sh dist/install.sh
+          gh release create "$GITHUB_REF_NAME" --generate-notes \
+            dist/Review-arm64.zip dist/Review-x86_64.zip dist/SHA256SUMS dist/install.sh

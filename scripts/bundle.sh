@@ -1,17 +1,24 @@
 #!/bin/sh
 # Build the release binary and wrap it in target/Review.app (T-093).
 # Usage: scripts/bundle.sh [--install]   (--install copies it to ~/Applications)
+# REVIEW_TARGET=x86_64-apple-darwin builds for another CPU (release workflow).
 set -eu
 cd "$(dirname "$0")/.."
 
 VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=target/Review.app
 
-cargo build --release -p ui
+if [ -n "${REVIEW_TARGET:-}" ]; then
+    cargo build --release -p ui --target "$REVIEW_TARGET"
+    BIN=target/$REVIEW_TARGET/release/review
+else
+    cargo build --release -p ui
+    BIN=target/release/review
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/review "$APP/Contents/MacOS/review"
+cp "$BIN" "$APP/Contents/MacOS/review"
 if [ -f crates/ui/assets/AppIcon.icns ]; then
     cp crates/ui/assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
