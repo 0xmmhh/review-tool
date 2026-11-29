@@ -154,20 +154,20 @@ impl Item {
             Item::Agent => "Agent",
             Item::Model => "Model",
             Item::Strictness => "Review strictness",
-            Item::Answers => "Answers",
-            Item::Instructions => "Your instructions",
-            Item::DescStyle => "PR descriptions",
-            Item::DescInstructions => "Description instructions",
-            Item::DiffView => "Diff view",
+            Item::Answers => "Answer length",
+            Item::Instructions => "Extra instructions",
+            Item::DescStyle => "Drafted descriptions",
+            Item::DescInstructions => "Extra instructions for descriptions",
+            Item::DiffView => "Code view",
             Item::DiffWrap => "Long lines",
             Item::AiNotes => "Agent notes",
             Item::Palette => "Theme",
             Item::UiFont => "Interface font",
             Item::CodeFont => "Code font",
             Item::CodeSize => "Code size",
-            Item::Glass => "Glass tint",
-            Item::Backdrop => "Backdrop",
-            Item::Motion => "Motion",
+            Item::Glass => "Glass darkness",
+            Item::Backdrop => "Window style",
+            Item::Motion => "Animations",
             Item::KeyMotion => "Animate key presses",
         }
     }
@@ -191,10 +191,8 @@ impl Item {
             Item::CodeFont => "Diff, code blocks, branch names",
             Item::CodeSize => "Rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
-            Item::Backdrop => {
-                "Liquid glass, solid VS Code colours, or the videos' painted gradient"
-            }
-            Item::Motion => "Reduced replaces movement with short fades",
+            Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
+            Item::Motion => "Minimal replaces movement with short fades",
             Item::KeyMotion => {
                 "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
             }
@@ -448,8 +446,8 @@ pub fn value(s: &Settings, item: Item) -> String {
             .filter(|i| !i.trim().is_empty())
             .unwrap_or_else(|| "None".into()),
         Item::DiffView => match s.diff_view.as_deref() {
-            Some("split") => "Split".into(),
-            _ => "Unified".into(),
+            Some("split") => "Side by side".into(),
+            _ => "One column".into(),
         },
         Item::DiffWrap => if s.diff_wrap == Some(true) {
             "Wrap"
@@ -488,8 +486,8 @@ pub fn value(s: &Settings, item: Item) -> String {
             "Off"
         }),
         Item::Motion => match s.reduced_motion {
-            None => "Follow macOS".into(),
-            Some(true) => "Reduced".into(),
+            None => "Follow system".into(),
+            Some(true) => "Minimal".into(),
             Some(false) => "Full".into(),
         },
     }
@@ -870,9 +868,9 @@ mod tests {
         assert_eq!(value(&s, Item::KeyMotion), "Off");
         assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
-        assert_eq!(value(&s, Item::DiffView), "Split");
+        assert_eq!(value(&s, Item::DiffView), "Side by side");
         p.change(&mut s, Item::DiffView, -1);
-        assert_eq!(value(&s, Item::DiffView), "Unified");
+        assert_eq!(value(&s, Item::DiffView), "One column");
     }
 
     #[test]

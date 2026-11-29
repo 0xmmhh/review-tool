@@ -1,121 +1,127 @@
-# Review — vim for code review
+# Review
+
+**Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, approve each change with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
 
 [![CI](https://github.com/0xmmhh/review/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
+![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
-A native macOS desktop app for reviewing GitHub pull requests — **keyboard-driven, AI-guided, and instant**. Instead of a flat list of files, an agent first reads the PR and plans the review as ordered steps; you walk the steps with vim keys, approve hunks with one key, comment inline, ask the agent about any line, and finish on a verdict screen that submits the review to GitHub.
+![The Code tab: steps on the left, the changes of one step on the right](docs/img/code.png)
 
-Built with **Rust + GPUI** (the GPU UI framework from Zed), tree-sitter for structure, SQLite for local state, and ACP for pluggable AI agents.
+> **Status: early (0.1).** macOS only, built from source for now. Windows and Linux are planned.
 
-> Imagine vim, but for code review: a fast & native review tool.
+## Why
 
-![Review queue](website/assets/v1-01-review-queue.jpg)
+A pull request page shows every file at once and leaves you to find the order, the risky parts and the context yourself. Review does three things differently:
 
-## The three pillars
+1. **Structural diff.** Changes are parsed with tree-sitter. Changed words are marked inside a line, and you never see `@@ -12,7 +12,9 @@` headers; each change shows the function it belongs to.
+2. **Function context.** Lines between changes open in place, and one key loads the whole enclosing function.
+3. **Instant file loads.** The PR is checked out locally and both versions of every file are held in memory, so expanding context never waits for the network.
 
-1. **Structural diff** — hunks are parsed with tree-sitter; changed *tokens* are highlighted inside lines, never raw `@@` "bingo number" headers. The enclosing function signature is shown as real code.
-2. **Function context** — each hunk automatically starts at the enclosing function's signature; gaps between hunks expand in place, and you can load the whole enclosing function with one key.
-3. **Instant file loads** — files at base/head come from a local checkout held in memory, so every expansion is instant. No spinners, no network round-trips.
+## How a review goes
 
-## Features
+1. **Queue.** Your pull requests, the ones waiting for your review, and the ones where you commented or were mentioned. It renders from a cache at once and refreshes in the background.
+2. **Description.** Read the PR text, then start the review.
+3. **Steps.** The agent groups the changes into ordered steps ("Step 3 of 7") with a short instruction and notes on specific changes (interesting, risk, question, nit). Without an agent you get one step per file.
+4. **Code.** Move with `j` / `k`, approve a change with `l`, comment with `m`, ask the agent with `a`. Low-risk changes fold into one line.
+5. **Comments.** The PR conversation from GitHub, with replies.
+6. **Submit.** Coverage, CI checks and your comments in one place. Approve, request changes or comment, and the review goes to GitHub as one review. Or copy it as a prompt for a coding agent (`Y`).
 
-- **Review queue** — your PRs, PRs waiting for your review, and more, straight from GitHub (`gh`), with an on-disk cache that renders instantly.
-- **AI-planned review steps** — the agent splits all hunks into an ordered list of steps ("Step 1 of 12: Understand cache initialization and eviction"), each with a title, an instruction, and inline notes (`Interesting` / `Risk` / `Question` / `Nit`) attached to specific hunks.
-- **One-key approvals** — `l` marks a hunk "Looks good", `u` undoes it; approvals survive re-fetches via stable hunk IDs and persist in SQLite.
-- **Keyboard everything** — vim-style motions, visual-line mode with yank, gap expansion, step navigation; every button shows its keycap, `?` opens the cheat sheet.
-- **Agent Q&A** — dockable chat panel over the Agent Client Protocol (Codex CLI, Claude Code, …): ask about any line or selection; the agent can read the whole repository.
-- **Verdict screen** — coverage (lines seen/approved of total), CI check runs, your comments, then submit (approve / request changes / comment) to GitHub or copy the review for another agent.
-- **Local checkouts** — each PR's repo is cloned/fetched into a workspace dir and checked out per PR, so diffs and context are computed locally.
-- **Native look** — macOS traffic lights, title-bar tabs, per-repository color tint, light/dark themes, 60fps virtualized diff.
+Approvals are saved per change and survive when the PR is updated, so the second round starts with what changed since your review.
 
-![Workspace with steps](website/assets/v1-03-step-header-collapsed-plumbing-hunk-and-hunk-card.jpg)
-![Agent panel](website/assets/v1-10-ask-agent-panel-composing-with-line-context.jpg)
-![Verdict](website/assets/v1-15-verdict-coverage-summary.jpg)
+![Settings](docs/img/settings.png)
 
-## Keyboard map
+## Keys
 
-| Key | Action |
+Everything can be done from the keyboard. Press `?` in the app for the full list; it is also where you change a key.
+
+| Key | Does |
 |---|---|
-| `j` / `k` | cursor down / up (crosses hunks) |
-| `^D` / `^U` | half-page down / up |
-| `[` / `]` | expand context above / below the hunk |
-| `\` | expand the current gap |
-| `{` | load the whole enclosing function |
-| `space` | fold / unfold |
-| `l` / `u` | "Looks good" / undo approval |
-| `m` | comment on the current line |
-| `V` … `y` … `esc` | visual-line mode, yank selection |
-| `^J` / `^K` | next / previous step |
-| `a` | toggle the agent panel |
-| `d` / `c` / `v` | description / conversation / verdict |
-| `⌘B` | toggle sidebar |
-| `⌘↵` / `⌥↵` | add to review / ask agent |
-| `Y` | copy `path:line` |
-| `]c` / `[c` | next / previous changed block |
-| `?` / `q` | cheat sheet / back to queue |
+| `j` / `k` | line down / up, across changes |
+| `^D` / `^U` | half a page down / up |
+| `gg` / `G` | first / last line |
+| `]c` / `[c` | next / previous change |
+| `⌘J` / `⌘K` | next / previous step |
+| `l` / `u` | approve a change / undo |
+| `space` | fold or expand a change |
+| `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
+| `m` | comment on the line (`⌘↵` adds it to the review) |
+| `V` then `y` | select lines, copy |
+| `a` | ask the agent about the cursor line |
+| `]n` / `[n` | next / previous agent note (`⇧M` turns it into a comment, `x` hides it) |
+| `]t` / `[t` | next / previous comment thread |
+| `s` | one column or side by side |
+| `tab` | next tab (Code, Comments, Submit) |
+| `d` | read the description |
+| `gd` | have the agent draft the description of your own PR |
+| `Y` | copy the review as a prompt for an AI agent |
+| `⌘B` | hide or show the sidebar |
+| `⌘,` | settings |
+| `?` | all keys |
+| `q` | back to the queue, or quit |
 
-## Architecture
+In the queue: `j` / `k` move, `↵` opens, `p` starts with the first PR waiting for you, `/` filters, `r` refreshes, `o` opens the PR on GitHub.
 
-Pure-logic crates never touch GPUI; only `ui` does. Anything testable without a window lives outside `ui`.
+## Look
 
-```
-shell ─┬────────────┐
-diff  ─┼─> model ─┐ │   (diff depends on shell for SyntaxRole)
-agent ─┘          ├─> ui (binary "review")
-git  ─────────────┤
-store ────────────┘
-```
+Solid, like an editor. Four themes ported one to one from VS Code (Fili.VSCode2026 Dark, Omarchy, Cursor Dark, Cute Cupcake) and twenty more with their own fonts. Each theme brings colours, syntax colours and a font; you can change the fonts and the code size afterwards. Animations are smooth for the mouse; key presses act instantly unless you turn on **Animate key presses** in Settings.
 
-| Crate | Role | GPUI? |
-|---|---|---|
-| `shell` | Theme tokens, keymap engine, key actions, navigation | no |
-| `diff` | Unified-diff parsing, stable `HunkId`, tree-sitter highlighting, scopes, word/structural spans, gap expansion | no |
-| `git` | `Runner` trait, `LocalGit` checkouts/worktrees, `GithubRest` via the `gh` CLI, file cache | no |
-| `agent` | Plan/note types, validation, fallback plan, ACP client on a dedicated thread | no |
-| `store` | SQLite: approvals, seen lines, drafts, plan cache, chat, cursor | no |
-| `ui` | GPUI app: window, screens (queue / description / workspace / verdict), diff view, agent panel, composer | yes |
+| | |
+|---|---|
+| ![Omarchy](docs/img/code-nord.png) | ![Cute Cupcake](docs/img/code-light.png) |
 
-Data flow: the queue loads from cache, then refreshes from GitHub in the background → opening a PR fetches detail + diff, loads both file versions into memory, re-matches persisted approvals → every key goes `Keymap::feed` → `KeyAction` → `ReviewModel::apply` → `Vec<Effect>`, which the UI executes (persist, clipboard, ask agent, open URL) → verdict submits through `GithubRest::submit_review`.
+## Install
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full interface contract and [docs/DECISIONS.md](docs/DECISIONS.md) for the rationale.
-
-## Getting started
-
-Prerequisites: macOS 13+, Rust (stable), and the [GitHub CLI](https://cli.github.com) authenticated (`gh auth login`). No Xcode required.
+You need macOS 13 or newer, the [GitHub CLI](https://cli.github.com) and, for the AI parts, an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (omp, Claude Code, Gemini CLI, Codex or OpenCode). The agent is optional; without it you review file by file.
 
 ```sh
-# build Review.app and install it to ~/Applications
-./scripts/bundle.sh --install
+brew install gh && gh auth login        # once
 
-# or run from source
-cargo run -p ui
+git clone https://github.com/0xmmhh/review.git && cd review
+./scripts/bundle.sh --install            # builds Review.app into ~/Applications
+open ~/Applications/Review.app
 ```
 
-On first launch the setup checklist walks you through GitHub sign-in and picking an agent. Then press `p` on a PR in the queue to start reviewing.
+Building needs Rust (stable) and the Xcode command line tools; full Xcode is not needed. On first start a checklist checks GitHub sign-in and the agent for you.
+
+Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (review the uncommitted and branch changes of a local repository, no GitHub needed).
+
+## Privacy and security
+
+- **GitHub:** Review does not store a token. It calls the `gh` CLI, which keeps your credentials in the macOS Keychain. Nothing is sent to GitHub that you did not ask for: comments and reviews are posted only when you submit them.
+- **The agent:** when you use one, the code you ask about and the diff it plans from are sent to that agent's provider, exactly as if you used the agent in a terminal. Without an agent nothing leaves your machine except the GitHub calls.
+- **On disk:** PR checkouts, a response cache, your approvals and drafts live in `~/Library/Application Support/review/`. Settings are in `settings.json` there.
+- No analytics and no telemetry.
+
+## Settings
+
+`⌘,` opens them; they are saved in `settings.json`. Agent and model, review strictness, answer length, your own instructions to the agent, how PR descriptions are drafted, one column or side by side, wrapping, agent notes, theme, fonts, code size, window style (solid, glass, aurora), and animations.
+
+## Built with
+
+Rust and [GPUI](https://www.gpui.rs) (the UI framework of Zed), tree-sitter, SQLite, and the `gh` CLI. The pure-logic crates never touch the UI, so they are tested without a window.
+
+| Crate | Role |
+|---|---|
+| `shell` | themes, keymap engine, navigation |
+| `diff` | diff parsing, stable change ids, tree-sitter highlighting, scopes, context |
+| `git` | local checkouts, GitHub through `gh`, file and response cache |
+| `agent` | review plan types, fallback plan, the ACP client |
+| `store` | SQLite: approvals, seen lines, drafts, plan cache |
+| `ui` | the `review` app |
+
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (parts are out of date) and [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Development
 
 ```sh
-./scripts/check.sh     # the merge gate: cargo fmt --check + clippy -D warnings + tests
-./scripts/bundle.sh    # release build into target/Review.app
-./scripts/shot.sh out.png [theme-id] [repo]   # capture the app window for visual checks
+./scripts/check.sh                       # the merge gate: fmt, clippy -D warnings, tests
+./scripts/bundle.sh                      # release build into target/Review.app
+./scripts/shot.sh out.png [theme] [repo] # screenshot of the app's own window
 ```
 
-Work happens in task cards (`tasks/T-xxx.md`, see [tasks/INDEX.md](tasks/INDEX.md)) on `task/T-xxx` branches — one commit per task, squash-merged to `main` only when `scripts/check.sh` passes. The product spec, motion catalog, and reference frames live in `../review-tool-handoff/` relative to this file's parent — i.e. outside this repo, in the project root.
-
-CI (`.github/workflows/ci.yml`) runs `check.sh` and a release bundle on every push and pull request to `main`.
-
-## Project layout
-
-```
-app/                  ← this repository
-├── crates/           ← shell, diff, git, agent, store, ui
-├── docs/             ← ARCHITECTURE.md, DECISIONS.md, agents/
-├── scripts/          ← check.sh, bundle.sh, shot.sh
-├── tasks/            ← task cards T-xxx + INDEX.md + per-task screenshots
-└── website/          ← landing page mock (static, no build)
-```
+Work is tracked in `tasks/` (one card per task, see [tasks/INDEX.md](tasks/INDEX.md)) and lands on `main` as one squashed commit per task, only when `check.sh` passes. [docs/HANDOFF.md](docs/HANDOFF.md) holds the current state and conventions.
 
 ## License
 
-MIT — see the `license` field in [Cargo.toml](Cargo.toml).
+MIT, see the `license` field in [Cargo.toml](Cargo.toml).

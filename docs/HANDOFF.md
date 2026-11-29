@@ -1,18 +1,18 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-29 (after T-154). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
+Last updated: 2026-11-29 (after T-155). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
 ## 0. Start here: what to do next (2026-11-29)
-State: `main` is at T-154, `./scripts/check.sh` passes, the installed `~/Applications/Review.app` is the T-154 build. **`main` is 9 commits ahead of `origin/main` (T-146…T-154 are not pushed).** Push only when the user says so (remote is the private `0xmmhh/review`; command in §3). `website/` has uncommitted changes that are **not mine**: leave them alone, do not commit them with a task.
+State: `main` is at T-155, `./scripts/check.sh` passes, the installed `~/Applications/Review.app` is the T-155 build. **`main` is 10 commits ahead of `origin/main` (T-146…T-154 are not pushed).** Push only when the user says so (remote is the private `0xmmhh/review`; command in §3). `website/` has uncommitted changes that are **not mine**: leave them alone, do not commit them with a task.
 
 **Decisions the user made on 2026-11-29 (done in T-154):** keyboard actions are instant, with a Settings switch "Animate key presses"; Solid is the default look (Glass stays as an opt-in); the four ported themes bring their own fonts; Cute Cupcake's accent text is darkened; the footer name stays plain text until there is an account feature. **Skipped on purpose:** Impeccable `critique` and more VS Code themes (the user will say when).
 
 Do next, in this order:
 1. **Leftovers of the Solid look:** title bar treatment; read the `?`, Ask panel and setup screens in all four themes with `scripts/shot.sh` (recipe for other screens is in its header); Cursor Dark and Omarchy were rendered in T-154 but not read.
 2. **GitHub account and login (user, 2026-11-29: discuss security first, build later).** Today the app uses the `gh` CLI's token, never storing one itself. The footer name becomes a button with an account menu and sign out once login exists. Options and the security points to settle with the user are in the T-154 chat summary: keep `gh` (no secrets in the app), or an OAuth device flow with the token in the macOS Keychain. Do not build either before the user decides.
-3. **README** (user: "potem"): `README.md` is stale (`^J/^K`, "Looks good", 1git, "Native look"); rewrite for release with screenshots of the Solid look.
+3. **README** is rewritten (T-155) with screenshots in `docs/img/`. Open: GIFs or videos (the user has not picked which; candidates: a j/l step walk, ⌘J across steps, the Ask panel), a LICENSE file (needs the holder's name), the old `website/` mock still shows the video look. **Words:** T-155 renamed jargon (list in `tasks/T-155.md`); keep new UI text plain (no "gap", "hunk", "backdrop", "involved").
 4. Road to release (§6 A item 29): proposals in `tasks/T-118.md`, themes from files, release (§6 29.4), Windows/Linux.
 5. Later, on the user's word: `improve-animations` / `transitions-polish` on the shortened motion (T-148); more themes (recipe in §5).
 

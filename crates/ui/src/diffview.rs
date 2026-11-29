@@ -841,7 +841,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                     .border_color(rgba(components::with_alpha(t.colors.brand, 0x80)))
                     .text_xs()
                     .text_color(rgb(t.colors.brand))
-                    .child("New since your review"),
+                    .child("Changed since your review"),
             )
         })
         .child(

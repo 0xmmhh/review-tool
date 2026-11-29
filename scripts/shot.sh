@@ -8,7 +8,7 @@ set -e
 out=${1:?out.png}; theme=${2:-fili-dark}; repo=${3:-$HOME/.review-sandbox}
 cd "$(dirname "$0")/.."
 bin=$(mktemp -d)/winid; swiftc -O -o "$bin" scripts/winid.swift 2>/dev/null
-REVIEW_PALETTE=$theme REVIEW_AGENT_CMD=false REVIEW_START=${SHOT_START-workspace} \
+REVIEW_PALETTE=$theme REVIEW_AGENT_CMD=${SHOT_AGENT:-false} REVIEW_START=${SHOT_START-workspace} \
   perl -e 'alarm 12; exec @ARGV' target/release/review ${SHOT_ARGS:-"$repo"} >/dev/null 2>&1 &
 sleep 6
 id=$("$bin" "$(pgrep -n -x review)")

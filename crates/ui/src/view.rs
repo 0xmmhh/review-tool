@@ -1567,7 +1567,7 @@ impl AppView {
         true
     }
 
-    /// "Copy for an agent": what to fix, as plain text for a coding agent.
+    /// "Copy as AI prompt": what to fix, as plain text for a coding agent.
     /// Line comments (`path:line — text`) join this with T-080.
     fn agent_handoff(&self, cx: &Context<Self>) -> String {
         let what = match &self.s.pr {
@@ -1726,7 +1726,7 @@ impl AppView {
         .detach();
     }
 
-    /// `↵` on "Review what's new": the first hunk changed since your review.
+    /// `↵` on "Review the new changes": the first hunk changed since your review.
     fn go_first_new(&mut self) {
         let Some(r) = &self.round else {
             return;
@@ -5100,7 +5100,7 @@ impl AppView {
                                     .text_size(px(13.))
                                     .text_color(rgb(t.colors.faint))
                                     .child(components::agent_icon(t, &agent, 14.))
-                                    .child(format!("Summary by {agent}")),
+                                    .child("AI summary"),
                             )
                             .child(
                                 div()
@@ -6327,6 +6327,8 @@ impl AppView {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(14.))
                                     .text_color(rgb(t.colors.muted))
                                     .child(prog.counter()),
@@ -6336,6 +6338,7 @@ impl AppView {
                             .child(
                                 div()
                                     .id("keys-help")
+                                    .flex_none()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
@@ -6374,41 +6377,27 @@ impl AppView {
                             .children(steps),
                     ),
             )
-            // Who you are, under a line: a tile, the name and where it is from.
-            // The name will become a button (account, sign out) later.
+            // Who you are, under a line: a small picture and the name. The name
+            // will become a button (account, sign out) later.
             .child(
                 div()
                     .flex_none()
                     .border_t_1()
                     .border_color(rgba(t.colors.hairline))
                     .px(px(14.))
-                    .py(px(12.))
+                    .py(px(10.))
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(10.))
                     .when_some(self.viewer.clone(), |d, me| {
-                        d.child(self.user_tile(&me, 40.)).child(
+                        d.child(self.user_tile(&me, 26.)).child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_size(px(16.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(t.colors.ink))
-                                        .child(me),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(14.))
-                                        .text_color(rgb(t.colors.muted))
-                                        .child("GitHub"),
-                                ),
+                                .truncate()
+                                .text_size(px(14.))
+                                .text_color(rgb(t.colors.ink))
+                                .child(me),
                         )
                     })
                     .when(self.viewer.is_none() && self.s.pr.is_none(), |d| {
@@ -6566,7 +6555,7 @@ impl AppView {
                         .text_size(px(12.))
                         .text_color(rgb(t.colors.faint))
                         .child(components::agent_icon(t, &agent_name(), 12.))
-                        .child(format!("Summary by {}", agent_name())),
+                        .child("AI summary"),
                 )
                 .child(
                     div()
@@ -7860,7 +7849,7 @@ impl AppView {
 
     /// The Verdict tab (T-081, v1-15/v1-16): hunks to go, what you went
     /// through (donut + Looks good / Read / Not seen), CI checks, and the
-    /// verdict text with "Copy for an agent".
+    /// verdict text with "Copy as AI prompt".
     /// The Submit tab after the review went out (T-116): what was sent,
     /// and where to go next.
     fn render_sent(&self, x: &Submitted) -> gpui::Div {
@@ -7978,7 +7967,7 @@ impl AppView {
                                 "sent-new",
                                 ButtonKind::Primary,
                                 Some(Icon::ArrowRight),
-                                "Review what's new",
+                                "Review the new changes",
                                 Some("↵"),
                             )
                             .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
@@ -8128,7 +8117,7 @@ impl AppView {
                             "copy-for-agent",
                             ButtonKind::Ghost,
                             Some(Icon::Bot),
-                            "Copy for an agent",
+                            "Copy as AI prompt",
                             Some("Y"),
                         )
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
