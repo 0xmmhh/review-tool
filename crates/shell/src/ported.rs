@@ -5,7 +5,9 @@
 //!
 //! Sources (VS Code Marketplace): Fili.VSCode2026 Dark by FiliArrochada
 //! (MIT), Omarchy by just-a-man (MIT), Cursor Dark by evanlong (no licence
-//! stated), Cute Cupcake by jenna-studio (MIT). None of them sets a font.
+//! stated), Cute Cupcake by jenna-studio (MIT). None of them sets a font; the
+//! `code_font` / `ui_font` of each are our picks from the bundled Nerd Fonts
+//! and the system fonts (T-154).
 
 use crate::theme::{Appearance, Colors, DiffColors, Theme, mix};
 
@@ -52,6 +54,9 @@ pub struct Ported {
     pub add_word: u32,
     pub del_word: u32,
     pub syn: Syn,
+    /// Fonts that suit the theme (the user's own choice wins afterwards).
+    pub code_font: &'static str,
+    pub ui_font: Option<&'static str>,
 }
 
 /// The theme used when none (or an unknown one) is chosen.
@@ -91,6 +96,8 @@ pub const PORTED: &[Ported] = &[
             0x57a64a, 0x569cd6, 0xd69d85, 0xb5cea8, 0x4ec9b0, 0xdcdcaa, 0xd7ba7d, 0x569cd6,
             0x92caf4, 0xb4b4b4, 0xdcdcdc, 0xfc3e36,
         ],
+        code_font: "JetBrainsMono Nerd Font",
+        ui_font: None,
     },
     Ported {
         id: "omarchy",
@@ -125,6 +132,8 @@ pub const PORTED: &[Ported] = &[
             0x667080, 0x81a1c1, 0xa3be8c, 0xb48ead, 0x8fbcbb, 0x88c0d0, 0x8fbcbb, 0x81a1c1,
             0x8fbcbb, 0x81a1c1, 0xadb5c4, 0xbf616a,
         ],
+        code_font: "MonaspiceNe Nerd Font",
+        ui_font: Some("MonaspiceNe Nerd Font"),
     },
     Ported {
         id: "cursor-dark",
@@ -159,6 +168,8 @@ pub const PORTED: &[Ported] = &[
             0x9a9a9a, 0x82d2ce, 0xe394dc, 0xebc88d, 0x87c3ff, 0xefb080, 0xd6d6dd, 0xaaa0fa,
             0xaaa0fa, 0xd6d6dd, 0xf0f0f0, 0xe34671,
         ],
+        code_font: "GeistMono Nerd Font",
+        ui_font: None,
     },
     Ported {
         id: "cute-cupcake",
@@ -176,7 +187,9 @@ pub const PORTED: &[Ported] = &[
         focus: 0xc088c0,
         button: 0xe55aae,
         button_fg: 0xffffff,
-        brand: 0xe55aae,
+        // Darkened from the original e55aae (2.9:1 as text on the cream) to 5.3:1;
+        // the button keeps the original fill.
+        brand: 0xb02a7a,
         ink: 0x3a3618,
         muted: 0x5a5882,
         faint: 0x7e7a52,
@@ -193,6 +206,8 @@ pub const PORTED: &[Ported] = &[
             0x7e7a52, 0x7a33b0, 0x8a6a00, 0x117a4d, 0x0c8480, 0x1f6fb8, 0x0c8480, 0xb83a8e,
             0x1a8242, 0xb83a8e, 0x3a3618, 0xc03a4e,
         ],
+        code_font: "VictorMono Nerd Font",
+        ui_font: Some("Avenir Next"),
     },
 ];
 
@@ -260,5 +275,36 @@ pub fn build(d: &Ported) -> Theme {
         diff,
         repo_color: None,
         syn: Some(d.syn),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ported_theme_names_a_font_and_the_picker_finds_it() {
+        for p in PORTED {
+            assert!(!p.code_font.is_empty(), "{}", p.id);
+            assert_eq!(crate::theme::fonts_of(p.id), (Some(p.code_font), p.ui_font));
+        }
+    }
+
+    #[test]
+    fn cupcake_accent_reads_as_text_on_its_cream() {
+        let p = find("cute-cupcake").unwrap();
+        let lum = |c: u32| {
+            let f = |v: u32| {
+                let x = v as f64 / 255.;
+                if x <= 0.03928 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(c >> 16 & 255) + 0.7152 * f(c >> 8 & 255) + 0.0722 * f(c & 255)
+        };
+        let (a, b) = (lum(p.brand), lum(p.editor));
+        assert!((b + 0.05) / (a + 0.05) >= 4.5);
     }
 }

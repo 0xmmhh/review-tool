@@ -17,11 +17,14 @@ pub struct Settings {
     /// Opacity of the dark tint over the blurred desktop, 0–255
     /// (`REVIEW_GLASS_TINT`, hex).
     pub glass_tint: Option<u8>,
-    /// "glass" (default) or "aurora" (`REVIEW_BACKDROP`).
+    /// "solid" (default), "glass" or "aurora" (`REVIEW_BACKDROP`).
     pub backdrop: Option<String>,
     /// Replace motion with short fades (`REVIEW_REDUCED_MOTION`); unset
     /// follows macOS "Reduce motion".
     pub reduced_motion: Option<bool>,
+    /// Animate what a key press does (default off: keys act instantly,
+    /// T-154). Mouse-driven motion is not affected.
+    pub key_motion: Option<bool>,
     /// Where PR repositories are cloned (`REVIEW_WORKSPACE`).
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
@@ -65,8 +68,9 @@ impl Settings {
         Self {
             agent_cmd: Some(agent::acp::DEFAULT_AGENT_CMD.to_string()),
             glass_tint: Some(crate::chrome::GLASS_TINT),
-            backdrop: Some("glass".into()),
+            backdrop: Some("solid".into()),
             reduced_motion: None,
+            key_motion: Some(false),
             workspace: None,
             ui_font: None,
             palette: None,
@@ -209,7 +213,7 @@ fn backdrop_name() -> String {
     // Read under the lock without cloning every setting: this runs per frame
     // (corner radii ask for it many times).
     let file = store().read().ok().and_then(|s| s.backdrop.clone());
-    resolve(env("REVIEW_BACKDROP"), file, "glass".into())
+    resolve(env("REVIEW_BACKDROP"), file, "solid".into())
 }
 
 pub fn aurora() -> bool {
@@ -237,6 +241,14 @@ pub fn reduced_motion() -> Option<bool> {
     env("REVIEW_REDUCED_MOTION")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .or(get().reduced_motion)
+}
+
+/// Whether key presses animate (`REVIEW_KEY_MOTION=1`); off by default.
+pub fn key_motion() -> bool {
+    env("REVIEW_KEY_MOTION")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .or(get().key_motion)
+        .unwrap_or(false)
 }
 
 pub fn ui_font() -> Option<String> {

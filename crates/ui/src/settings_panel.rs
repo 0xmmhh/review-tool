@@ -65,9 +65,10 @@ pub enum Item {
     Glass,
     Backdrop,
     Motion,
+    KeyMotion,
 }
 
-pub const ITEMS: [Item; 17] = [
+pub const ITEMS: [Item; 18] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -85,6 +86,7 @@ pub const ITEMS: [Item; 17] = [
     Item::Glass,
     Item::Backdrop,
     Item::Motion,
+    Item::KeyMotion,
 ];
 
 /// Interface fonts offered when installed (`None` = the system font).
@@ -166,6 +168,7 @@ impl Item {
             Item::Glass => "Glass tint",
             Item::Backdrop => "Backdrop",
             Item::Motion => "Motion",
+            Item::KeyMotion => "Animate key presses",
         }
     }
 
@@ -192,6 +195,9 @@ impl Item {
                 "Liquid glass, solid VS Code colours, or the videos' painted gradient"
             }
             Item::Motion => "Reduced replaces movement with short fades",
+            Item::KeyMotion => {
+                "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
+            }
         }
     }
 }
@@ -364,7 +370,7 @@ impl Panel {
                 true
             }
             Item::Backdrop => {
-                let order = ["glass", "solid", "aurora"];
+                let order = ["solid", "glass", "aurora"];
                 let cur = order
                     .iter()
                     .position(|n| Some(*n) == s.backdrop.as_deref())
@@ -376,6 +382,10 @@ impl Panel {
             Item::Motion => {
                 let order = [None, Some(true), Some(false)];
                 s.reduced_motion = cycle(&order, &s.reduced_motion, d);
+                true
+            }
+            Item::KeyMotion => {
+                s.key_motion = Some(!s.key_motion.unwrap_or(false));
                 true
             }
         }
@@ -469,9 +479,14 @@ pub fn value(s: &Settings, item: Item) -> String {
         ),
         Item::Backdrop => match s.backdrop.as_deref() {
             Some("aurora") => "Aurora gradient".into(),
-            Some("solid") => "Solid (VS Code)".into(),
-            _ => "Glass".into(),
+            Some("glass") => "Glass".into(),
+            _ => "Solid (VS Code)".into(),
         },
+        Item::KeyMotion => String::from(if s.key_motion.unwrap_or(false) {
+            "On"
+        } else {
+            "Off"
+        }),
         Item::Motion => match s.reduced_motion {
             None => "Follow macOS".into(),
             Some(true) => "Reduced".into(),
@@ -846,9 +861,13 @@ mod tests {
         p.change(&mut s, Item::Motion, 1);
         assert_eq!(s.reduced_motion, Some(true));
         p.change(&mut s, Item::Backdrop, 1);
-        assert_eq!(s.backdrop.as_deref(), Some("solid"));
+        assert_eq!(s.backdrop.as_deref(), Some("glass"));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
+        p.change(&mut s, Item::KeyMotion, 1);
+        assert_eq!(value(&s, Item::KeyMotion), "On");
+        p.change(&mut s, Item::KeyMotion, 1);
+        assert_eq!(value(&s, Item::KeyMotion), "Off");
         assert!(!p.change(&mut s, Item::Model, 1));
         p.change(&mut s, Item::DiffView, 1);
         assert_eq!(value(&s, Item::DiffView), "Split");

@@ -174,6 +174,9 @@ pub fn resolve_id(id: &str) -> &'static str {
 
 /// The code and interface fonts a theme comes with.
 pub fn fonts_of(id: &str) -> (Option<&'static str>, Option<&'static str>) {
+    if let Some(p) = crate::ported::find(id) {
+        return (Some(p.code_font), p.ui_font);
+    }
     crate::themes::find(id).map_or((None, None), |d| (d.code_font, d.ui_font))
 }
 

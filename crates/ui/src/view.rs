@@ -1264,6 +1264,10 @@ impl AppView {
 
     /// Time spent on the review open now.
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        motion::for_key(|| self.on_key_inner(ev, cx));
+    }
+
+    fn on_key_inner(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         self.note_activity();
         if std::env::var_os("REVIEW_PROFILE").is_some() {
             eprintln!(
@@ -3845,6 +3849,38 @@ impl AppView {
         .detach();
     }
 
+    /// A back / forward arrow (sidebar toolbar and rail); greyed out when
+    /// there is nowhere to go.
+    fn history_button(
+        &self,
+        id: &'static str,
+        icon: Icon,
+        on: bool,
+        d: isize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = &self.theme;
+        chrome::no_drag(
+            div()
+                .id(id)
+                .p(px(5.))
+                .rounded(px(crate::settings::rr(6.)))
+                .when(on, |d| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.history_go(d, cx);
+                }))
+                .child(components::icon(
+                    icon,
+                    18.,
+                    if on { t.colors.muted } else { t.colors.faint },
+                ))
+                .opacity(if on { 1. } else { 0.45 }),
+        )
+    }
+
     /// The sidebar's arrows: `-1` back, `1` forward.
     fn history_go(&mut self, d: isize, cx: &mut Context<Self>) {
         if let Some(screen) = self.history.target(d, &self.open).cloned() {
@@ -6211,28 +6247,6 @@ impl AppView {
             .child({
                 let can_back = self.history.target(-1, &self.open).is_some();
                 let can_fwd = self.history.target(1, &self.open).is_some();
-                let arrow =
-                    |id: &'static str, icon: Icon, on: bool, d: isize, cx: &mut Context<Self>| {
-                        chrome::no_drag(
-                            div()
-                                .id(id)
-                                .p(px(5.))
-                                .rounded(px(crate::settings::rr(6.)))
-                                .when(on, |d| {
-                                    d.cursor_pointer()
-                                        .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.history_go(d, cx);
-                                }))
-                                .child(components::icon(
-                                    icon,
-                                    18.,
-                                    if on { t.colors.muted } else { t.colors.faint },
-                                ))
-                                .opacity(if on { 1. } else { 0.45 }),
-                        )
-                    };
                 div()
                     .h(px(chrome::TITLEBAR_HEIGHT + 6.))
                     .pl(px(86.))
@@ -6258,8 +6272,8 @@ impl AppView {
                             .child(components::icon(Icon::PanelLeft, 18., t.colors.muted)),
                     ))
                     .child(div().w(px(8.)))
-                    .child(arrow("nav-back", Icon::ArrowLeft, can_back, -1, cx))
-                    .child(arrow("nav-forward", Icon::ArrowRight, can_fwd, 1, cx))
+                    .child(self.history_button("nav-back", Icon::ArrowLeft, can_back, -1, cx))
+                    .child(self.history_button("nav-forward", Icon::ArrowRight, can_fwd, 1, cx))
             })
             .child(
                 div()
@@ -6392,8 +6406,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .text_size(px(14.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(t.colors.brand))
+                                        .text_color(rgb(t.colors.muted))
                                         .child("GitHub"),
                                 ),
                         )
@@ -6455,6 +6468,7 @@ impl AppView {
                     (i + 1).to_string()
                 })
         });
+        let steps: Vec<_> = steps.collect();
         let icon_button = |id: &'static str, icon: Icon, tip: &'static str, key: Option<String>| {
             div()
                 .id(id)
@@ -6479,9 +6493,40 @@ impl AppView {
             .border_r_1()
             .border_color(rgba(t.colors.hairline))
             .child(chrome::no_drag(
-                icon_button("rail-queue", Icon::ChevronLeft, "Back to the queue", None)
-                    .on_click(chrome::back_to_queue),
+                icon_button(
+                    "rail-open",
+                    Icon::PanelLeft,
+                    "Show the sidebar",
+                    Some(self.keymap.label(KeyAction::ToggleSidebar)),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.sidebar_room() {
+                        this.sidebar = true;
+                    } else {
+                        this.side_overlay = true;
+                    }
+                    cx.notify();
+                })),
             ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(self.history_button(
+                        "rail-back",
+                        Icon::ArrowLeft,
+                        self.history.target(-1, &self.open).is_some(),
+                        -1,
+                        cx,
+                    ))
+                    .child(self.history_button(
+                        "rail-forward",
+                        Icon::ArrowRight,
+                        self.history.target(1, &self.open).is_some(),
+                        1,
+                        cx,
+                    )),
+            )
             .child(
                 div()
                     .w(px(24.))
@@ -6499,22 +6544,6 @@ impl AppView {
                     .items_center()
                     .gap(px(6.))
                     .children(steps),
-            )
-            .child(
-                icon_button(
-                    "rail-open",
-                    Icon::PanelLeft,
-                    "Show the sidebar",
-                    Some(self.keymap.label(KeyAction::ToggleSidebar)),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.sidebar_room() {
-                        this.sidebar = true;
-                    } else {
-                        this.side_overlay = true;
-                    }
-                    cx.notify();
-                })),
             )
     }
 
@@ -8275,7 +8304,7 @@ impl AppView {
             .child(
                 div()
                     .h(px(6.))
-                    .rounded_full()
+                    .rounded(px(crate::settings::pill()))
                     .overflow_hidden()
                     .flex()
                     .gap(px(3.))
