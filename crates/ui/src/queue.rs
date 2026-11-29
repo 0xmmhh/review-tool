@@ -59,7 +59,7 @@ pub fn section_title(section: Option<QueueSection>) -> &'static str {
         None => "Local changes",
         Some(QueueSection::Yours) => "Your pull requests",
         Some(QueueSection::WaitingForYou) => "Waiting for you",
-        Some(QueueSection::Involved) => "Involved",
+        Some(QueueSection::Involved) => "Mentioned or commented",
     }
 }
 
