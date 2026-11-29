@@ -9,11 +9,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{GitError, GithubRest, PrRef, Runner};
 
-/// Which queue prompt a PR matched. Priority: `WaitingForYou` > `Yours` > `Involved`.
+/// Which queue prompt a PR matched. Priority: `WaitingForYou` > `Reviewed` > `Yours` > `Involved`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum QueueSection {
     Yours,
     WaitingForYou,
+    /// Open PRs you already reviewed (and are no longer asked to review).
+    Reviewed,
     Involved,
 }
 
@@ -23,8 +25,11 @@ impl QueueSection {
         match self {
             QueueSection::Yours => "is:pr is:open author:@me archived:false",
             QueueSection::WaitingForYou => "is:pr is:open review-requested:@me archived:false",
+            QueueSection::Reviewed => {
+                "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false"
+            }
             QueueSection::Involved => {
-                "is:pr is:open involves:@me -author:@me -review-requested:@me archived:false"
+                "is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false"
             }
         }
     }
@@ -135,9 +140,10 @@ impl<R: Runner> GithubRest<R> {
 
     /// The three Review Queue searches, merged.
     pub fn queue(&self) -> Result<Vec<QueueItem>, GitError> {
-        let mut sections = Vec::with_capacity(3);
+        let mut sections = Vec::with_capacity(4);
         for section in [
             QueueSection::WaitingForYou,
+            QueueSection::Reviewed,
             QueueSection::Yours,
             QueueSection::Involved,
         ] {
@@ -394,7 +400,11 @@ mod tests {
         );
         assert_eq!(
             QueueSection::Involved.search_query(),
-            "is:pr is:open involves:@me -author:@me -review-requested:@me archived:false"
+            "is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false"
+        );
+        assert_eq!(
+            QueueSection::Reviewed.search_query(),
+            "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false"
         );
     }
 
@@ -470,12 +480,17 @@ mod tests {
     }
 
     #[test]
-    fn queue_runs_the_three_searches_and_merges_them() {
+    fn queue_runs_the_four_searches_and_merges_them() {
         let runner = FakeRunner::new();
         let runner = with_args(
             runner,
             &search_args(QueueSection::WaitingForYou),
             SEARCH_WAITING,
+        );
+        let runner = with_args(
+            runner,
+            &search_args(QueueSection::Reviewed),
+            r#"{"data":{"search":{"nodes":[]}}}"#,
         );
         let runner = with_args(runner, &search_args(QueueSection::Yours), SEARCH_YOURS);
         let runner = with_args(
@@ -499,7 +514,7 @@ mod tests {
         );
 
         let calls = gh.runner.calls.borrow();
-        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.len(), 4);
         let searches: Vec<&str> = calls
             .iter()
             .filter_map(|(_, args)| {
@@ -512,8 +527,9 @@ mod tests {
             searches,
             vec![
                 "searchQuery=is:pr is:open review-requested:@me archived:false",
+                "searchQuery=is:pr is:open reviewed-by:@me -author:@me -review-requested:@me archived:false",
                 "searchQuery=is:pr is:open author:@me archived:false",
-                "searchQuery=is:pr is:open involves:@me -author:@me -review-requested:@me archived:false",
+                "searchQuery=is:pr is:open involves:@me -author:@me -review-requested:@me -reviewed-by:@me archived:false",
             ]
         );
     }
