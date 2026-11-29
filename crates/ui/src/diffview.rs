@@ -992,21 +992,27 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
             )
         })
         .when(approved, |d| {
-            d.child(div().text_color(rgb(t.colors.success)).child("Approved"))
-                .child(action(
-                    t,
-                    Icon::Undo2,
-                    t.colors.muted,
-                    "u",
-                    focused,
-                    false,
-                    (
-                        "hdr-undo",
-                        target,
-                        Some(RowAction::Undo(target)),
-                        cx.on_row.clone(),
-                    ),
-                ))
+            d.child(
+                div()
+                    .font_family(mono())
+                    .text_size(crate::components::fs(12.))
+                    .text_color(rgb(t.colors.muted))
+                    .child("Reviewed"),
+            )
+            .child(action(
+                t,
+                Icon::Undo2,
+                t.colors.muted,
+                "u",
+                focused,
+                false,
+                (
+                    "hdr-undo",
+                    target,
+                    Some(RowAction::Undo(target)),
+                    cx.on_row.clone(),
+                ),
+            ))
         })
         .when(!approved, |d| {
             d.when(!collapsed, |d| {
