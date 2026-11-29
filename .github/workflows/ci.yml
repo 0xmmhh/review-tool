@@ -95,3 +95,51 @@ jobs:
 
       - name: cargo check
         run: cargo check --workspace --all-targets
+
+      # The next steps keep going when one fails: each answers its own
+      # question (do the tests pass, does the app start, what does it show).
+      - name: cargo test
+        continue-on-error: true
+        run: cargo test --workspace --no-fail-fast
+
+      - name: Build the app
+        run: cargo build --release -p ui
+
+      # Starts the real binary on the sandbox repo, waits, photographs the
+      # screen and reports whether the process is still alive. The runner's
+      # display and GPU may not support the window; the log says so.
+      - name: Smoke run and screenshot
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'review-smoke'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $env:REVIEW_HOME = Join-Path $root 'home'
+          $env:REVIEW_SANDBOX_DIR = Join-Path $root 'sandbox'
+          $env:REVIEW_START = 'workspace'
+          $env:REVIEW_AGENT_CMD = 'false'
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+          $log = Join-Path $root 'stderr.log'
+          $p = Start-Process -FilePath target\release\review.exe -ArgumentList '--sandbox' `
+            -RedirectStandardError $log -RedirectStandardOutput (Join-Path $root 'stdout.log') -PassThru
+          Start-Sleep -Seconds 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $v.Width, $v.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($v.Left, $v.Top, 0, 0, $bmp.Size)
+          $bmp.Save((Join-Path $root 'smoke.png'))
+          $alive = -not $p.HasExited
+          "alive after 15 s: $alive"
+          if ($alive) { Stop-Process -Id $p.Id -Force } else { "exit code: $($p.ExitCode)" }
+          "--- stderr ---"; Get-Content $log -ErrorAction SilentlyContinue
+          if (-not $alive) { exit 1 }
+
+      - name: Upload smoke run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: ${{ runner.temp }}/review-smoke/*.*
+          retention-days: 7
+          if-no-files-found: ignore
