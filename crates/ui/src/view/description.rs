@@ -1,0 +1,918 @@
+use super::*;
+
+impl AppView {
+    /// `gd`: the agent drafts the description of your own PR (T-114). The
+    /// draft streams into an editor on the description page; ⌘↵ saves it.
+    pub(super) fn draft_description(&mut self, cx: &mut Context<Self>) {
+        let pr = match &self.open {
+            Some(Target::Pr(p)) => p.clone(),
+            _ => {
+                return self.show_toast(
+                    "Only a GitHub pull request has a description to write".into(),
+                    cx,
+                );
+            }
+        };
+        let Some(d) = self.detail.as_ref().filter(|d| d.pr == pr) else {
+            return self.show_toast("Wait for the pull request to load".into(), cx);
+        };
+        if !d.viewer_is_author {
+            let msg = format!(
+                "Only the author can rewrite the description (this PR is by {})",
+                d.author
+            );
+            return self.show_toast(msg, cx);
+        }
+        if self.desc_draft.as_ref().is_some_and(|d| d.writing) {
+            return;
+        }
+        let session = if self.s.pr.as_ref().is_some_and(|x| x.pr == pr) {
+            Some(&self.s)
+        } else {
+            match &self.prepare {
+                Prepare::Ready(p, s) if *p == pr => Some(&**s),
+                _ => None,
+            }
+        };
+        let Some(session) = session else {
+            return self.show_toast("Wait for the checkout to finish".into(), cx);
+        };
+        let (style, rules) = crate::settings::desc_style();
+        let prompt =
+            agent::describe::description_prompt(&session.plan_request(), &d.body, style, &rules);
+        let cwd = session.repo.clone();
+        if matches!(self.nav.screen, Screen::Workspace { .. }) {
+            self.nav.read_description();
+        }
+        self.desc_draft = Some(DescDraft {
+            pr: pr.clone(),
+            writing: true,
+            saving: false,
+            error: None,
+            write: false,
+            text: String::new(),
+            born: Vec::new(),
+        });
+        self.fill_desc = Some(String::new());
+        self.desc_scroll.set_offset(gpui::point(px(0.), px(0.)));
+        let text: Arc<Mutex<String>> = Arc::default();
+        let done: Arc<Mutex<Option<Result<String, String>>>> = Arc::default();
+        let (tx, fin, cancel) = (text.clone(), done.clone(), self.desc_cancel.clone());
+        std::thread::spawn(move || {
+            let run = || -> Result<String, String> {
+                let client =
+                    agent::acp::AcpClient::spawn(&crate::settings::agent_cmd(), &cwd, login_path())
+                        .map_err(|e| e.0)?;
+                let session = client.new_session(&cwd).map_err(|e| e.0)?;
+                if let Ok(mut c) = cancel.lock() {
+                    *c = Some(client.canceller(&session));
+                }
+                client
+                    .prompt(&session, &prompt, |u| {
+                        let Ok(mut s) = tx.lock() else {
+                            return;
+                        };
+                        match u {
+                            agent::acp::Update::Text(t) => s.push_str(&t),
+                            // Text before a tool call is the agent narrating
+                            // ("drafting your description…"), not the draft.
+                            agent::acp::Update::Tool { .. } => s.clear(),
+                            _ => {}
+                        }
+                    })
+                    .map_err(|e| e.0)
+            };
+            let result = run();
+            if let Ok(mut d) = fin.lock() {
+                *d = Some(result);
+            }
+        });
+        // Show the draft as it streams in, 10 times a second.
+        cx.spawn(async move |this, cx| {
+            let mut shown = 0;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let stop = this.update(cx, |view, cx| {
+                    // Thrown away (esc) or replaced by a newer draft.
+                    let Some(draft) = view.desc_draft.as_mut().filter(|d| d.pr == pr && d.writing)
+                    else {
+                        return true;
+                    };
+                    let result = done.lock().ok().and_then(|mut d| d.take());
+                    let now = text.lock().map(|t| t.clone()).unwrap_or_default();
+                    // The stream renders as markdown, block by block; the
+                    // page follows it down unless you scrolled up (T-115).
+                    if now.len() != shown || result.is_some() {
+                        shown = now.len();
+                        draft.show(agent::describe::clean(&now), Instant::now());
+                        let s = &view.desc_scroll;
+                        let left = f32::from(s.max_offset().y) + f32::from(s.offset().y);
+                        if left < 200. {
+                            s.scroll_to_bottom();
+                        }
+                    }
+                    // Also keeps the "writing…" shimmer moving.
+                    cx.notify();
+                    let Some(result) = result else {
+                        return false;
+                    };
+                    draft.writing = false;
+                    match result {
+                        Err(e) => draft.error = Some(e),
+                        Ok(_) if now.trim().is_empty() => {
+                            draft.error = Some(format!("{} wrote nothing", agent_name()));
+                        }
+                        Ok(_) => view.fill_desc = Some(draft.text.clone()),
+                    }
+                    cx.notify();
+                    true
+                });
+                if stop.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The draft's Write tab: the editor, focused.
+    pub(super) fn desc_to_write(&mut self) {
+        if let Some(d) = self.desc_draft.as_mut() {
+            d.write = true;
+            self.composing = Some(Field::Description);
+            self.focus_field = Some(Some(Field::Description));
+        }
+    }
+
+    /// The draft's Preview tab: what you wrote, rendered.
+    pub(super) fn desc_to_preview(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .desc_field
+            .as_ref()
+            .map(|f| f.read(cx).value().to_string())
+            .unwrap_or_default();
+        if let Some(d) = self.desc_draft.as_mut() {
+            d.write = false;
+            d.born.clear();
+            d.show(text, Instant::now());
+        }
+        self.composing = None;
+        self.focus_field = Some(None);
+    }
+
+    /// esc on the description page: drop the draft (and stop the agent).
+    pub(super) fn discard_description(&mut self) {
+        if let Some(c) = self.desc_cancel.lock().ok().and_then(|mut c| c.take()) {
+            c.cancel();
+        }
+        self.desc_draft = None;
+        if self.composing == Some(Field::Description) {
+            self.composing = None;
+            self.focus_field = Some(None);
+        }
+    }
+
+    /// ⌘↵ in the draft: replace the PR's description on GitHub.
+    pub(super) fn save_description(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.desc_draft.as_mut().filter(|d| !d.writing && !d.saving) else {
+            return;
+        };
+        let body = self
+            .desc_field
+            .as_ref()
+            .map(|f| f.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        if body.is_empty() {
+            draft.error = Some("The description is empty".into());
+            return;
+        }
+        draft.saving = true;
+        draft.error = None;
+        let pr = draft.pr.clone();
+        let (job_pr, job_body) = (pr.clone(), body.clone());
+        let job = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).update_pr_body(&job_pr, &job_body) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(()) => {
+                        for d in [view.detail.as_mut(), view.s.pr.as_mut()]
+                            .into_iter()
+                            .flatten()
+                        {
+                            if d.pr == pr {
+                                d.body = body.clone();
+                            }
+                        }
+                        view.discard_description();
+                        view.show_toast("Saved the description on GitHub".into(), cx);
+                    }
+                    Err(e) => {
+                        if let Some(d) = view.desc_draft.as_mut() {
+                            d.saving = false;
+                            d.error = Some(format!("Could not save: {e}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// PR description (v1-02): one tall glass sheet in the middle, with the
+    /// floating "planned N steps / Start the review" bar at the bottom.
+    pub(super) fn render_description(&self) -> gpui::Div {
+        let t = &self.theme;
+        if let Some(Target::Pr(pr)) = &self.open {
+            return self.render_pr_description(pr);
+        }
+        let s = &self.s;
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(42.))
+            .child(
+                self.card()
+                    .w_full()
+                    .max_w(px(840.))
+                    .flex_1()
+                    .min_h_0()
+                    .rounded_b(px(0.))
+                    .border_b_0()
+                    .px(px(28.))
+                    .py(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .text_size(crate::components::fs(15.))
+                    .line_height(crate::components::fs(22.))
+                    .child(
+                        div()
+                            .relative()
+                            .text_size(crate::components::fs(30.))
+                            .line_height(crate::components::fs(38.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(s.branch.clone())
+                            .child(crate::transitions::probe(&self.desc_title_spot)),
+                    )
+                    .child(div().text_color(rgb(t.colors.muted)).child(format!(
+                        "{}, {}",
+                        s.repo.display(),
+                        s.target
+                    )))
+                    .child(div().pt(px(8.)).flex().flex_col().gap(px(6.)).children(
+                        s.steps.iter().enumerate().map(|(i, st)| {
+                            div()
+                                .flex()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .w(px(20.))
+                                        .text_color(rgb(t.colors.brand))
+                                        .child(format!("{}", i + 1)),
+                                )
+                                .child(step_title(&st.title))
+                                .child(
+                                    div()
+                                        .text_color(rgb(t.colors.faint))
+                                        .child(format!("{} changes", st.hunks.len())),
+                                )
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16. - self.bar_in(Instant::now()).1))
+                    .opacity(self.bar_in(Instant::now()).0)
+                    .left_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    // T-122: no pill inside a pill (see the PR description).
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                components::glass_bar(t)
+                                    .h(px(40.))
+                                    .py_0()
+                                    .px(px(16.))
+                                    .gap(px(8.))
+                                    .text_size(crate::components::fs(15.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(self.plan_status(s)),
+                            )
+                            .child(
+                                components::button(
+                                    t,
+                                    "start-review",
+                                    ButtonKind::Primary,
+                                    Some(Icon::ArrowRight),
+                                    "Start the review",
+                                    Some("↵"),
+                                )
+                                .h(px(40.))
+                                .px(px(18.))
+                                .rounded(px(crate::settings::pill()))
+                                .text_size(crate::components::fs(16.))
+                                .shadow_lg(),
+                            ),
+                    ),
+            )
+    }
+
+    /// PR description (v1-02) for a GitHub PR: meta, title, the rendered
+    /// markdown body in one tall glass sheet, and the floating start bar.
+    /// The agent's intro to the PR, from its plan (T-114).
+    pub(super) fn summary_of(&self, pr: &PrRef) -> Option<&str> {
+        let session = if self.s.pr.as_ref().is_some_and(|d| d.pr == *pr) {
+            &self.s
+        } else {
+            match &self.prepare {
+                Prepare::Ready(p, s) if p == pr => &**s,
+                _ => return None,
+            }
+        };
+        Some(session.summary.as_str()).filter(|s| !s.is_empty())
+    }
+
+    /// "Summary by omp" over the author's description; for your own PR,
+    /// the way to have the agent draft one (`gd`).
+    pub(super) fn render_summary(&self, pr: &PrRef) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let own = self
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.pr == *pr && d.viewer_is_author);
+        let summary = self.summary_of(pr);
+        if summary.is_none() && !own {
+            return None;
+        }
+        let agent = agent_name();
+        // Its own box, apart from the description it would replace. With a
+        // draft open it stays, saying so, so the page below does not jump.
+        let drafting = self.desc_draft.as_ref().is_some_and(|d| d.pr == *pr);
+        let draft_hint = own.then(|| {
+            div()
+                .id("draft-desc")
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .h(px(44.))
+                .px(px(14.))
+                .rounded(px(crate::settings::rr(10.)))
+                .border_1()
+                .border_color(rgba(t.colors.hairline_strong))
+                .bg(rgba(t.colors.glass_subtle))
+                .text_size(crate::components::fs(15.))
+                .when(!drafting, |d| {
+                    d.cursor_pointer()
+                        .text_color(rgb(t.colors.brand))
+                        .child(format!("Draft the description with {agent}"))
+                        .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
+                })
+                .when(drafting, |d| {
+                    d.text_color(rgb(t.colors.muted))
+                        .child(format!("{agent} drafted a description for your PR"))
+                })
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .when_some(summary, |d, text| {
+                    d.child(
+                        div()
+                            .rounded(px(crate::settings::rr(10.)))
+                            .bg(rgba(t.colors.glass_subtle))
+                            .border_1()
+                            .border_color(rgba(t.colors.hairline))
+                            .px(px(14.))
+                            .py(px(10.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(crate::components::fs(13.))
+                                    .text_color(rgb(t.colors.faint))
+                                    .child(components::agent_icon(t, &agent, 14.))
+                                    .child("AI summary"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::components::fs(16.))
+                                    .line_height(crate::components::fs(23.))
+                                    .child(text.to_string()),
+                            ),
+                    )
+                })
+                .children(draft_hint),
+        )
+    }
+
+    /// The draft of your description: Write (the editor) and Preview (the
+    /// rendered markdown, streaming in while the agent writes).
+    pub(super) fn render_draft(&self, pr: &PrRef) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let draft = self.desc_draft.as_ref().filter(|d| d.pr == *pr)?;
+        let agent = agent_name();
+        let now = Instant::now();
+        let status = if draft.writing {
+            div()
+                .opacity(shimmer(now))
+                .child(format!("{agent} is writing…"))
+        } else if draft.saving {
+            div().child("Saving on GitHub…")
+        } else if let Some(e) = &draft.error {
+            div().text_color(rgb(t.colors.deletion)).child(e.clone())
+        } else {
+            div().child("Nothing is sent before you save.")
+        };
+        let tab = |id: &'static str, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .px(px(12.))
+                .py(px(4.))
+                .rounded(px(crate::settings::rr(7.)))
+                .cursor_pointer()
+                .text_size(crate::components::fs(14.))
+                .when(on, |d| {
+                    d.bg(rgba(t.colors.glass_hover))
+                        .text_color(rgb(t.colors.ink))
+                })
+                .when(!on, |d| d.text_color(rgb(t.colors.muted)))
+                .child(label)
+        };
+        let tabs = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(crate::settings::rr(9.)))
+            .bg(rgba(t.colors.glass_subtle))
+            .child(
+                tab("desc-write", "Write", draft.write)
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(DescWrite), cx)),
+            )
+            .child(
+                tab("desc-preview", "Preview", !draft.write)
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(DescPreview), cx)),
+            )
+            .child(
+                div()
+                    .pl(px(6.))
+                    .child(self.keycap(if draft.write { "esc" } else { "⇥" })),
+            );
+        let body = if draft.write {
+            div().children(
+                self.desc_field
+                    .as_ref()
+                    .map(|f| Textarea::new(f).text_size(crate::components::fs(15.))),
+            )
+        } else if draft.text.trim().is_empty() {
+            // Three soft bars while the first words are on their way.
+            div().flex().flex_col().gap(px(10.)).py(px(6.)).children(
+                [0.9, 0.75, 0.5].into_iter().map(|w| {
+                    div()
+                        .h(px(12.))
+                        .w(gpui::relative(w))
+                        .rounded(px(crate::settings::rr(6.)))
+                        .bg(rgba(t.colors.glass_hover))
+                        .opacity(0.4 + 0.6 * shimmer(now))
+                }),
+            )
+        } else {
+            let born = &draft.born;
+            self.render_markdown_with(&markdown::parse(&draft.text), |i| {
+                born.get(i)
+                    .map_or(1., |b| eased(*b, motion::dur::CONTENT, now))
+            })
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .h(px(34.))
+                        .child(components::agent_icon(t, &agent, 16.))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Draft of your description"),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            status
+                                .text_size(crate::components::fs(14.))
+                                .text_color(rgb(t.colors.muted)),
+                        )
+                        .when(!draft.writing, |d| d.child(tabs)),
+                )
+                .child(
+                    div()
+                        .rounded(px(crate::settings::rr(10.)))
+                        .border_1()
+                        .border_color(rgba(t.colors.hairline))
+                        .when(!draft.write, |d| d.px(px(16.)).py(px(14.)))
+                        .min_h(px(120.))
+                        .child(body),
+                )
+                .when(!draft.writing, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(10.))
+                            .child(
+                                components::button(
+                                    t,
+                                    "discard-desc",
+                                    ButtonKind::Ghost,
+                                    None,
+                                    "Discard",
+                                    (!draft.write).then_some("esc"),
+                                )
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(DiscardDesc), cx)),
+                            )
+                            .child(
+                                components::button(
+                                    t,
+                                    "save-desc",
+                                    ButtonKind::Primary,
+                                    None,
+                                    "Save to GitHub",
+                                    Some("⌘↵"),
+                                )
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(SaveDesc), cx)),
+                            ),
+                    )
+                }),
+        )
+    }
+
+    pub(super) fn render_pr_description(&self, pr: &PrRef) -> gpui::Div {
+        let t = &self.theme;
+        let item = self.queue.item(pr);
+        let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
+        let title = queue::plain_title(
+            &detail
+                .map(|d| d.title.clone())
+                .or_else(|| item.map(|it| it.title.clone()))
+                .unwrap_or_else(|| pr.key()),
+        );
+        let author = detail
+            .map(|d| d.author.clone())
+            .or_else(|| item.map(|it| it.author.clone()))
+            .unwrap_or_default();
+        let (state, state_color) = pr_state(t, detail);
+        let body: gpui::Div = match (detail, &self.detail_error) {
+            (Some(d), _) if d.body.trim().is_empty() => div()
+                .text_color(rgb(t.colors.faint))
+                .child("No description provided."),
+            (Some(d), _) => self.render_markdown(&markdown::parse(&d.body)),
+            (None, Some(err)) => div()
+                .text_color(rgb(t.colors.deletion))
+                .child(format!("Could not load the PR: {err}")),
+            (None, None) => div()
+                .text_color(rgb(t.colors.faint))
+                .child("Loading the description…"),
+        };
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(42.))
+            .child(
+                self.card()
+                    .id("pr-description")
+                    .track_scroll(&self.desc_scroll)
+                    .w_full()
+                    .max_w(px(840.))
+                    .flex_1()
+                    .min_h_0()
+                    .rounded_b(px(0.))
+                    .border_b_0()
+                    .overflow_y_scroll()
+                    .px(px(28.))
+                    .pt(px(24.))
+                    .pb(px(90.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .text_size(crate::components::fs(15.))
+                    .line_height(crate::components::fs(22.))
+                    // Repo and number, with the way out to GitHub.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .min_w_0()
+                                    .text_size(crate::components::fs(15.))
+                                    .text_color(rgb(t.colors.muted))
+                                    // The repository gives way, never the number.
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .underline()
+                                            .text_color(rgb(t.colors.ink))
+                                            .child(pr.repo.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(7.))
+                                            .rounded(px(crate::settings::rr(6.)))
+                                            .bg(rgba(t.colors.glass_subtle))
+                                            .border_1()
+                                            .border_color(rgba(t.colors.hairline))
+                                            .text_size(crate::components::fs(13.))
+                                            .text_color(rgb(t.colors.muted))
+                                            .child(format!("#{}", pr.number)),
+                                    ),
+                            )
+                            .child(chrome::no_drag(
+                                components::button(
+                                    t,
+                                    "open-on-github",
+                                    ButtonKind::Secondary,
+                                    Some(Icon::Github),
+                                    "Open on GitHub",
+                                    Some(&self.kl(KeyAction::OpenOnGithub)),
+                                )
+                                .on_click({
+                                    let url = pr_url(pr);
+                                    move |_, _, cx| cx.open_url(&url)
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .text_size(crate::components::fs(26.))
+                            .line_height(crate::components::fs(33.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(title)
+                            .child(crate::transitions::probe(&self.desc_title_spot)),
+                    )
+                    // State, author, when it was opened, branches, size.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(12.))
+                            .gap_y(px(6.))
+                            .text_size(crate::components::fs(15.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(pill(t, state, state_color))
+                            .child(self.user_avatar(&author, 20.))
+                            .child(
+                                div()
+                                    .max_w(px(260.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(rgb(t.colors.ink))
+                                    .child(author.clone()),
+                            )
+                            // No "·" separators: one always ended up hanging at
+                            // a wrap; groups keep apart by the gap (T-122).
+                            .when_some(detail, |row, d| {
+                                row.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .min_w_0()
+                                        .max_w_full()
+                                        .child(branch_chip(t, &d.head_ref))
+                                        .child(components::icon(
+                                            Icon::ArrowRight,
+                                            14.,
+                                            t.colors.faint,
+                                        ))
+                                        .child(branch_chip(t, &d.base_ref)),
+                                )
+                            })
+                            .when_some(detail.filter(|d| d.changed_files > 0), |row, d| {
+                                row.child(
+                                    // One piece, so a wrap never splits it.
+                                    div()
+                                        .flex()
+                                        .gap(px(6.))
+                                        .whitespace_nowrap()
+                                        .child(div().text_color(rgb(t.colors.success)).child(
+                                            format!("+{}", queue::count(d.additions.into())),
+                                        ))
+                                        .child(div().text_color(rgb(t.colors.deletion)).child(
+                                            format!("−{}", queue::count(d.deletions.into())),
+                                        ))
+                                        .child(format!(
+                                            "in {} file{}",
+                                            queue::count(d.changed_files.into()),
+                                            if d.changed_files == 1 { "" } else { "s" }
+                                        )),
+                                )
+                            }),
+                    )
+                    .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
+                    .children(self.render_summary(pr))
+                    .child(match self.render_draft(pr) {
+                        Some(draft) => draft,
+                        None => body,
+                    }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16. - self.bar_in(Instant::now()).1))
+                    .opacity(self.bar_in(Instant::now()).0)
+                    .left_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    // T-122: the main action floats on its own (no pill
+                    // inside a pill); what is going on sits beside it as a
+                    // quiet caption.
+                    .child({
+                        let caption = |color: u32| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .h(px(40.))
+                                .px(px(16.))
+                                .rounded(px(crate::settings::pill()))
+                                .bg(rgba(t.colors.glass_strong))
+                                .border_1()
+                                .border_color(rgba(t.colors.glass_border))
+                                .shadow_lg()
+                                .text_size(crate::components::fs(15.))
+                                .text_color(rgb(color))
+                        };
+                        let main = |id: &'static str, label: &str| {
+                            components::button(
+                                t,
+                                id,
+                                ButtonKind::Primary,
+                                Some(Icon::ArrowRight),
+                                label,
+                                Some("↵"),
+                            )
+                            .h(px(40.))
+                            .px(px(18.))
+                            .rounded(px(crate::settings::pill()))
+                            .text_size(crate::components::fs(16.))
+                            .shadow_lg()
+                        };
+                        let bar = div().flex().items_center().gap(px(10.));
+                        match &self.prepare {
+                            // Only a plan on its way, or one that failed, is
+                            // worth a word here (T-115, T-119).
+                            Prepare::Ready(p, session) if p == pr => bar
+                                .when(
+                                    self.planning
+                                        .as_ref()
+                                        .is_some_and(|(k, _)| *k == session.key),
+                                    |bar| {
+                                        bar.child(
+                                            caption(t.colors.muted)
+                                                .child(self.plan_status(session)),
+                                        )
+                                    },
+                                )
+                                .when(
+                                    self.plan_error.is_some() && !session.planned_by_agent,
+                                    |bar| {
+                                        bar.child(
+                                            caption(t.colors.deletion)
+                                                .child(components::icon(
+                                                    Icon::X,
+                                                    16.,
+                                                    t.colors.deletion,
+                                                ))
+                                                .child(self.plan_status(session)),
+                                        )
+                                        .child(
+                                            components::button(
+                                                t,
+                                                "retry-plan",
+                                                ButtonKind::Secondary,
+                                                None,
+                                                "Retry",
+                                                Some("R"),
+                                            )
+                                            .on_click(
+                                                |_, w, cx| {
+                                                    w.dispatch_action(Box::new(RetryAct), cx)
+                                                },
+                                            ),
+                                        )
+                                    },
+                                )
+                                .child(main("start-review", "Start the review")),
+                            _ if self.can_resume() => bar
+                                .child(caption(t.colors.muted).child(format!(
+                                    "Reviewing, step {} of {}",
+                                    self.nav.step + 1,
+                                    self.nav.total_steps
+                                )))
+                                .child(main("resume-review", "Back to the review")),
+                            Prepare::Failed(p, err) if p == pr => bar.child(
+                                caption(t.colors.deletion).child(
+                                    div()
+                                        .max_w(px(640.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(format!(
+                                            "Checkout failed: {}",
+                                            err.lines().next().unwrap_or("")
+                                        )),
+                                ),
+                            ),
+                            _ => bar.child(
+                                caption(t.colors.muted).child(
+                                    div()
+                                        .max_w(px(560.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(format!("Checking out {}…", pr.key())),
+                                ),
+                            ),
+                        }
+                    }),
+            )
+    }
+
+    /// Markdown blocks in the description's style.
+    /// M3: the PR title on its way from the description into the sidebar.
+    pub(super) fn render_hero(&self, now: Instant) -> Option<gpui::Div> {
+        use crate::transitions as tr;
+        let h = self.fx.hero.as_ref()?;
+        let to = self.side_title_spot.get().map(|b| gpui::Bounds {
+            // The sidebar title's text sits inside 6 px of padding.
+            origin: gpui::point(b.origin.x + px(6.), b.origin.y),
+            size: gpui::size(b.size.width - px(12.), b.size.height),
+        });
+        let p = h
+            .start
+            .map_or(0., |s| eased_after(s, Duration::ZERO, tr::HERO, now));
+        let b = to.map_or(h.from, |to| tr::lerp_bounds(h.from, to, p));
+        let root = self
+            .root_spot
+            .get()
+            .map_or(gpui::point(px(0.), px(0.)), |r| r.origin);
+        Some(
+            div()
+                .absolute()
+                .left(b.origin.x - root.x)
+                .top(b.origin.y - root.y)
+                .w(b.size.width)
+                // A long title is clipped to the box it flies into (T-124).
+                .h(b.size.height)
+                .overflow_hidden()
+                .text_size(px(tr::lerp(tr::FROM_TEXT.0, tr::TO_TEXT.0, p)))
+                .line_height(px(tr::lerp(tr::FROM_TEXT.1, tr::TO_TEXT.1, p)))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(self.theme.colors.ink))
+                .child(h.text.clone()),
+        )
+    }
+}
