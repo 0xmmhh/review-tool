@@ -346,8 +346,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
     (
         "Review",
         &[
-            (KeyAction::Approve, "Approve change"),
-            (KeyAction::UndoApprove, "Undo approval"),
+            (KeyAction::Approve, "Mark change as reviewed"),
+            (KeyAction::UndoApprove, "Undo reviewed"),
             (KeyAction::Comment, "Comment on line"),
             (KeyAction::NoteComment, "Turn the note into a comment"),
             (KeyAction::NoteDismiss, "Dismiss the note"),
@@ -1219,8 +1219,8 @@ mod tests {
             (
                 "Review",
                 &[
-                    ("l", "Approve change"),
-                    ("u", "Undo approval"),
+                    ("l", "Mark change as reviewed"),
+                    ("u", "Undo reviewed"),
                     ("m", "Comment on line"),
                     ("⇧M", "Turn the note into a comment"),
                     ("x", "Dismiss the note"),

@@ -1,6 +1,6 @@
 # Review
 
-**Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, approve each change with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
+**Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, mark each change as reviewed with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
 
 [![CI](https://github.com/0xmmhh/review/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
@@ -23,7 +23,7 @@ A pull request page shows every file at once and leaves you to find the order, t
 1. **Queue.** Your pull requests, the ones waiting for your review, and the ones where you commented or were mentioned. It renders from a cache at once and refreshes in the background.
 2. **Description.** Read the PR text, then start the review.
 3. **Steps.** The agent groups the changes into ordered steps ("Step 3 of 7") with a short instruction and notes on specific changes (interesting, risk, question, nit). Without an agent you get one step per file.
-4. **Code.** Move with `j` / `k`, approve a change with `l`, comment with `m`, ask the agent with `a`. Low-risk changes fold into one line.
+4. **Code.** Move with `j` / `k`, mark a change as reviewed with `l`, comment with `m`, ask the agent with `a`. Low-risk changes fold into one line.
 5. **Conversation.** The PR conversation from GitHub, with replies.
 6. **Submit.** Coverage, CI checks and your comments in one place. Approve, request changes or comment, and the review goes to GitHub as one review. Or copy it as a prompt for a coding agent (`Y`).
 
@@ -42,7 +42,7 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `gg` / `G` | first / last line |
 | `]c` / `[c` | next / previous change |
 | `⌘J` / `⌘K` | next / previous step |
-| `l` / `u` | approve a change / undo |
+| `l` / `u` | mark a change as reviewed / undo |
 | `space` | fold or expand a change |
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
 | `m` | comment on the line (`⌘↵` adds it to the review) |

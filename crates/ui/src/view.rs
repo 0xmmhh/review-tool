@@ -1351,12 +1351,20 @@ impl AppView {
         }
     }
 
+    /// Help, setup or Settings on top: keys belong to it, not to the screen below.
+    fn overlay_open(&self) -> bool {
+        self.help || self.setup.is_some() || self.settings.is_some()
+    }
+
     fn dispatch(&mut self, action: KeyAction, cx: &mut Context<Self>) {
         if self.help {
             if matches!(action, KeyAction::Help | KeyAction::Cancel) {
                 self.help = false;
             }
             return cx.notify();
+        }
+        if self.overlay_open() && matches!(action, KeyAction::NextTab | KeyAction::PrevTab) {
+            return;
         }
         if action == KeyAction::Help {
             self.help = true;
@@ -1860,6 +1868,13 @@ impl AppView {
                 && k.modifiers.shift =>
             {
                 self.desc_to_preview(cx)
+            }
+            // esc in the Ask field closes the whole panel.
+            "escape" if self.composing == Some(Field::Ask) && self.ask_open => {
+                self.composing = None;
+                self.focus_field = Some(None);
+                self.ask_open = false;
+                self.fx.ask_dock = Some((false, Instant::now()));
             }
             "escape" => {
                 self.composing = None;
@@ -6757,7 +6772,17 @@ impl AppView {
                                     .text_color(rgb(t.colors.brand))
                                     .child("Read the description"),
                             )
-                            .child(self.keycap("d")),
+                            // A key that reads as a button: brand outline and tint,
+                            // visible on every theme's card colour.
+                            .child(
+                                components::keycap(
+                                    &self.theme,
+                                    self.kl(KeyAction::ReadDescription),
+                                )
+                                .border_color(rgba(components::with_alpha(t.colors.brand, 0xb0)))
+                                .bg(rgba(components::with_alpha(t.colors.brand, 0x26)))
+                                .text_color(rgb(t.colors.brand)),
+                            ),
                     ),
             )
         };
@@ -7313,7 +7338,7 @@ impl AppView {
                                                             // label: the green dots and the Next step
                                                             // button already say it.
                                                             .child(format!(
-                                                                "{done} of {total} changes approved"
+                                                                "{done} of {total} changes reviewed"
                                                             )),
                                                     ),
                                             )
@@ -7485,7 +7510,7 @@ impl AppView {
                                     .child(self.key_btn(
                                         "bar-approve",
                                         &k(KeyAction::Approve),
-                                        "approve",
+                                        "reviewed",
                                         KeyAction::Approve,
                                         cx,
                                     ))
@@ -9494,12 +9519,12 @@ impl Render for AppView {
             .id("root")
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &NextTabKey, _w, cx| {
-                if this.composing.is_none() {
+                if this.composing.is_none() && !this.overlay_open() {
                     this.dispatch(KeyAction::NextTab, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PrevTabKey, _w, cx| {
-                if this.composing.is_none() {
+                if this.composing.is_none() && !this.overlay_open() {
                     this.dispatch(KeyAction::PrevTab, cx);
                 }
             }))
