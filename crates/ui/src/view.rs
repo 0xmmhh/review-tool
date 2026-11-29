@@ -1468,6 +1468,12 @@ impl AppView {
             Screen::Workspace { .. } if self.composing.is_some() => {
                 if action == KeyAction::Cancel && self.composing == Some(Field::Comment) {
                     self.cancel_composer();
+                } else if action == KeyAction::Cancel && self.ask_open {
+                    // esc in the Ask field closes the panel at once.
+                    self.composing = None;
+                    self.focus_field = Some(None);
+                    self.ask_open = false;
+                    self.fx.ask_dock = Some((false, Instant::now()));
                 } else if action == KeyAction::Cancel {
                     self.composing = None;
                     self.focus_field = Some(None);
@@ -8494,10 +8500,6 @@ impl AppView {
                             .text_color(rgb(t.colors.faint))
                             .child(r.source.clone()),
                     )
-                    .children(
-                        r.duration_secs
-                            .map(|d| div().text_color(rgb(t.colors.muted)).child(fmt_duration(d))),
-                    )
             }))
     }
 
@@ -8703,11 +8705,34 @@ impl AppView {
                 .w(b.size.width)
                 .h(b.size.height)
                 .overflow_hidden()
-                .rounded(px(motion::lerp(22., card_radius(), p)))
+                .rounded(px(motion::lerp(crate::settings::pill(), card_radius(), p)))
                 .border_1()
-                .border_color(rgba(t.colors.hairline_strong))
+                .border_color(rgba(t.colors.glass_border))
                 .bg(rgba(t.colors.glass_strong))
                 .shadow_lg()
+                .child(
+                    // The resting pill's own contents, fading out as the box
+                    // opens (and back in at the end of a close), so the last
+                    // frame equals the real pill.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(pill.size.width)
+                        .h(pill.size.height)
+                        .flex()
+                        .items_center()
+                        .gap(px(scale::spacing(3.)))
+                        .px(px(scale::spacing(3.)))
+                        .text_size(crate::components::fs(15.))
+                        .opacity(1. - (p / 0.4).clamp(0., 1.))
+                        .child(components::agent_icon(t, &agent_name(), 18.))
+                        .child(format!("Ask {}", agent_name()))
+                        .child(components::keycap(
+                            t,
+                            self.keymap.label(KeyAction::AskAgent),
+                        )),
+                )
                 .child(
                     // The panel as it will be, pinned to the box's top right.
                     div()
@@ -8886,7 +8911,7 @@ impl AppView {
                                     .child(name.clone()),
                             )
                             .child(if writing {
-                                self.act_btn("ask-back", "esc", "Back", || Box::new(AskBackAct))
+                                self.act_btn("ask-back", "esc", "Close", || Box::new(AskBackAct))
                                     .into_any_element()
                             } else {
                                 self.act_btn("ask-focus", &self.kl(KeyAction::AskAgent), "Ask", || {
@@ -9260,15 +9285,6 @@ fn next_change(
 }
 
 /// `~/dev/repo` instead of `/Users/me/dev/repo`.
-/// A check run's duration: `47s`, `5m 47s`, `1h 2m`.
-fn fmt_duration(secs: u64) -> String {
-    match secs {
-        s if s < 60 => format!("{s}s"),
-        s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
-        s => format!("{}h {}m", s / 3600, s % 3600 / 60),
-    }
-}
-
 /// The PR's state pill: label and color (unknown detail reads as open).
 fn pr_state(t: &Theme, detail: Option<&PrDetail>) -> (&'static str, u32) {
     match detail.map(|d| (d.state.as_str(), d.is_draft)) {
@@ -9715,13 +9731,6 @@ mod tests {
         );
     }
     use super::{files_label, next_change};
-
-    #[test]
-    fn check_durations_read_like_the_video() {
-        assert_eq!(super::fmt_duration(47), "47s");
-        assert_eq!(super::fmt_duration(347), "5m 47s");
-        assert_eq!(super::fmt_duration(3720), "1h 2m");
-    }
 
     #[test]
     fn step_subtitle_names_the_first_file_and_counts_the_rest() {
