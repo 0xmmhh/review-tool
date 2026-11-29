@@ -1,11 +1,11 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-29 (after T-169). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
+Last updated: 2026-11-29 (after T-170). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
 ## 0. Start here: what to do next (2026-11-29)
-State: `main` is at T-169, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
+State: `main` is at T-170, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
 
 **Decisions the user made on 2026-11-29 (T-154):** keyboard actions are instant, with a Settings switch "Animate key presses"; Solid is the default look (Glass stays as an opt-in); the four ported themes bring their own fonts; Cute Cupcake's accent text is darkened; the footer name stays plain text until there is an account feature. **Skipped on purpose:** Impeccable `critique` and more VS Code themes (the user will say when). Feedback items 1-5 of the T-156 batch are all done (T-157, T-158); a terminal inside the Ask panel was dropped.
 
@@ -15,7 +15,7 @@ State: `main` is at T-169, `./scripts/check.sh` passes, `main` is in sync with `
 3. ~~T-167~~ done: step rows read "N of M reviewed" without repeating the file, room under the last card, no Ask pill/hint when the agent is not installed (`a` then toasts).
 3b. ~~T-168~~ done (user feedback): no empty band under a short step, and the cursor reaches the lines revealed by `[` `]` (`rows::Stop`, `AppView::stop_list`).
 4. ~~T-169~~ done: two live tests (write paths as `0xjjdd`, second round on PR #3), no bugs found. Approve/request changes as a reviewer (`0xmmhh`) and typing in the composer were not covered; see `tasks/T-169.md`. Run them with the commands in the test docs; PR #3 of the playground now has a commit after `0xmmhh`'s review on purpose.
-5. **T-170: install and release.** `install.sh`, a GitHub Release with an ad-hoc signed `Review.app` (arm64 + x86_64), a Homebrew formula (§6 A item 29.4). Ask the user what goes into the public repo first (it is private today).
+5. ~~T-170~~ done, **nothing is public yet (user, 2026-11-29)**: the public repo will hold only the project (no screenshots, docs, task cards, CLAUDE.md, dev scripts). `scripts/export-public.sh <dir>` builds that tree from an allowlist; `release/README.public.md` is its README (keep it in sync with `README.md`); `scripts/install.sh` + `.github/workflows/release.yml` publish and install `Review.app` (arm64 + x86_64). Still to do after the next push: run `gh workflow run release.yml --ref main` to test the Intel build, then a Homebrew tap. Publishing steps are at the end of `tasks/T-170.md`.
 6. **T-171 (looks): empty step.** When every change of a step is "Reviewed" the step shows two folded rows and a lot of empty space. Show a step summary (what was reviewed, which function, how many lines) and a centred "Next step".
 7. **T-172 (looks): README and screenshots.** `docs/img/*` still show the old words ("approve", "0 of 8 changes approved") and the README calls the tab "Conversation" (the app says "Comments"). Retake with `shot.sh`; read `?`, Ask and the setup screens in all four themes; title bar in Solid.
 
