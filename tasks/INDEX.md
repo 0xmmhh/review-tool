@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-153.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-154.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -57,6 +57,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-142 | Description page tidy-up, draft box, sidebar footer shows you | done (Opus) |
 | T-143 | PR description and step header, second pass | done |
 | T-144 | Agent notes switch, quieter sidebar and Submit | done |
+| T-154 | Solid finish: key motion off (setting), Solid default, theme fonts, darker Cupcake accent, rail arrows | done |
 | T-153 | Sidebar toolbar (toggle, back, forward), raised tabs, user footer | done |
 | T-152 | Full themes restored; only the Indigo colour palette removed | done |
 | T-151 | Only ported themes (Fili, Omarchy, Cursor Dark, Cute Cupcake); derived themes and glass rows removed | done |

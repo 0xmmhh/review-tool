@@ -30,11 +30,29 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+thread_local! {
+    /// Set while a key press is handled (T-154): what it starts jumps
+    /// instead of animating, unless the user turned key motion on.
+    static KEY_INSTANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` (a key handler) with motion off when key motion is disabled.
+pub fn for_key<R>(f: impl FnOnce() -> R) -> R {
+    let instant = !crate::settings::key_motion();
+    let prev = KEY_INSTANT.with(|k| k.replace(instant));
+    let r = f();
+    KEY_INSTANT.with(|k| k.set(prev));
+    r
+}
+
 /// `true` when motion should be replaced by short cross-fades: the
 /// setting (or `REVIEW_REDUCED_MOTION`) if set, else the macOS "Reduce
 /// motion" setting (read once).
 pub fn reduced_motion() -> bool {
     use std::sync::OnceLock;
+    if KEY_INSTANT.with(std::cell::Cell::get) {
+        return true;
+    }
     static SYSTEM: OnceLock<bool> = OnceLock::new();
     if let Some(v) = crate::settings::reduced_motion() {
         return v;
@@ -273,6 +291,21 @@ impl SmoothScroll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_handlers_jump_unless_key_motion_is_on() {
+        // Tests run with default settings: key motion is off.
+        let now = Instant::now();
+        let mut v = Smooth::new(0.);
+        crate::motion::for_key(|| {
+            assert!(reduced_motion());
+            v.set(10., Duration::from_millis(200), now);
+        });
+        assert_eq!(v.get(now), 10., "a key press jumps");
+        let mut w = Smooth::new(0.);
+        w.set(10., Duration::from_millis(200), now);
+        assert_eq!(w.get(now), 0., "the mouse still animates");
+    }
 
     #[test]
     fn ease_out_is_monotonic_fast_start_soft_end() {

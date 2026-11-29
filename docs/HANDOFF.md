@@ -1,25 +1,20 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-29 (after T-153). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
+Last updated: 2026-11-29 (after T-154). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
 ## 0. Start here: what to do next (2026-11-29)
-State: `main` is at T-153, `./scripts/check.sh` passes, the installed `~/Applications/Review.app` is the T-153 build. **`main` is 8 commits ahead of `origin/main` (T-146…T-153 are not pushed).** Push only when the user says so (remote is the private `0xmmhh/review`; command in §3). `website/index.html` and `website/styles.css` have uncommitted changes that are **not mine**: leave them alone, do not commit them with a task.
+State: `main` is at T-154, `./scripts/check.sh` passes, the installed `~/Applications/Review.app` is the T-154 build. **`main` is 9 commits ahead of `origin/main` (T-146…T-154 are not pushed).** Push only when the user says so (remote is the private `0xmmhh/review`; command in §3). `website/` has uncommitted changes that are **not mine**: leave them alone, do not commit them with a task.
 
-**Where the user is now (this session):** a look overhaul, in this order: queue top margin → single progress dot, Solid backdrop → cursor arrow, corner radii, "all good" label gone → themes ported 1:1 from VS Code → sidebar like Mistral Vibe. The user tests the installed bundle and answers with screenshots. The look is now **Solid, VS Code-like**; liquid glass stays in the code as a future opt-in.
+**Decisions the user made on 2026-11-29 (done in T-154):** keyboard actions are instant, with a Settings switch "Animate key presses"; Solid is the default look (Glass stays as an opt-in); the four ported themes bring their own fonts; Cute Cupcake's accent text is darkened; the footer name stays plain text until there is an account feature. **Skipped on purpose:** Impeccable `critique` and more VS Code themes (the user will say when).
 
-Do next, in this order (ask the user to confirm the first two when they come up):
-1. **Finish the Solid / VS Code look.** Done: opaque colours, card/pill radii through `settings::rr` and `settings::pill`, sidebar toolbar + raised tabs + user footer (T-153). Not done: the remaining "Windows-like" layout (flat tabs elsewhere, title bar treatment, the collapsed rail still has the old look and **no back/forward arrows**), a pass over every element for stray radii (circles keep `rounded_full`; anything pill-shaped must use `settings::pill()`), and looking at **every screen** (queue, description, Comments, Submit, Settings, `?`, Ask panel, setup) in all four ported themes with `scripts/shot.sh` (only the Code tab was captured so far).
-2. **Decide the open questions with the user:**
-   - footer subtitle: it says "GitHub" (my guess for Mistral's "Default Workspace"); make the user name a button (account menu / sign out);
-   - Cute Cupcake's pink accent as text is 2.9:1 on the cream (kept 1:1 on purpose); darken for text or keep?
-   - keyboard-triggered motions from the videos (step change etc.) are still animated; the user's notes say keyboard actions should be instant;
-   - make Solid the permanent default and Glass an opt-in feature (today Glass is reachable only by choosing one of the 20 full themes);
-   - fonts: none of the four ported themes sets a font; should they bundle one?
-3. **Re-run Impeccable `critique`** on the Solid look with screenshots, compare with 29/40 (T-136), fix what it finds; then `improve-animations` / `transitions-polish` on the shortened motion (T-148). Use the skills this time (this session used none).
-4. More themes from the VS Code Marketplace on request (recipe in §5, "Importing a VS Code theme").
-5. Then the old road to release (§6 A item 29): proposals in `tasks/T-118.md`, themes from files, release (§6 29.4), Windows/Linux.
+Do next, in this order:
+1. **Leftovers of the Solid look:** title bar treatment; read the `?`, Ask panel and setup screens in all four themes with `scripts/shot.sh` (recipe for other screens is in its header); Cursor Dark and Omarchy were rendered in T-154 but not read.
+2. **GitHub account and login (user, 2026-11-29: discuss security first, build later).** Today the app uses the `gh` CLI's token, never storing one itself. The footer name becomes a button with an account menu and sign out once login exists. Options and the security points to settle with the user are in the T-154 chat summary: keep `gh` (no secrets in the app), or an OAuth device flow with the token in the macOS Keychain. Do not build either before the user decides.
+3. **README** (user: "potem"): `README.md` is stale (`^J/^K`, "Looks good", 1git, "Native look"); rewrite for release with screenshots of the Solid look.
+4. Road to release (§6 A item 29): proposals in `tasks/T-118.md`, themes from files, release (§6 29.4), Windows/Linux.
+5. Later, on the user's word: `improve-animations` / `transitions-polish` on the shortened motion (T-148); more themes (recipe in §5).
 
 
 ## 1. What we are building

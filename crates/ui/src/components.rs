@@ -271,13 +271,13 @@ pub fn progress_bar(t: &Theme, fraction: f32) -> Div {
     div()
         .w_full()
         .h(px(3.))
-        .rounded_full()
+        .rounded(px(crate::settings::pill()))
         .bg(rgba(t.colors.hairline_strong))
         .child(
             div()
                 .h_full()
                 .w(gpui::relative(fraction))
-                .rounded_full()
+                .rounded(px(crate::settings::pill()))
                 .bg(rgb(t.colors.success)),
         )
 }
