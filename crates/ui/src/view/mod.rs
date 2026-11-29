@@ -11,6 +11,7 @@ mod queue_screen;
 mod render;
 mod settings_setup;
 mod sidebar;
+mod step_done;
 mod submit;
 mod widgets;
 mod workspace;

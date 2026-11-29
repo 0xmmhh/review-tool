@@ -1078,6 +1078,11 @@ impl AppView {
                                             .flex()
                                             .flex_col()
                                             .children(cards)
+                                            // Every change reviewed: a summary and the way on (T-171).
+                                            .when_some(
+                                                self.render_step_done(step, next_in, cx),
+                                                |d, s| d.child(s),
+                                            )
                                             // Room under the last card for the floating bars
                                             // (T-167); a frame that fits its content is
                                             // short and clear of them.

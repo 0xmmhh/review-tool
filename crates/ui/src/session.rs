@@ -612,6 +612,16 @@ impl Session {
         c
     }
 
+    /// The function or type hunk `i` sits in, as its signature without the
+    /// opening brace (`None` at the top level, in data files or deleted files).
+    pub fn scope_label(&self, i: usize) -> Option<String> {
+        let h = &self.hunks[i];
+        let file = self.parsed(&h.path)?;
+        let scope = diff::scope::enclosing_scope(&file, h.new.start)?;
+        let sig = scope.signature.trim().trim_end_matches('{').trim();
+        (!sig.is_empty()).then(|| sig.to_string())
+    }
+
     /// The nearest other hunks of hunk `i`'s file.
     pub fn neighbors(&self, i: usize) -> Neighbors {
         self.neighbors[i]
