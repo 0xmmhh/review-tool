@@ -124,6 +124,8 @@ pub struct Ctx<'a> {
     pub hunks: &'a [HunkState<'a>],
     /// Step-local hunk and line of the cursor; `None` while the step leaves.
     pub cursor: Option<(usize, usize)>,
+    /// The cursor stands on a revealed context line: hunk and which (T-168).
+    pub cursor_reveal: Option<(usize, Reveal)>,
     /// Visual line mode: the anchor and the cursor (T-032).
     pub selection: Option<(crate::yank::Pos, crate::yank::Pos)>,
     /// The inline comment composer's text field, when open (T-080).
@@ -416,7 +418,8 @@ fn line_cell(
         ),
         LineKind::Context => (None, 0, None, " "),
     };
-    let at_cursor = body.is_some() && cx.cursor == Some((*hunk, body.unwrap_or(usize::MAX)));
+    let at_cursor = (body.is_some() && cx.cursor == Some((*hunk, body.unwrap_or(usize::MAX))))
+        || (body.is_none() && reveal.is_some() && cx.cursor_reveal == reveal.map(|r| (*hunk, r)));
     let selected = body.is_some_and(|k| {
         cx.selection
             .is_some_and(|(a, b)| crate::yank::contains(a, b, (*hunk, k)))

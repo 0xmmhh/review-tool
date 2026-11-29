@@ -486,6 +486,81 @@ pub fn split_place(
     None
 }
 
+/// A place the cursor can stand in a hunk: one of its own lines, or a
+/// revealed context line above or below it (T-168).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    Body(usize),
+    Rev(Reveal),
+}
+
+/// The cursor's stops in step hunk `hunk`, top to bottom, as laid out:
+/// revealed lines above, the hunk's lines (one per row in split view, the
+/// new side when it has a line), revealed lines below.
+pub fn hunk_stops(cards: &[CardModel], hunk: usize) -> Vec<Stop> {
+    let mut v: Vec<Stop> = Vec::new();
+    for row in cards.iter().flat_map(|c| &c.rows) {
+        let stop = match row {
+            Row::Line {
+                hunk: h,
+                body,
+                reveal,
+                ..
+            } if *h == hunk => body.map(Stop::Body).or(reveal.map(Stop::Rev)),
+            Row::Split {
+                hunk: h,
+                left,
+                right,
+                reveal,
+                ..
+            } if *h == hunk => right
+                .as_ref()
+                .and_then(|(_, b)| *b)
+                .or_else(|| left.as_ref().and_then(|(_, b)| *b))
+                .map(Stop::Body)
+                .or(reveal.map(Stop::Rev)),
+            _ => None,
+        };
+        if let Some(s) = stop
+            && !v.contains(&s)
+        {
+            v.push(s);
+        }
+    }
+    v
+}
+
+/// [`cursor_offset`] for any stop, revealed context lines included.
+pub fn cursor_offset_at(cards: &[CardModel], hunk: usize, stop: Stop) -> Option<(usize, f32)> {
+    let Stop::Rev(r) = stop else {
+        let Stop::Body(line) = stop else {
+            return None;
+        };
+        return cursor_offset(cards, hunk, line);
+    };
+    let c = cards.iter().position(|c| c.hunks.contains(&hunk))?;
+    let mut y = cards[c].header_h();
+    for row in &cards[c].rows {
+        let here = match row {
+            Row::Line {
+                hunk: h,
+                body: None,
+                reveal,
+                ..
+            }
+            | Row::Split {
+                hunk: h, reveal, ..
+            } => *h == hunk && *reveal == Some(r),
+            _ => false,
+        };
+        if here {
+            return Some((c, y));
+        }
+        y += row.height();
+    }
+    Some((c, 0.))
+}
+
 /// Card index and y offset (from the card's top, header included) of the
 /// cursor on line `line` of the step's hunk `hunk`. A hunk without that line
 /// (collapsed) reports its card's top.
@@ -707,6 +782,38 @@ mod tests {
                 "Bottom50"
             ]
         );
+    }
+
+    #[test]
+    fn the_cursor_can_stand_on_revealed_lines_above_and_below() {
+        let f = file(100);
+        let a = hunk("a", "x.rs", 10..12, 2);
+        let mut sa = section(0, &a, &f);
+        sa.max_above = 9;
+        sa.max_below = 90;
+        sa.above = 2;
+        sa.below = 2;
+        let cards = build(&[sa]);
+        // Outer edge first: Above(0) is the farthest line, Below(0) too.
+        assert_eq!(
+            hunk_stops(&cards, 0),
+            [
+                Stop::Rev(Reveal::Above(0)),
+                Stop::Rev(Reveal::Above(1)),
+                Stop::Body(0),
+                Stop::Body(1),
+                Stop::Rev(Reveal::Below(1)),
+                Stop::Rev(Reveal::Below(0)),
+            ]
+        );
+        // They sit one row apart in the card, so follow can place them.
+        let y = |s| cursor_offset_at(&cards, 0, s).unwrap().1;
+        assert_eq!(
+            y(Stop::Rev(Reveal::Above(1))) - y(Stop::Rev(Reveal::Above(0))),
+            LINE_H
+        );
+        assert!(y(Stop::Body(0)) > y(Stop::Rev(Reveal::Above(1))));
+        assert!(y(Stop::Rev(Reveal::Below(1))) > y(Stop::Body(1)));
     }
 
     #[test]
