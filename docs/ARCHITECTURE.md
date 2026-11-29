@@ -1,251 +1,73 @@
 # Architecture
 
-See `DECISIONS.md` for the why. This file is the **interface contract**: cards implement these signatures exactly. Existing code that is not listed here keeps its current API; read it in the crate.
+How the code is laid out today (rewritten in T-165; the old version described a plan that was never built, with a `model` crate and 1git chrome). `DECISIONS.md` has the why of the early choices. For state, rules and the plan read `HANDOFF.md`. When this file and the code disagree, the code wins: fix this file.
 
 ## Crate graph
 
 ```
-shell ─┬────────────┐
-diff  ─┼─> model ─┐ │   (diff depends on shell for SyntaxRole)
-agent ─┘          ├─> ui (bin "review")
-git ──────────────┤
-store ────────────┘
-```
-Only `ui` depends on GPUI. `model` never does I/O: it receives data and returns state and effects.
-
-## Data flow
-
-1. **Queue**: `ui` spawns `git::GithubRest::queue()` in the background, shows the cached `Vec<QueueItem>` first, then the fresh one.
-2. **Open PR** `n`:
-   - `GithubRest::pr_detail` and `LocalGit::ensure_checkout`, then `LocalGit::diff(base_sha, head_sha)`, then `diff::parse_unified_diff` gives the hunks.
-   - `FileCache` loads the base and head versions of every touched file.
-   - `diff::lang` parses each file once, giving `ParsedFile`: highlight spans plus a tree for scope lookup.
-   - `store.reopen(pr)` returns `ReviewState`, then `store` re-matches approvals (D7).
-   - At the same time, `agent::Planner::plan(PlanRequest)` is sent to the ACP thread. Until it answers, `agent::fallback_plan` is used.
-3. **Review**: `model::ReviewModel::new(inputs)` → `rows()` → the ui renders. Each key goes `shell::keymap::Keymap::feed` → `KeyAction` → `ReviewModel::apply(action)` → `Vec<Effect>` (persist, copy, ask agent, open URL). `ui` executes the effects.
-4. **Verdict / submit**: `ReviewModel::verdict_summary()` plus `GithubRest::submit_review(...)`, which already exists.
-
-## shell
-
-```rust
-// shell/src/lib.rs
-pub const APP_NAME: &str = "review";
-
-// shell/src/theme.rs  (pure data; colors are 0xRRGGBB or 0xRRGGBBAA as u32)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Appearance { Light, Dark }
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Colors {
-    pub brand: u32, pub brand_fg: u32,
-    pub ink: u32, pub muted: u32, pub faint: u32,
-    pub surface: u32, pub sunken: u32, pub sunken2: u32, pub code_bg: u32,
-    pub hairline: u32, pub hairline_strong: u32,            // RGBA
-    pub glass_subtle: u32, pub glass_surface: u32, pub glass_hover: u32, pub glass_strong: u32, pub glass_border: u32, // RGBA
-    pub accent: u32, pub accent_hover: u32, pub accent_pressed: u32, pub accent_border: u32,
-    pub success: u32, pub deletion: u32, pub note_fg: u32, pub note_bg: u32,
-    pub tooltip_bg: u32, // RGBA
-    pub frame: u32,      // window backdrop behind the content surface
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DiffColors {
-    pub text: u32, pub muted: u32, pub faint: u32, pub border: u32,
-    pub add_bg: u32, pub del_bg: u32, pub add_word_bg: u32, pub del_word_bg: u32,
-    pub add_rail: u32, pub del_rail: u32, pub hunk_bg: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SyntaxRole { Comment, Keyword, String, Escape, Number, Boolean, TypeName, TypeBuiltin, Constructor,
-    Function, FunctionBuiltin, Macro, Property, Constant, Variable, VariableSpecial, Parameter, Operator,
-    Punctuation, Tag, Attribute, Label, Invalid, Plain }
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Theme {
-    pub appearance: Appearance,
-    pub colors: Colors,
-    pub diff: DiffColors,
-    pub repo_color: Option<u32>,
-}
-impl Theme {
-    pub fn dark() -> Self;
-    pub fn light() -> Self;
-    pub fn syntax(&self, role: SyntaxRole) -> u32;
-    /// Port of 1git RepositoryTheme.create: tints surfaces/accents with a repo color.
-    pub fn with_repo_color(&self, color: u32) -> Self;
-}
-pub fn mix(base: u32, tint: u32, amount: f32) -> u32;      // RGB only
-pub fn contrast(a: u32, b: u32) -> f32;                    // WCAG ratio
-pub const REPO_COLOR_PRESETS: [(&str, u32); 8];
-
-pub mod scale {  // logical px
-    pub const TEXT: [(&str, f32, f32); 7];  // (name, size, line_height) 2xs..2xl
-    pub fn spacing(step: f32) -> f32;       // 4px scale, panics on unknown step
-    pub const RADIUS_XS: f32 = 2.; pub const RADIUS_SM: f32 = 4.; pub const RADIUS_LG: f32 = 6.;
-    pub const RADIUS_XL: f32 = 8.; pub const RADIUS_2XL: f32 = 14.;
-    pub const CODE_FONT: &str = "Menlo"; pub const CODE_SIZE: f32 = 11.; pub const CODE_LINE: f32 = 20.;
-    // layout: see T-002
-}
-
-// shell/src/keymap.rs  (new; keys.rs keeps KeyAction + keycap)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Mode { Normal, VisualLine, Insert, Overlay }
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Key { pub key: String, pub ctrl: bool, pub alt: bool, pub shift: bool, pub cmd: bool } // key: gpui keystroke key, e.g. "j", "enter", "escape", "]"
-
-pub enum Feed { Actions(Vec<KeyAction>), Pending, Unbound }   // see T-007 for exact sequence rules
-pub const SEQUENCE_TIMEOUT_MS: u64 = 600;
-
-pub struct Keymap { /* table + pending buffer */ }
-impl Keymap {
-    pub fn default_bindings() -> Self;
-    pub fn feed(&mut self, mode: Mode, key: &Key, now_ms: u64) -> Feed;
-    pub fn tick(&mut self, now_ms: u64) -> Option<KeyAction>;   // resolves a timed-out prefix ("[" -> ExpandAbove)
-    pub fn reset(&mut self);
-    pub fn is_pending(&self) -> bool;
-    pub fn keycap(&self, action: KeyAction) -> &'static str;
-    pub fn cheat_sheet(&self) -> Vec<(&'static str /*group*/, Vec<(&'static str /*keycap*/, &'static str /*label*/)>)>;
-}
+shell   themes, keymap engine, navigation      (no GPUI, no I/O)
+diff    parsing, tree-sitter, scopes, context  (depends on shell for SyntaxRole)
+git     GitHub through `gh`, local checkouts, caches
+store   SQLite: approvals, seen lines, drafts, plan cache
+agent   plan types, ACP client, prompts
+ui      the `review` binary (GPUI)             (depends on all of the above)
 ```
 
-## diff
+Only `ui` depends on GPUI. The other five are tested without a window (`cargo test --workspace`). Live tests that need the network, `gh` auth or an agent are `#[ignore]`.
 
-```rust
-// existing: hunk.rs (Hunk, HunkId, Line, LineKind, FileStatus, Side, parse_unified_diff, diff_spans, Span)
-// existing: expand.rs (Gap, ScopeRow, HunkContext, function_context, NEAR_CONTEXT_LINES)
+## Data flow of one review
 
-// diff/src/lang.rs (new)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Lang { Rust, TypeScript, Tsx, JavaScript, Python, Go, Bash, Json, Toml }
-impl Lang { pub fn from_path(path: &str) -> Option<Lang>; }
+1. **Queue.** `ui` loads the cached queue JSON (`git::cache`), draws it at once, then refreshes in the background through `GithubRest::queue` (`gh api`). A quiet refresh runs every 5 minutes; `r` forces it.
+2. **Open a PR.** `GithubRest::pr_detail` gives the head and base. `LocalGit::ensure_pr` keeps a blobless clone in `workspace/<owner>-<repo>` and a worktree per PR. `pr_diff` returns the unified diff and `diff::parse_unified_diff` turns it into hunks with stable `HunkId`s.
+3. **Session.** `ui::session::Session` owns one review: hunks, the steps, both versions of every touched file (read from disk, `git::FileCache`), the tree-sitter parse of each file (`diff::lang::ParsedFile`), and the `store`. Constructors: `load` (local repo diff), `from_pr`, `demo`, `empty`.
+4. **Plan.** On open the agent is asked for a plan (`agent::planning`, over `agent::acp::AcpClient`, one JSON-RPC process per agent). It is validated and repaired, cached per diff in `store`, and until it arrives `agent::fallback_plan` gives one step per file.
+5. **Rows.** `ui::rows::build` turns hunks + context + state into a pure model of file cards made of fixed-height rows (`diff::context::hunk_context` decides inline context vs. a scope row; `diff::expand` owns gaps). `ui::diffview` only draws that model.
+6. **Keys.** A platform key goes `shell::keymap::Key::from_platform` → `Keymap::feed` (modes, sequences like `]c`, user overrides from settings) → `KeyAction` → `AppView::dispatch`, which changes state and calls `Session` / `store` / `git`.
+7. **Submit.** The Submit tab reads coverage and CI (`GithubRest::checks`) and sends one review with `submit_review` (comments held as drafts in `store` go with it). "Copy for an agent" builds a prompt instead.
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StyledSpan { pub start: usize, pub end: usize, pub role: shell::theme::SyntaxRole } // byte offsets within one line
+PR updates: the PR is polled every 60 s; when the head moves, `diff::rematch` carries approvals over to shifted hunks (D7) and `git::rounds` computes "new since your review".
 
-pub struct ParsedFile { /* tree + source */ }
-impl ParsedFile {
-    pub fn parse(lang: Lang, source: &str) -> Option<ParsedFile>;
-    pub fn line_count(&self) -> usize;
-    /// Highlight spans per line (index = 0-based line), computed once and cached.
-    pub fn highlights(&self) -> &[Vec<StyledSpan>];
-    /// Leaf-token byte ranges inside one 0-based line (for diff_spans).
-    pub fn line_tokens(&self, line: usize) -> Vec<std::ops::Range<usize>>;
-}
+## Crates
 
-// diff/src/scope.rs (new)
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Scope { pub kind: ScopeKind, pub start_line: u32, pub end_line: u32, pub signature: String } // 1-based lines
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScopeKind { Function, Method, Impl, Class, Trait, Module, Other }
-/// Innermost scope containing 1-based `line`. None at top level.
-pub fn enclosing_scope(file: &ParsedFile, line: u32) -> Option<Scope>;
+| crate | modules and what they own |
+|---|---|
+| `shell` | `theme` (`Theme`, colours as `u32`), `ported` (themes ported 1:1 from editors, default `fili-dark`), `themes` (20 derived full themes), `keys` (`KeyAction`), `keymap` (modal engine, sequences, cheat sheet, overrides), `Navigator`/`Screen`/`Tab`, `scale` |
+| `diff` | `hunk` (`Hunk`, `HunkId`, `parse_unified_diff`), `lang` (grammars, highlights, line tokens), `scope` (`enclosing_scope`), `context` (`hunk_context`), `expand` (gaps, `change_starts`), `intraline` (token pairing, word spans), `rematch` |
+| `git` | `lib` (`Runner`/`SystemRunner`/`FakeRunner`, `LocalGit`, `GithubRest`, checks), `github` (queue, PR detail), `conversation` (timeline, replies), `rounds` (review state, second round), `files` (`FileCache`), `cache` (`JsonCache`, `load_then_refresh`) |
+| `store` | one SQLite file: approvals (+content key), seen lines, drafts, cursor, plan cache. Local reviews keep it in `<repo>/.git/review.sqlite`, PRs in `review.db` |
+| `agent` | `lib` (plan types, `fallback_plan`, validate/repair), `acp` (`AcpClient`, streaming `Update`s, permission policy, `login_path`), `planning`, `describe` (draft a PR description), `style` (strictness, answer length) |
+| `ui` | see below |
 
-// diff/src/context.rs (new; supersedes expand::function_context for real files)
-pub fn hunk_context(hunk: &Hunk, new_file: Option<&ParsedFile>, old_file: Option<&ParsedFile>) -> Option<HunkContext>;
-```
+All external processes go through `git::Runner`, so tests use `FakeRunner` and never touch the network.
 
-## git
+## ui modules
 
-```rust
-// existing: PrRef, Runner, SystemRunner, FakeRunner, LocalGit, GithubRest (head_sha, checks, submit_review, post_inline_comment), CheckRun, Verdict...
+| file | what it owns |
+|---|---|
+| `main.rs` | args, window (blurred, transparent title bar, min 1100×700), `--demo`, `--offline`, `--sandbox`, `--gallery`, `REPO [BASE]` |
+| `view.rs` | `AppView`: everything stateful about the UI: key dispatch, all screens (queue, description, sidebar, step header, changes, Comments, Submit, Ask, help, setup, settings entry), PR open/prepare, motion state `Fx`. **About 9.8k lines; T-166 splits it.** |
+| `session.rs` | `Session` (see above) |
+| `rows.rs`, `diffview.rs` | row model and its drawing (`file_card`) |
+| `queue.rs` | `QueueModel` (sections, selection, filter, relative time) |
+| `ask.rs`, `refs.rs` | Ask panel messages; `path:line` links in any markdown |
+| `timeline.rs`, `markdown.rs` | Comments tab model; PR body and comments to blocks |
+| `settings.rs`, `settings_panel.rs`, `fonts.rs`, `setup.rs` | settings file and its panel, font lists, first-run checklist |
+| `motion.rs`, `transitions.rs` | easing, `Tween`, `Smooth`, `SmoothScroll`, `reduced_motion`; screen transitions (M2, M3) |
+| `chrome.rs`, `components.rs`, `assets.rs`, `avatars.rs` | backdrop and drag band; keycaps, buttons, rows, tooltip; Lucide icons; GitHub avatars |
+| `yank.rs`, `worst.rs`, `gallery.rs`, `sandbox.rs`, `demo.rs` | visual-line copy; worst-case data (`REVIEW_WORST`); component gallery; scratch repo; sample data |
 
-// git/src/github.rs (new; methods on GithubRest)
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct QueueItem {
-    pub pr: PrRef, pub title: String, pub author: String, pub comments: u32,
-    pub updated_at: String /*RFC3339*/, pub section: QueueSection, pub is_draft: bool,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum QueueSection { Yours, WaitingForYou, Involved }
+Runtime paths and every dev hook (`REVIEW_*` variables, `scripts/shot.sh`) are in `HANDOFF.md` §3 and §5.
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PrDetail {
-    pub pr: PrRef, pub title: String, pub body: String, pub author: String, pub state: String,
-    pub base_sha: String, pub head_sha: String, pub base_ref: String, pub head_ref: String,
-    pub viewer_is_author: bool, pub comments: u32,
-}
-impl<R: Runner> GithubRest<R> {
-    pub fn viewer_login(&self) -> Result<String, GitError>;
-    pub fn queue(&self) -> Result<Vec<QueueItem>, GitError>;
-    pub fn pr_detail(&self, pr: &PrRef) -> Result<PrDetail, GitError>;
-}
+## Rules that hold across the code
 
-// git/src/files.rs (new)
-pub struct FileCache { /* (sha, path) -> Arc<Vec<String>> */ }
-impl FileCache {
-    pub fn new() -> Self;
-    pub fn get_or_load<R: Runner>(&mut self, git: &LocalGit<R>, repo: &Path, sha: &str, path: &str) -> Result<Arc<Vec<String>>, GitError>;
-}
-```
+- New colours go through `shell::theme` tokens, never hex in `ui`.
+- Anything clickable has a key and anything with a key can be clicked (`key_btn`, `act_btn`, `RowAction`).
+- Never decide layout from the measured size of the thing being laid out (feedback loop, T-128).
+- Hints show the real key from the keymap, not literal text (T-138).
+- No GPUI in `shell`, `diff`, `git`, `store`, `agent`.
 
-## agent
+## Known gaps
 
-```rust
-// existing: Plan, Step, PlannedHunk, Note, NoteLine, Draft, DraftVia, PlanRequest, HunkRef, fallback_plan, Anchor, ChatMsg, ToolCall, ToolKind, Chunk, AgentTransport
-
-// agent/src/validate.rs (new)
-pub fn validate_plan(plan: &Plan, hunk_ids: &[String]) -> Result<(), Vec<String /*problem*/>>; // every id exactly once, no unknown ids, notes reference known hunks
-pub fn repair_plan(plan: Plan, hunk_ids: &[String]) -> Plan; // drop unknown/duplicate ids, append missing ids as a final "Remaining changes" step
-
-// agent/src/acp.rs (new) — real ACP client, own thread
-pub struct AgentConfig { pub command: String, pub args: Vec<String>, pub label: String, pub cwd: std::path::PathBuf }
-pub enum AgentCommand { Plan { request_id: u64, req: PlanRequest }, Ask { request_id: u64, anchor: Anchor, question: String }, Cancel { request_id: u64 }, Shutdown }
-pub enum AgentEvent {
-    PlanReady { request_id: u64, plan: Plan },
-    PlanFailed { request_id: u64, error: String },
-    Status { request_id: u64, text: String },          // "Thinking", "Writing"
-    ToolCall { request_id: u64, call: ToolCall },
-    TextDelta { request_id: u64, text: String },       // streamed markdown
-    Done { request_id: u64 },
-    Error { request_id: u64, error: String },
-}
-pub struct AgentHandle { pub tx: async_channel::Sender<AgentCommand>, pub rx: async_channel::Receiver<AgentEvent> }
-pub fn spawn_agent(config: AgentConfig) -> AgentHandle;
-```
-
-## model (new crate)
-
-```rust
-pub struct ReviewInputs {
-    pub pr_key: String,
-    pub hunks: Vec<diff::Hunk>,
-    pub plan: agent::Plan,
-    pub approved: std::collections::HashSet<diff::HunkId>,
-    pub contexts: std::collections::HashMap<diff::HunkId, diff::HunkContext>,
-    pub files: std::collections::HashMap<String /*path*/, std::sync::Arc<Vec<String>> /*head lines*/>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Row {
-    FileHeader { path: String, status: diff::FileStatus, hunks_in_step: u32 },
-    ReadAbove { path: String },                                         // "[ read file above"
-    Scope { hunk: diff::HunkId, signature: String, start_line: u32, len: u32 }, // "[ read 20 lines" "{ all N lines"
-    Gap { path: String, hidden: u32, gap_index: usize },                // "] N lines collapsed"
-    Line { hunk: diff::HunkId, line: diff::Line, spans: Vec<diff::Span>, focused_hunk: bool, dim_after_focus: bool },
-    CollapsedHunk { hunk: diff::HunkId, label: String },                // category, e.g. "Plumbing"
-    ApprovedHunk { hunk: diff::HunkId, path: String, scope: Option<String> }, // "Looks good"
-    Note { hunk: diff::HunkId, note: agent::Note },
-    Composer { hunk: diff::HunkId, side: diff::Side, line: u32 },
-}
-
-pub enum Effect { PersistApproval { hunk: diff::HunkId, approved: bool }, PersistCursor, CopyToClipboard(String),
-    OpenComposer { hunk: diff::HunkId, side: diff::Side, line: u32 }, AskAgent { anchor: agent::Anchor }, ScrollTo(usize) }
-
-pub struct ReviewModel { /* ... */ }
-impl ReviewModel {
-    pub fn new(inputs: ReviewInputs) -> Self;
-    pub fn rows(&self) -> &[Row];
-    pub fn cursor_row(&self) -> usize;
-    pub fn step(&self) -> usize;  pub fn step_count(&self) -> usize;
-    pub fn step_progress(&self, step: usize) -> (u32 /*approved*/, u32 /*total*/);
-    pub fn total_progress(&self) -> (u32, u32);
-    pub fn apply(&mut self, action: shell::KeyAction) -> Vec<Effect>;
-    pub fn current_anchor(&self) -> agent::Anchor;
-}
-```
-`model` gets detailed in its own cards (M3). Treat this block as a sketch until those cards exist.
-
-## ui
-Module layout, to be refined in the UI cards:
-`main.rs` (bootstrap: platform, `gpui_component::init`, theme, window), `app.rs` (root view + screen routing), `chrome.rs` (title-bar tabs, icon rail, content surface, frame backdrop), `components/` (keycap, mnemonic label, section label, buttons, list row, floating bar), `screens/{queue,description,workspace,verdict}.rs`, `diff_view.rs` (row renderer over `model::Row`), `agent_panel.rs`, `composer.rs`, `theme_gpui.rs` (`shell::Theme` → gpui `Hsla`/`Rgba`).
+- Windows and Linux: the app compiles and starts on Windows (T-164), but the agent cannot start there (`/bin/sh -c`), paths and `$HOME` are macOS-shaped, shortcuts are ⌘. Details in `tasks/T-163.md`, `tasks/T-164.md`.
+- Grammars exist for Rust, TypeScript/TSX, JavaScript, Python, Go, Bash, JSON, TOML and C#; other files are plain text.
+- Markdown tables render as plain text.
