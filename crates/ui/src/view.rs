@@ -163,7 +163,7 @@ const CARD_GAP: f32 = 12.;
 /// The sidebar's width range: it narrows with the window (a quarter of
 /// it) between these, and below `NARROW_W` gives way to the rail (T-120).
 const SIDEBAR_MIN_W: f32 = 280.;
-const SIDEBAR_MAX_W: f32 = 375.;
+const SIDEBAR_MAX_W: f32 = 460.;
 /// Below this window width the sidebar gives way to the rail (T-115).
 const NARROW_W: f32 = 860.;
 /// A pause longer than this does not count as time spent reviewing.
@@ -1611,7 +1611,7 @@ impl AppView {
             .unwrap_or_default();
         let p = self.progress();
         let mut out = format!(
-            "Review of {what}\n{} of {} changes looked good.\n",
+            "Review of {what}\n{} of {} changes reviewed.\n",
             p.approved, p.total
         );
         if !verdict.is_empty() {
@@ -2803,7 +2803,7 @@ impl AppView {
             self.verdict_text = Some(cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 10)
-                    .placeholder("Say something to the author (optional for an approval)")
+                    .placeholder("Add a note for the author, shown above your line comments")
             }));
         }
         if self.ask_field.is_none() {
@@ -4276,7 +4276,7 @@ impl AppView {
 
     /// The sidebar's width for this window (T-120).
     fn sidebar_w(&self) -> f32 {
-        (self.win_w * 0.25).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+        (self.win_w * 0.27).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W)
     }
 
     fn reset_cursor(&mut self) {
@@ -8222,7 +8222,6 @@ impl AppView {
         let t = &self.theme;
         let p = self.progress();
         let held = self.s.drafts().len();
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
         let label = |text: &str| {
             div()
                 .text_size(crate::components::fs(13.))
@@ -8251,9 +8250,29 @@ impl AppView {
             Some(section().child(body))
         });
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
-        let verdict_label = match held {
-            0 => "Your verdict".to_string(),
-            n => format!("Your verdict, with your {n} line comment{}", plural(n)),
+        let notes = match held {
+            0 => "no line comments".to_string(),
+            1 => "your 1 line comment".to_string(),
+            n => format!("your {n} line comments"),
+        };
+        let (verdict_title, verdict_about) = if own {
+            (
+                "Your own pull request",
+                format!(
+                    "GitHub does not let you approve your own pull request. Post {notes} as a \
+                     comment, or copy them as a prompt and let your coding agent fix them."
+                ),
+            )
+        } else if self.s.pr.is_none() {
+            (
+                "Local review",
+                "There is no pull request here, so nothing is sent to GitHub.".to_string(),
+            )
+        } else {
+            (
+                "Finish your review",
+                format!("Pick a verdict. It goes to GitHub together with {notes}."),
+            )
         };
         let submit = |id: &'static str, kind, text: &str, key: Option<&str>| {
             components::button(t, id, kind, None, text, key)
@@ -8292,18 +8311,26 @@ impl AppView {
                 })
         });
         let verdict_form = section()
-            .child(label(&verdict_label))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(crate::components::fs(17.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(verdict_title),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::components::fs(14.))
+                            .text_color(rgb(t.colors.muted))
+                            .child(verdict_about),
+                    ),
+            )
+            .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
-            .when(own, |d| {
-                d.child(
-                    div()
-                        .text_size(crate::components::fs(14.))
-                        .text_color(rgb(t.colors.muted))
-                        .child(
-                            "This is your own pull request, so GitHub takes a comment from you but no approval.",
-                        ),
-                )
-            })
             // T-115: one row — the way out to an agent and the writing hint
             // on the left, the verdicts on the right.
             .child(
@@ -8314,17 +8341,19 @@ impl AppView {
                     .gap(px(12.))
                     // Your own PR: hand what reviewers asked for to a coding
                     // agent. On someone else's PR it has no use (T-116).
-                    .when(own, |d| d.child(
-                        components::button(
-                            t,
-                            "copy-for-agent",
-                            ButtonKind::Ghost,
-                            Some(Icon::Bot),
-                            "Copy as AI prompt",
-                            Some("Y"),
+                    .when(own, |d| {
+                        d.child(
+                            components::button(
+                                t,
+                                "copy-for-agent",
+                                ButtonKind::Ghost,
+                                Some(Icon::Bot),
+                                "Copy as AI prompt",
+                                Some("Y"),
+                            )
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
                         )
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
-                    ))
+                    })
                     .child(
                         div()
                             .text_size(crate::components::fs(14.))

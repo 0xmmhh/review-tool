@@ -1,6 +1,6 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-29 (after T-158). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
+Last updated: 2026-11-29 (after T-159). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
