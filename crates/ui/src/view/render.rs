@@ -205,7 +205,7 @@ impl Render for AppView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
-                this.open_ask();
+                this.open_ask(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &SubmitAsk, _w, cx| this.submit_ask(cx)))

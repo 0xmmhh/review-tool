@@ -80,6 +80,27 @@ impl AppView {
 
     /// Run the setup checks in the background. `auto`: only show the
     /// checklist if something is missing (the launch check).
+    /// Look in the background whether the agent is installed; without one the
+    /// Ask pill and its hints are hidden (T-167).
+    pub(super) fn refresh_agent_ok(&mut self, cx: &mut Context<Self>) {
+        let job = cx
+            .background_executor()
+            .spawn(async move { crate::setup::agent_installed() });
+        cx.spawn(async move |this, cx| {
+            let ok = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.agent_ok = Some(ok);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// False only once we know the agent is missing.
+    pub(super) fn agent_available(&self) -> bool {
+        self.agent_ok != Some(false)
+    }
+
     pub(super) fn recheck_setup(&mut self, cx: &mut Context<Self>, auto: bool) {
         if let Some(st) = self.setup.as_mut() {
             st.check = None;
@@ -90,6 +111,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let check = job.await;
             let _ = this.update(cx, |view, cx| {
+                view.agent_ok = Some(check.agent_ok);
                 if auto && !check.all_good() {
                     view.setup = Some(crate::setup::State::default());
                 }
@@ -189,6 +211,7 @@ impl AppView {
         }
         self.composing = None;
         self.focus_field = Some(None);
+        self.refresh_agent_ok(cx);
     }
 
     pub(super) fn field(&self, f: Field) -> Option<&gpui::Entity<TextareaState>> {

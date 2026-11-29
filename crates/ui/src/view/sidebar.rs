@@ -323,7 +323,7 @@ impl AppView {
                                 div()
                                     .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.muted))
-                                    .child(format!("{file}, {done}/{total}")),
+                                    .child(step_subtitle(&st.title, &file, done, total)),
                             )
                             .child(div().mt(px(6.)).child(components::progress_bar(t, frac))),
                     )
