@@ -346,13 +346,6 @@ impl AppView {
                 .child(text.to_uppercase())
         };
         let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
-        let (number, heading) = match &self.s.pr {
-            Some(d) => (
-                Some(format!("#{}", d.pr.number)),
-                queue::plain_title(&d.title),
-            ),
-            None => (None, self.s.branch.clone()),
-        };
         // No card while loading or when the repo has no CI at all (T-144).
         let checks = self.s.pr.as_ref().and_then(|d| {
             let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
@@ -385,10 +378,7 @@ impl AppView {
                 "There is no pull request here, so nothing is sent to GitHub.".to_string(),
             )
         } else {
-            (
-                "Finish your review",
-                format!("Pick a verdict. It goes to GitHub together with {notes}."),
-            )
+            ("Finish your review", String::new())
         };
         let submit = |id: &'static str, kind, text: &str, key: Option<&str>| {
             components::button(t, id, kind, None, text, key)
@@ -438,12 +428,14 @@ impl AppView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(verdict_title),
                     )
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(14.))
-                            .text_color(rgb(t.colors.muted))
-                            .child(verdict_about),
-                    ),
+                    .when(!verdict_about.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(crate::components::fs(14.))
+                                .text_color(rgb(t.colors.muted))
+                                .child(verdict_about),
+                        )
+                    }),
             )
             .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
@@ -475,7 +467,7 @@ impl AppView {
                             .text_size(crate::components::fs(14.))
                             .text_color(rgb(t.colors.muted))
                             .child(if self.composing == Some(Field::Verdict) {
-                                self.hint("esc", "stop writing").into_any_element()
+                                self.hint("esc", "cancel writing").into_any_element()
                             } else {
                                 self.hint("↵", "write").into_any_element()
                             }),
@@ -507,36 +499,6 @@ impl AppView {
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap(px(12.))
-                                .children(number.map(|n| {
-                                    div()
-                                        .flex_none()
-                                        .mt(px(5.))
-                                        .px(px(8.))
-                                        .rounded(px(crate::settings::rr(6.)))
-                                        .border_1()
-                                        .border_color(rgba(t.colors.hairline))
-                                        .bg(rgba(t.colors.glass_subtle))
-                                        .font_family(diffview::mono())
-                                        .text_size(crate::components::fs(15.))
-                                        .text_color(rgb(t.colors.muted))
-                                        .child(n)
-                                }))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(crate::components::fs(26.))
-                                        .line_height(crate::components::fs(33.))
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .line_clamp(2)
-                                        .text_ellipsis()
-                                        .child(heading),
-                                ),
-                        )
                         // Only what is still open, and only when the sidebar
                         // (which carries the same counter) is not on screen;
                         // a sent or finished review needs no sentence (T-145).

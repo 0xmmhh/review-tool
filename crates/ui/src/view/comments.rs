@@ -153,7 +153,7 @@ impl AppView {
             self.verdict_text = Some(cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 10)
-                    .placeholder("Add a note for the author, shown above your line comments")
+                    .placeholder("Add a note")
             }));
         }
         if self.ask_field.is_none() {
@@ -637,7 +637,7 @@ impl AppView {
                                         None => "comment on GitHub".to_string(),
                                     };
                                     if self.composing == Some(Field::Reply) {
-                                        d.child(self.hint("esc", "stop writing")).child(
+                                        d.child(self.hint("esc", "cancel writing")).child(
                                             components::button(
                                                 t,
                                                 "reply-send",
