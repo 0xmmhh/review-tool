@@ -1,6 +1,6 @@
 # Task index
 
-> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-173.
+> **Handoff:** read `docs/HANDOFF.md` first (state, rules, §0 = what to do next). Last done: T-178.
 
 Status: **ready** = card is fully written and can go to DeepSeek now · **todo** = listed but its card is written later (by Opus, after the cards it depends on are reviewed, so it can use the real merged code) · **in progress / review / done**.
 
@@ -57,6 +57,7 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-142 | Description page tidy-up, draft box, sidebar footer shows you | done (Opus) |
 | T-143 | PR description and step header, second pass | done |
 | T-144 | Agent notes switch, quieter sidebar and Submit | done |
+| T-178 | Handoff: review-in-Conversation prototype findings, TUI mock task (docs only) | done (Opus) |
 | T-177 | Windows package: exe icon, release zip, install.ps1; Windows CI green | done (Opus) |
 | T-176 | Ctrl for ⌘ off a Mac, Windows caption buttons and drag area, Mica | done (Opus) |
 | T-175 | Platform layer: paths, shell, PATHEXT, no console windows | done (Opus) |
