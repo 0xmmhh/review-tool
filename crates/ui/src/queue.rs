@@ -511,7 +511,10 @@ mod tests {
 pub fn friendly_error(err: &str) -> String {
     let e = err.to_ascii_lowercase();
     if (e.contains("no such file") || e.contains("not found")) && e.contains("gh") {
-        "The GitHub CLI (gh) is not installed: brew install gh, then gh auth login".into()
+        format!(
+            "The GitHub CLI (gh) is not installed: {}, then gh auth login",
+            shell::platform::INSTALL_GH
+        )
     } else if e.contains("gh auth login")
         || e.contains("not logged")
         || e.contains("authentication")
@@ -541,7 +544,7 @@ mod friendly_tests {
     fn common_gh_failures_say_what_to_do() {
         assert!(
             friendly_error("gh: No such file or directory (os error 2)")
-                .contains("brew install gh")
+                .contains(shell::platform::INSTALL_GH)
         );
         assert!(
             friendly_error("To get started with GitHub CLI, please run:  gh auth login")

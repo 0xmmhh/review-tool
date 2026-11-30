@@ -8,7 +8,7 @@ use crate::components::{self, ButtonKind};
 use gpui::{FontWeight, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::mpsc;
 
@@ -44,10 +44,7 @@ fn program_found(cmd: &str) -> bool {
     let Some(prog) = cmd.split_whitespace().next() else {
         return false;
     };
-    if prog.contains('/') {
-        return std::path::Path::new(prog).is_file();
-    }
-    std::env::split_paths(&path()).any(|d| d.join(prog).is_file())
+    shell::platform::find_program(prog, path().as_ref()).is_some()
 }
 
 /// Run the checks (blocking: a few `gh` calls; run it in the background).
@@ -55,7 +52,7 @@ pub fn run_checks() -> Check {
     let gh = program_found("gh");
     let user = gh
         .then(|| {
-            Command::new("gh")
+            shell::platform::command("gh")
                 .args(["api", "user", "--jq", ".login"])
                 .env("PATH", path())
                 .stdin(Stdio::null())
@@ -105,7 +102,7 @@ pub enum LoginMsg {
 pub fn start_login() -> mpsc::Receiver<LoginMsg> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let child = Command::new("gh")
+        let child = shell::platform::command("gh")
             .args([
                 "auth",
                 "login",
@@ -212,7 +209,7 @@ pub fn key(st: &State, key: &str) -> Option<Event> {
     }
 }
 
-const INSTALL_GH: &str = "brew install gh";
+const INSTALL_GH: &str = shell::platform::INSTALL_GH;
 
 fn button(
     t: &Theme,

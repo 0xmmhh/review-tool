@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 /// Pictures older than this are fetched again (people change them).
@@ -88,7 +88,7 @@ pub fn fetch(login: &str) -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let file = file_for(&dir, login);
     let tmp = file.with_extension("part");
-    let ok = Command::new("curl")
+    let ok = shell::platform::command("curl")
         .args(["-sfL", "--max-time", "15", "-o"])
         .arg(&tmp)
         .arg(format!("https://github.com/{login}.png?size=96"))

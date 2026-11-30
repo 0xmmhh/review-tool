@@ -61,7 +61,8 @@ pub fn reduced_motion() -> bool {
         // Tests must not depend on the machine's accessibility setting
         // (the CI runner has "Reduce motion" on).
         !cfg!(test)
-            && std::process::Command::new("defaults")
+            && cfg!(target_os = "macos")
+            && shell::platform::command("defaults")
                 .args(["read", "com.apple.universalaccess", "reduceMotion"])
                 .output()
                 .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")

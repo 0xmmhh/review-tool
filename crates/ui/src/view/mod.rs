@@ -1257,13 +1257,7 @@ fn files_label<'a>(paths: impl Iterator<Item = &'a str>) -> String {
 }
 
 fn home_relative(path: &std::path::Path) -> String {
-    let shown = path.display().to_string();
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && shown.starts_with(&home) => {
-            format!("~{}", &shown[home.len()..])
-        }
-        _ => shown,
-    }
+    shell::platform::home_relative(path)
 }
 
 impl Focusable for AppView {

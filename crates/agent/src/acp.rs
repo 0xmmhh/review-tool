@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -33,8 +33,12 @@ pub fn agent_cmd() -> String {
 /// `PATH` as the user's login shell sets it. An app started from Finder or
 /// the Dock gets a minimal `PATH` without `~/.local/bin`, Homebrew and the like.
 pub fn login_path() -> Option<String> {
+    // Windows apps get the full user PATH from Explorer; there is no login shell.
+    if cfg!(windows) {
+        return None;
+    }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let out = Command::new(shell)
+    let out = shell::platform::command(shell)
         .args(["-lc", "printf %s \"$PATH\""])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -146,13 +150,11 @@ fn send_line(stdin: &Mutex<ChildStdin>, msg: &Value) -> Result<(), AgentError> {
 }
 
 impl AcpClient {
-    /// Start `cmd` (run by `/bin/sh -c`, with `path` as `PATH` when given)
+    /// Start `cmd` (run by `/bin/sh -c`, `cmd /C` on Windows, with `path` as `PATH` when given)
     /// in `cwd` and complete the `initialize` handshake.
     pub fn spawn(cmd: &str, cwd: &Path, path: Option<&str>) -> Result<Self, AgentError> {
-        let mut command = Command::new("/bin/sh");
+        let mut command = shell::platform::shell_command(cmd);
         command
-            .arg("-c")
-            .arg(cmd)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -459,6 +461,7 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
 read l
 "#;
 
+    #[cfg(unix)] // the fake agent is a shell script
     #[test]
     fn a_scripted_agent_streams_an_answer_and_gets_its_permission_answered() {
         let cmd = format!("sh -c '{}'", FAKE.replace('\'', r"'\''"));

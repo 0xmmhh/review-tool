@@ -6,7 +6,6 @@
 //! only ever deleted if it carries the marker file, so `--reset` can't eat a real repo.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const MARKER: &str = ".review-sandbox";
 
@@ -15,7 +14,9 @@ pub fn default_dir() -> PathBuf {
     if let Ok(d) = std::env::var("REVIEW_SANDBOX_DIR") {
         return PathBuf::from(d);
     }
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".review-sandbox")
+    shell::platform::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".review-sandbox")
 }
 
 /// Make sure the sandbox exists (rebuilding it when `reset`), returning its path.
@@ -37,7 +38,7 @@ pub fn ensure(dir: &Path, reset: bool) -> Result<PathBuf, String> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let out = Command::new("git")
+    let out = shell::platform::command("git")
         .arg("-C")
         .arg(dir)
         .args([
@@ -214,6 +215,7 @@ mod tests {
         assert!(!Session::load(&d, None).unwrap().approvals().is_empty());
         ensure(&d, false).unwrap(); // no reset: progress kept
         assert!(!Session::load(&d, None).unwrap().approvals().is_empty());
+        drop(s); // Windows cannot delete a folder whose database is still open
         ensure(&d, true).unwrap(); // reset: clean slate
         assert!(Session::load(&d, None).unwrap().approvals().is_empty());
     }

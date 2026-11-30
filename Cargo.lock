@@ -83,6 +83,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "shell",
 ]
 
 [[package]]
@@ -1779,6 +1780,7 @@ dependencies = [
  "diff",
  "serde",
  "serde_json",
+ "shell",
  "tempfile",
 ]
 

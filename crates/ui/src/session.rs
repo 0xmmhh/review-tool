@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
 use std::rc::Rc;
 
 /// Changed-token byte ranges for each line of a hunk.
@@ -95,7 +95,7 @@ fn neighbors(hunks: &[Hunk]) -> Vec<Neighbors> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = shell::platform::command("git")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -112,6 +112,7 @@ impl Session {
     pub fn load(repo: &Path, base: Option<&str>) -> Result<Self, String> {
         let repo = repo
             .canonicalize()
+            .map(shell::platform::simplify)
             .map_err(|e| format!("{}: {e}", repo.display()))?;
         git(&repo, &["rev-parse", "--git-dir"])
             .map_err(|_| format!("{} is not a git repository", repo.display()))?;
@@ -717,7 +718,6 @@ impl Session {
     }
 }
 
-/// `~/Library/Application Support/review` (`$REVIEW_HOME` overrides it).
 /// Which side and number a comment on `line` anchors to (GitHub's LEFT for
 /// deleted lines, RIGHT otherwise).
 pub fn draft_anchor(line: &Line) -> Option<(&'static str, u32)> {
@@ -727,12 +727,12 @@ pub fn draft_anchor(line: &Line) -> Option<(&'static str, u32)> {
     }
 }
 
+/// The app's folder (`shell::platform::data_dir`; `$REVIEW_HOME` overrides it).
 pub fn app_support_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("REVIEW_HOME") {
         return Some(PathBuf::from(dir));
     }
-    let home = std::env::var("HOME").ok()?;
-    Some(PathBuf::from(home).join("Library/Application Support/review"))
+    shell::platform::data_dir()
 }
 
 #[cfg(test)]
@@ -773,7 +773,7 @@ mod tests {
     }
 
     fn sh(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git")
+        let ok = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
             .args([
