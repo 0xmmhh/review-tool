@@ -4,7 +4,7 @@ impl AppView {
     /// `a`: dock the Ask panel and put the cursor in its field.
     pub(super) fn open_ask(&mut self, cx: &mut Context<Self>) {
         if !self.agent_available() {
-            let keys = self.keymap.label(KeyAction::Settings);
+            let keys = shell::platform::key_text(&self.keymap.label(KeyAction::Settings));
             self.show_toast(format!("No agent set up. {keys} opens Settings."), cx);
             return;
         }

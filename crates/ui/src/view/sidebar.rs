@@ -345,7 +345,8 @@ impl AppView {
                 let can_fwd = self.history.target(1, &self.open).is_some();
                 div()
                     .h(px(chrome::TITLEBAR_HEIGHT + 6.))
-                    .pl(px(86.))
+                    // Room for the traffic lights, which only a Mac has.
+                    .pl(px(if cfg!(target_os = "macos") { 86. } else { 12. }))
                     .pr(px(12.))
                     .flex()
                     .items_center()

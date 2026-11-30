@@ -88,7 +88,13 @@ fn main() {
                         traffic_light_position: Some(point(px(14.), px(14.))),
                     }),
                     app_owns_titlebar_drag: true,
-                    window_background: WindowBackgroundAppearance::Blurred,
+                    // Windows 11 draws Mica under the window; the macOS blur
+                    // there is the older acrylic, which lags when moved.
+                    window_background: if cfg!(windows) {
+                        WindowBackgroundAppearance::MicaBackdrop
+                    } else {
+                        WindowBackgroundAppearance::Blurred
+                    },
                     ..Default::default()
                 },
                 |window, cx| {

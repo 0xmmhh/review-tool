@@ -104,7 +104,12 @@ impl AppView {
                     .min_w_0()
                     .h_full()
                     .px(px(12.))
-                    .pt(px(12.))
+                    // Below the caption buttons off a Mac (T-176).
+                    .pt(px(if chrome::pc_chrome() {
+                        chrome::CAPTION_H + 4.
+                    } else {
+                        12.
+                    }))
                     .child(main),
             )
             // No room beside the diff: the sidebar opens over it, from the

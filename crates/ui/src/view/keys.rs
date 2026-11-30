@@ -20,7 +20,27 @@ impl AppView {
 
     /// Time spent on the review open now.
     pub(super) fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        motion::for_key(|| self.on_key_inner(ev, cx));
+        let ev = self.pc_keys(ev);
+        motion::for_key(|| self.on_key_inner(&ev, cx));
+    }
+
+    /// Off a Mac, a Ctrl key that stands for ⌘ arrives as ⌘ (T-176,
+    /// [`shell::Keymap::ctrl_means_cmd`]), so every `modifiers.platform`
+    /// check and `cmd-` binding below works with Ctrl on Windows and Linux.
+    pub(super) fn pc_keys<'a>(&self, ev: &'a KeyDownEvent) -> std::borrow::Cow<'a, KeyDownEvent> {
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        if cfg!(target_os = "macos") || !m.control || m.platform {
+            return std::borrow::Cow::Borrowed(ev);
+        }
+        let key = Key::from_platform(&k.key, k.key_char.as_deref(), true, m.alt, m.shift, false);
+        if !self.keymap.ctrl_means_cmd(&key) {
+            return std::borrow::Cow::Borrowed(ev);
+        }
+        let mut ev = ev.clone();
+        ev.keystroke.modifiers.control = false;
+        ev.keystroke.modifiers.platform = true;
+        std::borrow::Cow::Owned(ev)
     }
 
     pub(super) fn on_key_inner(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {

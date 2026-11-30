@@ -47,7 +47,7 @@ pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::MEDIUM)
         // muted, not faint: a key hint is read at a glance (T-136)
         .text_color(rgb(t.colors.muted))
-        .child(label.into())
+        .child(SharedString::from(shell::platform::key_text(&label.into())))
 }
 
 /// Height of a keycap chip.

@@ -197,8 +197,11 @@ impl Item {
             Item::Glass => "How dark the blurred window is",
             Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
             Item::Motion => "Reduced replaces movement with short fades",
-            Item::KeyMotion => {
+            Item::KeyMotion if cfg!(target_os = "macos") => {
                 "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
+            }
+            Item::KeyMotion => {
+                "Off: j, k, Ctrl+J and the other keys act instantly; the mouse still animates"
             }
         }
     }

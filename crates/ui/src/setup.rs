@@ -394,8 +394,9 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
             Some(true),
             "Agent",
             div().child(format!(
-                "Using {} for planning, notes and questions. Change it in Settings (⌘,).",
-                crate::settings::agent_cmd()
+                "Using {} for planning, notes and questions. Change it in Settings ({}).",
+                crate::settings::agent_cmd(),
+                shell::platform::key_text("⌘,")
             )),
         ),
         Some(c) if !c.agents.is_empty() => item(

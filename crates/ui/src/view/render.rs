@@ -166,6 +166,7 @@ impl Render for AppView {
                     this.field(f)
                         .is_some_and(|r| r.focus_handle(cx).is_focused(window))
                 });
+                let ev = &*this.pc_keys(ev);
                 if this.composing.is_some() && this.composer_key(ev, cx) {
                     cx.stop_propagation();
                 }
