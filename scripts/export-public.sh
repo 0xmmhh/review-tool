@@ -12,7 +12,7 @@ mkdir -p "$out"
 
 # What goes public.
 KEEP="Cargo.toml Cargo.lock rustfmt.toml LICENSE .gitignore crates assets
-scripts/bundle.sh scripts/check.sh scripts/install.sh
+scripts/bundle.sh scripts/check.sh scripts/install.sh scripts/install.ps1
 .github/workflows/ci.yml .github/workflows/release.yml"
 
 # shellcheck disable=SC2086

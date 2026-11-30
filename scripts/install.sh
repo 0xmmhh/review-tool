@@ -12,7 +12,7 @@ BIN=${REVIEW_BIN_DIR:-$HOME/.local/bin}
 
 die() { echo "install: $*" >&2; exit 1; }
 
-[ "$(uname -s)" = Darwin ] || die "Review runs on macOS only for now."
+[ "$(uname -s)" = Darwin ] || die "this script installs the macOS app; on Windows run install.ps1 (see the README)."
 case "$(uname -m)" in
     arm64) ARCH=arm64 ;;
     x86_64) ARCH=x86_64 ;;

@@ -8,7 +8,7 @@
 
 ![The Code tab: steps on the left, the changes of one step on the right](docs/img/code.png)
 
-> **Status: early (0.1).** macOS only, built from source for now. Windows and Linux are planned.
+> **Status: early (0.1).** macOS; Windows is in testing, Linux is planned.
 
 ## Why
 
@@ -85,6 +85,19 @@ open ~/Applications/Review.app
 Building needs Rust (stable) and the Xcode command line tools; full Xcode is not needed. On first start a checklist checks GitHub sign-in and the agent for you.
 
 Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (review the uncommitted and branch changes of a local repository, no GitHub needed).
+
+
+### Windows (in testing)
+
+Windows 10 or 11 (x64), the GitHub CLI (`winget install --id GitHub.cli`, then `gh auth login`) and Git. Shortcuts written with ⌘ on a Mac use Ctrl. Build from source with Rust stable and the MSVC build tools:
+
+```powershell
+git clone https://github.com/0xmmhh/review.git; cd review
+cargo build --release -p ui
+.\target\release\review.exe
+```
+
+Data lives in `%APPDATA%\review\`.
 
 ## Privacy and security
 

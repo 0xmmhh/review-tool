@@ -57,6 +57,9 @@ Files touched: T-004 is `ui` only. T-011 adds `diff/scope.rs` and T-012 adds `di
 | T-142 | Description page tidy-up, draft box, sidebar footer shows you | done (Opus) |
 | T-143 | PR description and step header, second pass | done |
 | T-144 | Agent notes switch, quieter sidebar and Submit | done |
+| T-177 | Windows package: exe icon, release zip, install.ps1; Windows CI green | done (Opus) |
+| T-176 | Ctrl for ⌘ off a Mac, Windows caption buttons and drag area, Mica | done (Opus) |
+| T-175 | Platform layer: paths, shell, PATHEXT, no console windows | done (Opus) |
 | T-173 | Minimum window width 560 pt, description card fits its text | done (Opus) |
 | T-172 | Submit tab: no repeated title or subtitle, "cancel writing", "Add a note" | done (Opus) |
 | T-171 | Finished step shows a summary card and the way on | done (Opus) |

@@ -1,11 +1,11 @@
 # HANDOFF: review tool (Rust + GPUI)
 
-Last updated: 2026-11-29 (after T-173). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
+Last updated: 2026-11-30 (after T-177). **Read this first in every new session.** Then read `tasks/INDEX.md` for statuses and the task file of the task you pick up. **Start with §0 (what to do next).**
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
 ## 0. Start here: what to do next (2026-11-29)
-State: `main` is at T-173, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
+State: `main` is at T-177, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
 
 **Decisions the user made on 2026-11-29 (T-154):** keyboard actions are instant, with a Settings switch "Animate key presses"; Solid is the default look (Glass stays as an opt-in); the four ported themes bring their own fonts; Cute Cupcake's accent text is darkened; the footer name stays plain text until there is an account feature. **Skipped on purpose:** Impeccable `critique` and more VS Code themes (the user will say when). Feedback items 1-5 of the T-156 batch are all done (T-157, T-158); a terminal inside the Ask panel was dropped.
 
@@ -19,6 +19,7 @@ State: `main` is at T-173, `./scripts/check.sh` passes, `main` is in sync with `
 6. ~~T-171~~ done: a finished step shows a "Step N done" card (changes, functions, +/-, Next step / Go to Submit), `view/step_done.rs`.
 6b. ~~T-172~~ done (user feedback): Submit tab without the repeated PR title and the subtitle, "cancel writing", placeholder "Add a note".
 6c. ~~T-173~~ done (user feedback): minimum window width 560 pt (a tiled half of a 1280 pt screen sticks out of the screen at 760), the description card fits its text, dev hook `REVIEW_WINDOW=WxH`.
+6d. ~~T-175…T-177~~ done (user, 2026-11-30: "zrób port teraz bo to do testów", before T-174): **Windows port.** `shell::platform` (paths `%APPDATA%\review`, `cmd /C`, PATHEXT, no console windows), Ctrl stands for ⌘ off a Mac (`Keymap::ctrl_means_cmd`, `AppView::pc_keys`, `platform::key_text` in keycaps), own caption buttons + `Drag` band + Mica (`chrome.rs`, dev hook `REVIEW_PC_CHROME=1` shows them on a Mac), `review.exe` with icon, `Review-windows-x86_64.zip` in `release.yml`, `scripts/install.ps1`. Windows CI: all tests pass, app starts (`tasks/T-177-windows-smoke.png`). **Open:** the user tests on a real Windows machine (keys, drag/snap, buttons, agent, install.ps1); build from source there with `cargo build --release -p ui`, or take `review.exe` from the release workflow's artifact (`gh workflow run release.yml --ref main`).
 7. **T-174 (looks): README and screenshots.** `docs/img/*` still show the old words ("approve", "0 of 8 changes approved") and the README calls the tab "Conversation" (the app says "Comments"). Retake with `shot.sh`; read `?`, Ask and the setup screens in all four themes; title bar in Solid.
 
 **Later, no date:** merge the Submit panel with another one (user, 2026-11-29: "for now we only think", it is mostly empty); GitHub account and login (user: discuss security first: keep `gh`, or an OAuth device flow with the token in the Keychain; the footer name then becomes an account menu with sign out), README GIFs, Windows/Linux (findings in `tasks/T-163.md` and `tasks/T-164.md`), theme colours in settings, motion tuning (`improve-animations` / `transitions-polish` on the shortened motion of T-148), more themes (recipe in §5), button proposals 5-11 in `tasks/T-118.md`.

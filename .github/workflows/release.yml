@@ -1,7 +1,8 @@
 name: Release
 
-# Tag `vX.Y.Z` to publish: builds Review.app for Apple silicon and Intel, zips
-# them, writes SHA256SUMS and attaches them (and install.sh) to a GitHub release.
+# Tag `vX.Y.Z` to publish: builds Review.app for Apple silicon and Intel and
+# review.exe for Windows x64 (T-177), zips them, writes SHA256SUMS and attaches
+# them (and install.sh, install.ps1) to a GitHub release.
 # Run by hand (workflow_dispatch) to build the zips as artifacts without a release.
 on:
   push:
@@ -45,9 +46,38 @@ jobs:
           path: Review-${{ matrix.arch }}.zip
           retention-days: 7
 
+  windows:
+    name: review.exe (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build review.exe
+        run: cargo build --release -p ui
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\review.exe dist\
+          Copy-Item LICENSE dist\
+          Compress-Archive -Path dist\* -DestinationPath Review-windows-x86_64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Review-windows-x86_64
+          path: Review-windows-x86_64.zip
+          retention-days: 7
+
   release:
     name: GitHub release
-    needs: build
+    needs: [build, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -68,5 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp scripts/install.sh dist/install.sh
+          cp scripts/install.ps1 dist/install.ps1
           gh release create "$GITHUB_REF_NAME" --generate-notes \
-            dist/Review-arm64.zip dist/Review-x86_64.zip dist/SHA256SUMS dist/install.sh
+            dist/Review-arm64.zip dist/Review-x86_64.zip dist/Review-windows-x86_64.zip \
+            dist/SHA256SUMS dist/install.sh dist/install.ps1

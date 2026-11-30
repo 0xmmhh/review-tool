@@ -7,7 +7,7 @@
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
 
-> **Status: early (0.1).** macOS only, built from source for now. Windows and Linux are planned.
+> **Status: early (0.1).** macOS; Windows is in testing, Linux is planned.
 
 ## Why
 
@@ -84,6 +84,17 @@ git clone https://github.com/0xmmhh/review.git && cd review
 ```
 
 Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (review the uncommitted and branch changes of a local repository, no GitHub needed). On first start a checklist checks GitHub sign-in and the agent for you.
+
+
+### Windows (in testing)
+
+Windows 10 or 11 (x64), the GitHub CLI (`winget install --id GitHub.cli`, then `gh auth login`) and Git. In PowerShell:
+
+```powershell
+irm https://github.com/0xmmhh/review/releases/latest/download/install.ps1 | iex
+```
+
+This puts `review.exe` in `%LOCALAPPDATA%\Programs\Review`, adds a Start menu entry and the `review` command. The exe is not signed, so SmartScreen may ask once ("More info" → "Run anyway"). Shortcuts written with ⌘ on a Mac use Ctrl. Data lives in `%APPDATA%\review\`.
 
 ## Privacy and security
 
