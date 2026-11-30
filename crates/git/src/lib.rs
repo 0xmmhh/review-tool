@@ -19,7 +19,6 @@ pub mod rounds;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -139,7 +138,7 @@ impl Runner for SystemRunner {
     ) -> Result<String, GitError> {
         use std::io::Write;
         use std::process::Stdio;
-        let mut cmd = Command::new(prog);
+        let mut cmd = shell::platform::command(prog);
         if is_git(prog) {
             // Authenticate GitHub over HTTPS with `gh`'s token and never
             // prompt: a GUI app has no terminal, and a credential manager's

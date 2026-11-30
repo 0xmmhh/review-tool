@@ -348,13 +348,9 @@ pub const AGENTS: &[(&str, &str)] = &[
 /// The [`AGENTS`] whose program is installed (looked up on the login
 /// shell's PATH). The npx entry needs both `npx` and `claude`.
 pub fn installed_agents() -> Vec<(&'static str, &'static str)> {
-    let path = agent::acp::login_path().unwrap_or_default();
-    let has = |prog: &str| {
-        std::env::split_paths(&path).any(|d| {
-            let f = d.join(prog);
-            f.is_file()
-        })
-    };
+    let path =
+        agent::acp::login_path().unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+    let has = |prog: &str| shell::platform::find_program(prog, path.as_ref()).is_some();
     AGENTS
         .iter()
         .copied()
