@@ -81,7 +81,7 @@ jobs:
         run: cargo check --workspace --all-targets
 
   port-windows:
-    name: port check (Windows, compile only)
+    name: "port check (Windows: tests, smoke run)"
     runs-on: windows-latest
     continue-on-error: true
     steps:
