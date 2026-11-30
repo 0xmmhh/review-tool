@@ -522,6 +522,29 @@ impl Keymap {
         }
     }
 
+    /// Whether any binding, in any mode and any place of a sequence, is `key`.
+    pub fn binds(&self, key: &Key) -> bool {
+        self.bindings
+            .iter()
+            .any(|(_, keys, _)| keys.iter().any(|k| same_key(k, key)))
+    }
+
+    /// Windows and Linux have no ⌘, so Ctrl plays its part (T-176): a Ctrl key
+    /// counts as ⌘ when a ⌘ binding uses it (`^B` toggles the sidebar, as in
+    /// VS Code) or no Ctrl binding does (`^↵` sends). Only Ctrl keys bound on
+    /// their own and never with ⌘ stay Ctrl: the vim keys `^D ^U ^N ^P ^F`.
+    pub fn ctrl_means_cmd(&self, key: &Key) -> bool {
+        if !key.ctrl || key.cmd {
+            return false;
+        }
+        let as_cmd = Key {
+            ctrl: false,
+            cmd: true,
+            ..key.clone()
+        };
+        self.binds(&as_cmd) || !self.binds(key)
+    }
+
     /// Another action in Normal mode that `keys` would shadow or be shadowed
     /// by: the same keys, or one a prefix of the other.
     pub fn conflict(&self, keys: &[Key], action: KeyAction) -> Option<KeyAction> {
@@ -732,6 +755,15 @@ mod tests {
         assert_eq!(l("shift-["), "{");
         assert_eq!(l("ctrl-d"), "^D");
         assert_eq!(l("cmd-b"), "⌘B");
+        let km = Keymap::default_bindings();
+        assert!(
+            km.ctrl_means_cmd(&key("ctrl-b")),
+            "^B is the sidebar off a Mac"
+        );
+        assert!(km.ctrl_means_cmd(&key("ctrl-j")));
+        assert!(km.ctrl_means_cmd(&key("ctrl-enter")));
+        assert!(!km.ctrl_means_cmd(&key("ctrl-d")), "vim ^D stays");
+        assert!(!km.ctrl_means_cmd(&key("j")));
         assert_eq!(l("cmd-shift-j"), "⌘⇧J");
         assert_eq!(l("enter"), "↵");
         assert_eq!(l("space"), "space");

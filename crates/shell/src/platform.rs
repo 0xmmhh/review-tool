@@ -130,6 +130,22 @@ pub fn simplify(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Key text as this platform writes it: on Windows and Linux `⌘` reads
+/// `Ctrl+`, `⌥` `Alt+` and `⇧` `Shift+` (`⇧⌘↵` → `Shift+Ctrl+↵`). The Ctrl of
+/// a vim key stays `^` (`^D`). Unchanged on macOS.
+pub fn key_text(s: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return s.to_string();
+    }
+    pc_key_text(s)
+}
+
+fn pc_key_text(s: &str) -> String {
+    s.replace('⌘', "Ctrl+")
+        .replace('⌥', "Alt+")
+        .replace('⇧', "Shift+")
+}
+
 /// `path` with the home folder shown as `~`.
 pub fn home_relative(path: &Path) -> String {
     let shown = path.display().to_string();
@@ -168,6 +184,13 @@ mod tests {
         assert_eq!(find_program("tool", &path), Some(t.join(file)));
         assert_eq!(find_program("missing", &path), None);
         std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn pc_key_text_spells_modifiers_out() {
+        assert_eq!(pc_key_text("⌘B"), "Ctrl+B");
+        assert_eq!(pc_key_text("⇧⌘↵"), "Shift+Ctrl+↵");
+        assert_eq!(pc_key_text("^D"), "^D");
     }
 
     #[test]

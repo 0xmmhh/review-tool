@@ -4,8 +4,8 @@
 //! lights sit over the content's top-left corner.
 
 use gpui::{
-    AnyElement, App, Div, InteractiveElement, MouseButton, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px, rgba,
+    AnyElement, App, Div, InteractiveElement, MouseButton, Window, WindowControlArea, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba,
 };
 use shell::theme::Theme;
 
@@ -106,7 +106,23 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
             )
         }
     };
-    root.child(
+    // Windows has no traffic lights and no `start_window_move`: the system
+    // moves the window over a `Drag` area (with snapping and double-click to
+    // maximize), and the app draws the caption buttons itself (T-176).
+    let pc = pc_chrome();
+    root.when(pc, |r| {
+        r.child(
+            div()
+                .id("drag-band")
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(TITLEBAR_HEIGHT))
+                .window_control_area(WindowControlArea::Drag),
+        )
+    })
+    .child(
         div()
             .id("chrome-content")
             .absolute()
@@ -127,9 +143,77 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
             })
             .child(content),
     )
+    .when(pc, |r| r.child(caption_buttons(theme)))
+}
+
+/// Whether the window draws its own caption buttons: off a Mac, or with
+/// `REVIEW_PC_CHROME=1` (dev, to look at them on a Mac).
+pub fn pc_chrome() -> bool {
+    !cfg!(target_os = "macos") || std::env::var_os("REVIEW_PC_CHROME").is_some()
+}
+
+const CAPTION_BUTTON_W: f32 = 46.;
+/// Height of the caption buttons, as in Windows 11.
+pub const CAPTION_H: f32 = 32.;
+
+/// Minimize, maximize and close at the top right, Windows-style. On Windows the
+/// system handles the clicks through `window_control_area`; elsewhere (Linux)
+/// the click handlers do.
+fn caption_buttons(t: &Theme) -> impl IntoElement {
+    let glyph = t.colors.muted;
+    let button = |id: &'static str, area: WindowControlArea, close: bool| {
+        let hover = if close {
+            0xc42b1cff
+        } else {
+            t.colors.glass_hover
+        };
+        div()
+            .id(id)
+            .w(px(CAPTION_BUTTON_W))
+            .h(px(CAPTION_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .window_control_area(area)
+            .hover(move |s| s.bg(rgba(hover)))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                if cfg!(windows) {
+                    return; // the system already acted on the click
+                }
+                match area {
+                    WindowControlArea::Min => window.minimize_window(),
+                    WindowControlArea::Max => window.zoom_window(),
+                    _ => window.remove_window(),
+                }
+            })
+    };
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .flex()
+        .child(
+            button("caption-min", WindowControlArea::Min, false)
+                .child(div().w(px(10.)).h(px(1.)).bg(rgb(glyph))),
+        )
+        .child(
+            button("caption-max", WindowControlArea::Max, false)
+                .child(div().size(px(10.)).border_1().border_color(rgb(glyph))),
+        )
+        .child(
+            button("caption-close", WindowControlArea::Close, true).child(crate::components::icon(
+                crate::assets::Icon::X,
+                14.,
+                glyph,
+            )),
+        )
 }
 
 /// Keep a clickable control in the top band from dragging the window.
 pub fn no_drag<E: InteractiveElement>(el: E) -> E {
-    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    // `occlude` keeps the Windows drag area under it from taking the click.
+    el.occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
