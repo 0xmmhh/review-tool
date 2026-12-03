@@ -116,6 +116,7 @@ const UI_FONTS: &[&str] = &[
     "Public Sans",
     "Plus Jakarta Sans",
     "Space Grotesk",
+    "Ioskeley Mono",
 ];
 
 /// Monospace fonts offered when installed.
@@ -145,6 +146,7 @@ const CODE_FONTS: &[&str] = &[
     "Maple Mono",
     "Victor Mono",
     "Input Mono",
+    "IoskeleyMonoTerm Nerd Font",
 ];
 
 /// Glass tint changes in steps of 1/16.

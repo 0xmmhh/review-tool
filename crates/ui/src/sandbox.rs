@@ -183,7 +183,7 @@ mod tests {
         let dir = ensure(&t.path().join("sb"), false).unwrap();
         let s = Session::load(&dir, None).unwrap();
         assert_eq!(s.branch, "feature");
-        assert_eq!(s.target, "main...HEAD");
+        assert_eq!(s.target, "main → working tree");
         let paths: Vec<_> = s.hunks.iter().map(|h| h.path.as_str()).collect();
         for p in [
             "src/cache.rs",

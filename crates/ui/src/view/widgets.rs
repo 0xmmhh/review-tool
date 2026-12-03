@@ -61,6 +61,66 @@ impl AppView {
             }))
     }
 
+    /// Activity, not estimated completion: the agent has no percentage to report.
+    pub(super) fn ai_activity(&self, label: impl Into<gpui::SharedString>) -> gpui::Div {
+        let colors = &self.theme.colors;
+        let now = Instant::now();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_color(rgb(colors.muted))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(32.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(rgb(colors.brand))
+                    .opacity(shimmer(now)),
+            )
+            .child(label.into())
+    }
+
+    pub(super) fn render_background_ai(&self) -> Option<gpui::Div> {
+        let description = matches!(self.nav.screen, Screen::Description { .. });
+        let planning = self.planning.as_ref().filter(|(key, _)| {
+            !description
+                || match &self.open {
+                    Some(Target::Pr(pr)) => key != &pr.key(),
+                    Some(Target::Local) => *key != self.s.key,
+                    None => true,
+                }
+        });
+        let drafting = self.desc_draft.as_ref().filter(|draft| {
+            draft.writing
+                && !(description && matches!(&self.open, Some(Target::Pr(pr)) if *pr == draft.pr))
+        });
+        if planning.is_none() && drafting.is_none() {
+            return None;
+        }
+        Some(
+            self.card()
+                .absolute()
+                .top(px(40.))
+                .right(px(16.))
+                .px(px(12.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_size(crate::components::fs(13.))
+                .when_some(planning, |d, _| {
+                    d.child(self.ai_activity("Planning review steps in the background…"))
+                })
+                .when_some(drafting, |d, draft| {
+                    d.child(
+                        self.ai_activity(format!("Drafting description for {}…", draft.pr.key())),
+                    )
+                }),
+        )
+    }
+
     /// A glass card as in the videos: dark navy, slightly translucent, hairline border.
     pub(super) fn card(&self) -> gpui::Div {
         div()

@@ -240,9 +240,9 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["[", "n"], KeyAction::PrevNote),
     (Mode::Normal, &["shift-m"], KeyAction::NoteComment),
     (Mode::Normal, &["x"], KeyAction::NoteDismiss),
+    (Mode::Normal, &["shift-n"], KeyAction::ToggleNotes),
     (Mode::Normal, &["g", "g"], KeyAction::GoTop),
     (Mode::Normal, &["g", "d"], KeyAction::DraftDescription),
-    (Mode::Normal, &["g", "s"], KeyAction::ToggleSummary),
     (Mode::Normal, &["shift-r"], KeyAction::RetryAgent),
     (Mode::Normal, &["left"], KeyAction::OtherSide),
     (Mode::Normal, &["/"], KeyAction::Filter),
@@ -252,6 +252,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-g"], KeyAction::GoBottom),
     (Mode::Normal, &["]", "c"], KeyAction::NextChange),
     (Mode::Normal, &["[", "c"], KeyAction::PrevChange),
+    (Mode::Normal, &["]", "f"], KeyAction::NextFile),
+    (Mode::Normal, &["[", "f"], KeyAction::PrevFile),
     (Mode::Normal, &["cmd-j"], KeyAction::NextStep),
     (Mode::Normal, &["cmd-k"], KeyAction::PrevStep),
     (Mode::Normal, &["["], KeyAction::ExpandAbove),
@@ -260,7 +262,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-["], KeyAction::LoadFunction),
     (Mode::Normal, &["z", "c"], KeyAction::CollapseContext),
     (Mode::Normal, &["space"], KeyAction::ToggleFold),
-    (Mode::Normal, &["l"], KeyAction::Approve),
+    (Mode::Normal, &["shift-l"], KeyAction::Approve),
     (Mode::Normal, &["u"], KeyAction::UndoApprove),
     (Mode::Normal, &["m"], KeyAction::Comment),
     (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
@@ -323,6 +325,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::GoBottom, "Last line"),
             (KeyAction::NextChange, "Next change"),
             (KeyAction::PrevChange, "Previous change"),
+            (KeyAction::NextFile, "Next file"),
+            (KeyAction::PrevFile, "Previous file"),
             (KeyAction::NextStep, "Next step"),
             (KeyAction::PrevStep, "Previous step"),
             (KeyAction::OtherSide, "Switch side (side-by-side view)"),
@@ -347,10 +351,11 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         "Review",
         &[
             (KeyAction::Approve, "Mark change as reviewed"),
-            (KeyAction::UndoApprove, "Undo reviewed"),
+            (KeyAction::UndoApprove, "Undo reviewed mark"),
             (KeyAction::Comment, "Comment on line"),
             (KeyAction::NoteComment, "Turn the note into a comment"),
-            (KeyAction::NoteDismiss, "Dismiss the note"),
+            (KeyAction::NoteDismiss, "Hide / show the note"),
+            (KeyAction::ToggleNotes, "Hide / show AI notes"),
             (KeyAction::VisualLine, "Select lines"),
             (KeyAction::Yank, "Copy selection"),
             (KeyAction::CopyForAgent, "Copy review as an AI prompt"),
@@ -362,7 +367,6 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::AskAgent, "Ask the agent"),
             (KeyAction::ReadDescription, "Read the description"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
-            (KeyAction::ToggleSummary, "Show the whole agent summary"),
             (KeyAction::ToggleSplit, "Unified / split view"),
             (KeyAction::ToggleWrap, "Wrap long lines / scroll sideways"),
             (KeyAction::ScrollLeft, "Scroll the code left"),
@@ -375,7 +379,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::NextTab, "Next tab"),
             (KeyAction::PrevTab, "Previous tab"),
             (KeyAction::ConversationTab, "Conversation"),
-            (KeyAction::VerdictTab, "Submit"),
+            (KeyAction::VerdictTab, "Finish review"),
             (KeyAction::ToggleSidebar, "Toggle sidebar"),
         ],
     ),
@@ -781,7 +785,7 @@ mod tests {
     fn a_user_key_replaces_the_first_binding_only() {
         let mut km = Keymap::default_bindings();
         assert_eq!(
-            press(&mut km, Mode::Normal, "l", 0),
+            press(&mut km, Mode::Normal, "shift-l", 0),
             acts(&[KeyAction::Approve])
         );
         km.set_override(KeyAction::Approve, vec![key("n")]);
@@ -789,7 +793,7 @@ mod tests {
             press(&mut km, Mode::Normal, "n", 0),
             acts(&[KeyAction::Approve])
         );
-        assert_eq!(press(&mut km, Mode::Normal, "l", 0), Feed::Unbound);
+        assert_eq!(press(&mut km, Mode::Normal, "shift-l", 0), Feed::Unbound);
         assert!(km.is_custom(KeyAction::Approve));
         assert_eq!(km.label(KeyAction::Approve), "n");
         // An action with alternates keeps them: j moves, so does the arrow.
@@ -801,11 +805,11 @@ mod tests {
         // Back to the default.
         km.clear_override(KeyAction::Approve);
         assert_eq!(
-            press(&mut km, Mode::Normal, "l", 0),
+            press(&mut km, Mode::Normal, "shift-l", 0),
             acts(&[KeyAction::Approve])
         );
         assert!(!km.is_custom(KeyAction::Approve));
-        assert_eq!(km.label(KeyAction::Approve), "l");
+        assert_eq!(km.label(KeyAction::Approve), "L");
     }
 
     #[test]
@@ -839,7 +843,7 @@ mod tests {
         ];
         let mut km = Keymap::with_overrides(&junk);
         assert_eq!(
-            press(&mut km, Mode::Normal, "l", 0),
+            press(&mut km, Mode::Normal, "shift-l", 0),
             acts(&[KeyAction::Approve])
         );
         assert_eq!(
@@ -1228,6 +1232,8 @@ mod tests {
                     ("G", "Last line"),
                     ("]c", "Next change"),
                     ("[c", "Previous change"),
+                    ("]f", "Next file"),
+                    ("[f", "Previous file"),
                     ("⌘J", "Next step"),
                     ("⌘K", "Previous step"),
                     ("← →", "Switch side (side-by-side view)"),
@@ -1251,11 +1257,12 @@ mod tests {
             (
                 "Review",
                 &[
-                    ("l", "Mark change as reviewed"),
-                    ("u", "Undo reviewed"),
+                    ("L", "Mark change as reviewed"),
+                    ("u", "Undo reviewed mark"),
                     ("m", "Comment on line"),
                     ("⇧M", "Turn the note into a comment"),
-                    ("x", "Dismiss the note"),
+                    ("x", "Hide / show the note"),
+                    ("N", "Hide / show AI notes"),
                     ("V", "Select lines"),
                     ("y", "Copy selection"),
                     ("Y", "Copy review as an AI prompt"),
@@ -1267,7 +1274,6 @@ mod tests {
                     ("a", "Ask the agent"),
                     ("d", "Read the description"),
                     ("gd", "Draft your PR's description"),
-                    ("gs", "Show the whole agent summary"),
                     ("s", "Unified / split view"),
                     ("zw", "Wrap long lines / scroll sideways"),
                     ("zh", "Scroll the code left"),
@@ -1277,7 +1283,7 @@ mod tests {
                     ("⇥", "Next tab"),
                     ("⇧⇥", "Previous tab"),
                     ("c", "Conversation"),
-                    ("v", "Submit"),
+                    ("v", "Finish review"),
                     ("⌘B", "Toggle sidebar"),
                 ],
             ),

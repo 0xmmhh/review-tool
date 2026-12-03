@@ -1,0 +1,7 @@
+* text=auto eol=lf
+# Kept byte for byte as upstream ships it.
+assets/fonts/licenses/CommitMono-LICENSE -text
+*.png binary
+*.icns binary
+*.ttf binary
+*.otf binary

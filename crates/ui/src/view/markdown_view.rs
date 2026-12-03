@@ -164,7 +164,7 @@ impl AppView {
     }
 
     pub(super) fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
-        self.render_markdown_with(blocks, |_| 1.)
+        self.render_markdown_with(blocks, self.theme.colors.muted, |_| 1.)
     }
 
     /// Markdown whose block `i` shows at `alpha(i)` (fading in from a
@@ -172,6 +172,7 @@ impl AppView {
     pub(super) fn render_markdown_with(
         &self,
         blocks: &[markdown::Block],
+        prose_color: u32,
         alpha: impl Fn(usize) -> f32,
     ) -> gpui::Div {
         use markdown::Block;
@@ -217,7 +218,7 @@ impl AppView {
                 }),
             )
         };
-        let body = (t.colors.muted, gpui::FontWeight::NORMAL);
+        let body = (prose_color, gpui::FontWeight::NORMAL);
         let block = |b: &Block| -> gpui::Div {
             match b {
                 // H1/H2 get a hairline under them, as on GitHub.

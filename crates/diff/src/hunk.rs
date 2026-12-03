@@ -139,8 +139,56 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
         }
     };
 
+    let mut file_header = "";
+    let mut metadata = Vec::new();
+    let mut has_text = false;
+    let mut renamed_to = None;
+    let mut blob_index = None;
+    let emit_metadata = |hunks: &mut Vec<Hunk>,
+                         header: &str,
+                         renamed_to: Option<&str>,
+                         status,
+                         metadata: &mut Vec<&str>| {
+        if metadata.is_empty() {
+            return;
+        }
+        let path = renamed_to.map(str::to_owned).unwrap_or_else(|| {
+            let destination = header
+                .match_indices(" b/")
+                .find(|(i, _)| header.get(2..*i) == header.get(i + 3..))
+                .map(|(i, _)| &header[i + 1..])
+                .or_else(|| {
+                    header
+                        .split_once(" \"b/")
+                        .map(|(_, p)| p.trim_end_matches('"'))
+                })
+                .or_else(|| header.rsplit_once(" b/").map(|(_, p)| p))
+                .unwrap_or(header);
+            strip_git_prefix(destination)
+        });
+        let id = HunkId(sha1_hex(
+            format!("{path}|metadata|{}", metadata.join("\n")).as_bytes(),
+        ));
+        hunks.push(Hunk {
+            id,
+            path,
+            status,
+            old: 0..0,
+            new: 0..0,
+            lines: metadata
+                .drain(..)
+                .map(|text| Line {
+                    kind: LineKind::Context,
+                    old_no: None,
+                    new_no: None,
+                    text: text.into(),
+                    dim: false,
+                })
+                .collect(),
+        });
+    };
     for line in diff.lines() {
-        if line.starts_with("diff --git") {
+        if let Some(header) = line.strip_prefix("diff --git ") {
             flush(
                 &mut hunks,
                 &mut lines,
@@ -153,15 +201,39 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
                 new_start,
                 new_count,
             );
+            if !has_text {
+                emit_metadata(&mut hunks, file_header, renamed_to, status, &mut metadata);
+            }
+            metadata.clear();
+            file_header = header;
+            has_text = false;
+            renamed_to = None;
+            blob_index = None;
             status = FileStatus::Modified;
             path.clear();
             old_path.clear();
         } else if line.starts_with("new file mode") {
             status = FileStatus::Added;
+            metadata.push(line);
         } else if line.starts_with("deleted file mode") {
             status = FileStatus::Deleted;
-        } else if line.starts_with("rename from") || line.starts_with("rename to") {
+            metadata.push(line);
+        } else if let Some(destination) = line.strip_prefix("rename to ") {
             status = FileStatus::Renamed;
+            renamed_to = Some(destination.trim_matches('"'));
+            metadata.push(line);
+        } else if line.starts_with("rename from ") {
+            status = FileStatus::Renamed;
+            metadata.push(line);
+        } else if !in_hunk && line.starts_with("index ") {
+            blob_index = Some(line);
+        } else if !in_hunk && line.starts_with("Binary files ") {
+            if let Some(index) = blob_index {
+                metadata.push(index);
+            }
+            metadata.push(line);
+        } else if !in_hunk && (line.starts_with("old mode ") || line.starts_with("new mode ")) {
+            metadata.push(line);
         } else if let (false, Some(p)) = (in_hunk, line.strip_prefix("--- ")) {
             old_path = strip_git_prefix(p.trim());
         } else if let Some(p) = line.strip_prefix("+++ ") {
@@ -193,6 +265,7 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
                 old_no = os;
                 new_no = ns;
                 in_hunk = true;
+                has_text = true;
             }
         } else if in_hunk {
             let (kind, text) = match line.as_bytes().first() {
@@ -253,7 +326,47 @@ pub fn parse_unified_diff(diff: &str) -> Vec<Hunk> {
         new_start,
         new_count,
     );
+    if !has_text {
+        emit_metadata(&mut hunks, file_header, renamed_to, status, &mut metadata);
+    }
     hunks
+}
+
+#[test]
+fn metadata_only_files_are_reviewable_without_line_anchors() {
+    let hunks = parse_unified_diff(concat!(
+        "diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n",
+        "diff --git a/before b/after\nsimilarity index 100%\nrename from before\nrename to after\n",
+        "diff --git a/my script b/my script\nold mode 100644\nnew mode 100755\n",
+    ));
+    assert_eq!(
+        hunks.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(),
+        ["logo.png", "after", "my script"]
+    );
+    assert_eq!(hunks[1].status, FileStatus::Renamed);
+    assert_eq!(hunks[2].lines[1].text, "new mode 100755");
+    assert!(
+        hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .all(|l| l.old_no.is_none() && l.new_no.is_none())
+    );
+}
+
+#[test]
+fn replaced_binary_does_not_inherit_approval() {
+    let parse = |blob| {
+        parse_unified_diff(&format!(
+            "diff --git a/logo.png b/logo.png\nindex 1111111..{blob} 100644\nBinary files a/logo.png and b/logo.png differ\n"
+        ))
+        .pop()
+        .unwrap()
+    };
+    let old = parse("2222222");
+    let new = parse("3333333");
+    let previous = [(old.id.clone(), Some(crate::content_key(&old)))];
+    let current = [(new.id.clone(), crate::content_key(&new))];
+    assert_eq!(crate::rematch(&previous, &current).dropped, [old.id]);
 }
 
 fn strip_git_prefix(p: &str) -> String {

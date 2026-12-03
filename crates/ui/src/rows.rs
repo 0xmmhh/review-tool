@@ -17,6 +17,24 @@ pub const COMPOSER_H: f32 = 150.;
 pub const DRAFT_H: f32 = 90.;
 /// An agent note card under its line (C.4, v1-06).
 pub const NOTE_H: f32 = 140.;
+/// One text line of a note card.
+pub const NOTE_LINE_H: f32 = 21.;
+
+/// A note card showing `lines` lines of its text (`NOTE_H` holds two).
+pub fn note_height(lines: u8) -> f32 {
+    NOTE_H + NOTE_LINE_H * (f32::from(lines.max(2)) - 2.)
+}
+
+/// About how many lines `text` wraps to in a note card of a diff column
+/// `width` px wide (proportional 15 px text, ~0.5 em a character; rounded
+/// up so the card is never short).
+pub fn note_lines(text: &str, width: f32) -> usize {
+    let room = (width - 70.).max(100.);
+    let cols = (room / 8.).floor().max(10.) as usize;
+    text.lines()
+        .map(|l| l.chars().count().div_ceil(cols).max(1))
+        .sum()
+}
 
 /// One hunk of the step with everything the layout needs.
 pub struct Section<'a> {
@@ -97,6 +115,10 @@ pub enum Row {
         idx: usize,
         tag: String,
         text: String,
+        /// Text lines shown: 2 folded, more when expanded.
+        lines: u8,
+        /// The text needs more than two lines, so it can be expanded.
+        long: bool,
     },
     /// A comment held for the review (store draft `id`), under its line.
     Draft {
@@ -147,7 +169,7 @@ impl Row {
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { .. } => COMPOSER_H,
             Row::Draft { .. } => DRAFT_H,
-            Row::Note { .. } => NOTE_H,
+            Row::Note { lines, .. } => note_height(*lines),
         }
     }
 }
@@ -919,6 +941,17 @@ mod tests {
         );
         assert!(visible_lines(&cards, &[top], &[false], 0., 1000.).is_empty());
         assert!(visible_lines(&cards, &[None], &[true], 0., 1000.).is_empty());
+    }
+
+    #[test]
+    fn a_note_grows_by_its_wrapped_lines() {
+        assert_eq!(note_height(2), NOTE_H);
+        assert_eq!(note_height(0), NOTE_H);
+        assert_eq!(note_height(5), NOTE_H + 3. * NOTE_LINE_H);
+        // 800 px wide: (800 - 70) / 8 = 91 characters a line.
+        assert_eq!(note_lines("short", 800.), 1);
+        assert_eq!(note_lines(&"x".repeat(200), 800.), 3);
+        assert_eq!(note_lines("one\ntwo\nthree", 800.), 3);
     }
 
     #[test]

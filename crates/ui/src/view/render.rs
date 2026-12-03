@@ -20,12 +20,14 @@ impl Render for AppView {
             self.load_round(cx);
         }
         // T-115: a narrow window shows the step rail instead of the sidebar.
-        self.win_w = f32::from(window.viewport_size().width);
+        let viewport = window.viewport_size();
+        self.win_w = f32::from(viewport.width);
+        self.win_h = f32::from(viewport.height);
         self.narrow = self.win_w < NARROW_W;
         if self.sidebar_room() || !matches!(self.nav.screen, Screen::Workspace { .. }) {
             self.side_overlay = false;
         }
-        if self.refreshing.is_some() {
+        if self.refreshing.is_some() || (self.planning.is_some() && !motion::reduced_motion()) {
             window.request_animation_frame();
         }
         self.sync_reply(window, cx);
@@ -37,8 +39,8 @@ impl Render for AppView {
             _ => None,
         };
         if shown != self.last_tab {
-            if let (Some(prev), Some(tab)) = (self.last_tab, shown) {
-                self.fx.tab_change = Some((prev, now));
+            if let (Some(_), Some(tab)) = (self.last_tab, shown) {
+                self.fx.tab_change = Some(now);
                 // Noticed after this frame's tick: ask for the next frames.
                 window.request_animation_frame();
                 if tab == Tab::Verdict {
@@ -176,10 +178,17 @@ impl Render for AppView {
             .on_action(
                 cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
             )
+            .on_action(cx.listener(|this, _: &diffview::HideNotes, _w, cx| {
+                this.toggle_notes(cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, action: &OpenAiNote, _, cx| {
+                this.open_ai_note(action.0, cx);
             }))
             .on_action(cx.listener(|this, _: &RetryAct, _w, cx| {
                 this.retry_agent(cx);
@@ -199,10 +208,6 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
                 this.dispatch(KeyAction::ReadDescription, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &ToggleSummaryAct, _w, cx| {
-                this.summary_open = !this.summary_open;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {
@@ -261,6 +266,7 @@ impl Render for AppView {
             .child(chrome::chrome(t, body.into_any_element()))
             .child(crate::transitions::probe(&self.root_spot))
             .children(hero)
+            .children(self.render_background_ai())
             .when(self.help, |d| {
                 d.child(self.overlay_in(self.render_help(cx)))
             })

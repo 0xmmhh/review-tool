@@ -51,7 +51,14 @@ pub struct Note {
     pub line: NoteLine,
     /// "Interesting" | "Risk" | "Question" | "Nit" (open string; unknown tags pass through).
     pub tag: String,
+    /// A few words naming what the note is about, for the overview list;
+    /// empty in plans cached before it existed.
+    #[serde(default)]
+    pub title: String,
     pub text: String,
+    /// Hidden by the reviewer (`x`); a mark beside its line shows it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// Structured review plan returned by the agent (or the fallback).

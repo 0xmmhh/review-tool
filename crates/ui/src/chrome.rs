@@ -117,7 +117,7 @@ pub fn chrome(theme: &Theme, content: AnyElement) -> Div {
                 .absolute()
                 .top_0()
                 .left_0()
-                .w_full()
+                .right(px(3. * CAPTION_BUTTON_W))
                 .h(px(TITLEBAR_HEIGHT))
                 .window_control_area(WindowControlArea::Drag),
         )
@@ -156,9 +156,8 @@ const CAPTION_BUTTON_W: f32 = 46.;
 /// Height of the caption buttons, as in Windows 11.
 pub const CAPTION_H: f32 = 32.;
 
-/// Minimize, maximize and close at the top right, Windows-style. On Windows the
-/// system handles the clicks through `window_control_area`; elsewhere (Linux)
-/// the click handlers do.
+/// Windows handles minimize and maximize through native hit testing. Close
+/// is a client button so its click does not depend on non-client dispatch.
 fn caption_buttons(t: &Theme) -> impl IntoElement {
     let glyph = t.colors.muted;
     let button = |id: &'static str, area: WindowControlArea, close: bool| {
@@ -175,13 +174,13 @@ fn caption_buttons(t: &Theme) -> impl IntoElement {
             .items_center()
             .justify_center()
             .occlude()
-            .window_control_area(area)
+            .when(!close, |d| d.window_control_area(area))
             .hover(move |s| s.bg(rgba(hover)))
             .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                if cfg!(windows) {
-                    return; // the system already acted on the click
+                if cfg!(windows) && !close {
+                    return;
                 }
+                cx.stop_propagation();
                 match area {
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Max => window.zoom_window(),

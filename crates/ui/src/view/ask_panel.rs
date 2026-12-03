@@ -211,10 +211,10 @@ impl AppView {
             origin: gpui::point(ws.right() - px(166.), ws.bottom() - px(60.)),
             size: gpui::size(px(150.), px(44.)),
         });
-        // The docked card sits inside 12 px of padding (top, right, bottom).
+        let top = px(self.workspace_top_inset());
         let card = gpui::Bounds {
-            origin: gpui::point(ws.right() - px(ASK_W), ws.top() + px(12.)),
-            size: gpui::size(px(ASK_W - 12.), ws.size.height - px(24.)),
+            origin: gpui::point(ws.right() - px(ASK_W), ws.top() + top),
+            size: gpui::size(px(ASK_W - 12.), ws.size.height - top - px(12.)),
         };
         let b = crate::transitions::lerp_bounds(pill, card, p);
         let content = ((p - 0.6) / 0.4).clamp(0., 1.);
@@ -258,7 +258,7 @@ impl AppView {
                     // The panel as it will be, pinned to the box's top right.
                     div()
                         .absolute()
-                        .top(px(-12.))
+                        .top(-top)
                         .right(px(-12.))
                         .h(ws.size.height)
                         .opacity(content)
@@ -359,15 +359,7 @@ impl AppView {
                         }
                     }))
                     .when_some(ask::status(m), |d, s| {
-                        d.child(
-                            div()
-                                .text_size(crate::components::fs(14.))
-                                .text_color(rgb(t.colors.muted))
-                                // M9: a soft shimmer while it works (GPUI
-                                // has no text gradient: a slow pulse).
-                                .opacity(shimmer(now))
-                                .child(format!("◌ {s}")),
-                        )
+                        d.child(self.ai_activity(s).text_size(crate::components::fs(14.)))
                     })
                     .when_some(error.clone(), |d, e| {
                         d.child(
@@ -406,10 +398,10 @@ impl AppView {
             .collect();
         let context = self.ask_context();
         div()
-            .w(px(440.))
+            .w(px(ASK_W))
             .flex_none()
             .h_full()
-            .pt(px(12.))
+            .pt(px(self.workspace_top_inset()))
             .pr(px(12.))
             .pb(px(12.))
             .child(

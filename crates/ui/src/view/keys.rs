@@ -142,10 +142,6 @@ impl AppView {
             self.draft_description(cx);
             return cx.notify();
         }
-        if action == KeyAction::ToggleSummary {
-            self.summary_open = !self.summary_open;
-            return cx.notify();
-        }
         // `o`: the selected (queue) or open PR in the browser.
         if action == KeyAction::OpenOnGithub {
             let target = match self.nav.screen {
@@ -295,10 +291,6 @@ impl AppView {
         if std::mem::take(&mut self.conv_refresh) {
             self.load_conversation(cx);
         }
-        if std::mem::take(&mut self.checks_refresh) {
-            self.round_refresh = true;
-            self.load_checks(cx);
-        }
         cx.notify();
     }
 
@@ -321,6 +313,10 @@ impl AppView {
                 }
                 _ => {}
             }
+        }
+        if action == KeyAction::Cancel && !self.ask_open {
+            self.nav.set_tab(Tab::Changes);
+            return true;
         }
         if matches!(action, KeyAction::GoTop | KeyAction::GoBottom) {
             scroll_by(&self.verdict_scroll, action);
@@ -455,7 +451,19 @@ impl AppView {
     pub(super) fn note_key(&mut self, a: KeyAction, cx: &mut Context<Self>) -> bool {
         let here = (self.nav.step, self.hunk_cur, self.line_cur);
         match a {
+            KeyAction::ToggleNotes => self.toggle_notes(cx),
+            KeyAction::NoteComment | KeyAction::NoteDismiss if self.notes_hidden => {
+                self.show_toast(
+                    format!(
+                        "AI notes are hidden, {} shows them",
+                        self.keymap.label(KeyAction::ToggleNotes)
+                    ),
+                    cx,
+                );
+            }
             KeyAction::NextNote | KeyAction::PrevNote => {
+                // Going to a note brings the notes back.
+                self.show_notes();
                 let notes = self.notes_in_order();
                 let target = if a == KeyAction::NextNote {
                     notes.iter().find(|n| (n.1, n.2, n.3) > here)
@@ -471,27 +479,29 @@ impl AppView {
                     self.show_toast(msg.into(), cx);
                     return true;
                 };
-                if step != self.nav.step {
-                    self.go_step(step as isize - self.nav.step as isize);
-                }
-                if let Some(&k) = self.step_hunks().get(h)
-                    && self.collapsed(k)
-                {
-                    self.unfolded.insert(self.s.hunks[k].id.clone());
-                }
-                self.hunk_cur = h;
-                self.line_cur = line;
-                self.ext_cur = None;
-                self.follow = true;
+                self.jump_to_note(step, h, line);
             }
             KeyAction::NoteComment | KeyAction::NoteDismiss => {
                 let at = self
                     .notes_in_order()
                     .into_iter()
                     .find(|n| (n.1, n.2, n.3) == here);
-                match at {
-                    Some((i, ..)) => self.note_action(i, a == KeyAction::NoteComment, cx),
-                    None => self.show_toast(
+                // `x` on the line of a hidden note shows it again.
+                let hidden = (a == KeyAction::NoteDismiss)
+                    .then(|| self.hidden_notes_in_order())
+                    .and_then(|v| v.into_iter().find(|n| (n.1, n.2, n.3) == here));
+                match (at, hidden) {
+                    (Some((i, ..)), _) => self.note_action(
+                        i,
+                        if a == KeyAction::NoteComment {
+                            diffview::NoteAct::Comment
+                        } else {
+                            diffview::NoteAct::Hide
+                        },
+                        cx,
+                    ),
+                    (None, Some((i, ..))) => self.note_action(i, diffview::NoteAct::Show, cx),
+                    (None, None) => self.show_toast(
                         "No agent note on this line, ]n jumps to the next one".into(),
                         cx,
                     ),
@@ -570,12 +580,43 @@ impl AppView {
         (control, alt, shift, platform): (bool, bool, bool, bool),
         cx: &mut Context<Self>,
     ) -> bool {
-        use shell::keymap::sheet_actions;
-        let actions = sheet_actions();
-        let Some(&action) = actions.get(self.help_sel.min(actions.len().saturating_sub(1))) else {
+        if self.help_searching {
+            match key {
+                "escape" => {
+                    self.help_query.clear();
+                    self.help_searching = false;
+                }
+                "enter" | "down" => self.help_searching = false,
+                "backspace" => {
+                    self.help_query.pop();
+                }
+                _ => {
+                    if let Some(text) = key_char.filter(|s| !s.chars().any(char::is_control))
+                        && !control
+                        && !platform
+                        && !alt
+                    {
+                        self.help_query.push_str(text);
+                    }
+                }
+            }
+            self.help_sel = 0;
+            self.help_scroll.scroll_to_item(0);
+            cx.notify();
             return true;
-        };
-        if self.help_capture {
+        }
+        let actions: Vec<_> = self
+            .help_groups()
+            .into_iter()
+            .flat_map(|(_, rows)| rows.into_iter().map(|(action, ..)| action))
+            .collect();
+        let action = actions.get(self.help_sel).copied();
+        if self.help_capture && action.is_none() {
+            self.help_capture = false;
+        }
+        if self.help_capture
+            && let Some(action) = action
+        {
             if key == "escape" {
                 self.help_capture = false;
                 self.help_msg = None;
@@ -597,6 +638,10 @@ impl AppView {
                         self.help_capture = false;
                         self.help_msg = None;
                         self.save_keys();
+                        if !self.help_query.is_empty() {
+                            self.help_sel = 0;
+                            self.help_scroll.scroll_to_item(0);
+                        }
                     }
                 }
             }
@@ -613,8 +658,9 @@ impl AppView {
                 self.help = false;
                 self.help_msg = None;
             }
+            ("/", false) => self.help_searching = true,
             ("j" | "down", false) => {
-                self.help_sel = (self.help_sel + 1).min(actions.len() - 1);
+                self.help_sel = (self.help_sel + 1).min(actions.len().saturating_sub(1));
                 self.help_msg = None;
                 self.help_scroll_to_selection();
             }
@@ -623,11 +669,19 @@ impl AppView {
                 self.help_msg = None;
                 self.help_scroll_to_selection();
             }
-            ("enter", false) => self.start_capture(action),
+            ("enter", false) => {
+                if let Some(action) = action {
+                    self.start_capture(action);
+                }
+            }
             ("r" | "backspace" | "delete", false) => {
-                if self.keymap.is_custom(action) {
+                if let Some(action) = action
+                    && self.keymap.is_custom(action)
+                {
                     self.keymap.clear_override(action);
                     self.save_keys();
+                    self.help_sel = 0;
+                    self.help_scroll.scroll_to_item(0);
                 }
                 self.help_msg = None;
             }
@@ -657,7 +711,7 @@ impl AppView {
     pub(super) fn help_scroll_to_selection(&self) {
         let mut idx = 0;
         let mut child = 0;
-        for (_, rows) in self.keymap.sheet_rows() {
+        for (_, rows) in self.help_groups() {
             child += 1;
             for _ in rows {
                 if idx == self.help_sel {
@@ -773,17 +827,26 @@ impl AppView {
 
     pub(super) fn workspace_key(&mut self, a: KeyAction) {
         match a {
-            KeyAction::NextStep => self.go_step(1),
+            KeyAction::NextStep => {
+                let step = self.nav.step;
+                let (done, total) = self.step_done(step);
+                let offset = if done == total && total > 0 {
+                    self.next_unreviewed_step(step)
+                        .map_or(1, |next| next as isize - step as isize)
+                } else {
+                    1
+                };
+                self.go_step(offset);
+            }
             KeyAction::PrevStep => self.go_step(-1),
-            KeyAction::ConversationTab => {
+            KeyAction::ConversationTab if self.s.pr.is_some() => {
                 self.nav.set_tab(Tab::Conversation);
                 self.conv_refresh = true;
             }
-            KeyAction::VerdictTab => {
+            KeyAction::VerdictTab if self.s.pr.is_some() => {
                 self.nav.set_tab(Tab::Verdict);
-                self.checks_refresh = true;
+                self.round_refresh = true;
             }
-            // `tab` / `⇧tab` cycle the sidebar's three tabs (user, 2026-11-27).
             // `i`: how important this PR is; the agent plans it again.
             KeyAction::Importance => {
                 let next = self.s.importance().next();
@@ -823,22 +886,28 @@ impl AppView {
                     -step
                 });
             }
-            KeyAction::NextTab | KeyAction::PrevTab => {
-                let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict];
+            KeyAction::NextTab | KeyAction::PrevTab if self.s.pr.is_some() => {
                 if let Screen::Workspace { tab, .. } = self.nav.screen {
-                    let i = tabs.iter().position(|&x| x == tab).unwrap_or(0);
-                    let d = if a == KeyAction::NextTab { 1 } else { 2 };
-                    match tabs[(i + d) % 3] {
-                        Tab::Changes => self.nav.set_tab(Tab::Changes),
-                        Tab::Conversation => self.workspace_key(KeyAction::ConversationTab),
-                        Tab::Verdict => self.workspace_key(KeyAction::VerdictTab),
-                    }
+                    self.select_tab(if tab == Tab::Conversation {
+                        Tab::Changes
+                    } else {
+                        Tab::Conversation
+                    });
                 }
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
+            KeyAction::ReadDescription if !self.s.summary.is_empty() => {
+                self.summary_open = !self.summary_open;
+                if self.sidebar_room() {
+                    self.sidebar = true;
+                } else {
+                    self.side_overlay = true;
+                }
+            }
             KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.toggle_sidebar(),
+            KeyAction::NextFile | KeyAction::PrevFile => self.go_file(a == KeyAction::NextFile),
             KeyAction::ExpandAbove => self.expand_current(Some(20)),
             KeyAction::ExpandGapAlt => self.expand_current(Some(100)),
             KeyAction::LoadFunction => self.expand_current(None),
@@ -894,7 +963,7 @@ impl AppView {
                     self.move_cursor(d);
                 }
             }
-            KeyAction::Approve => self.approve_current(),
+            KeyAction::Approve => self.mark_current_reviewed(),
             KeyAction::Comment => self.open_composer(),
             KeyAction::UndoApprove => {
                 if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {

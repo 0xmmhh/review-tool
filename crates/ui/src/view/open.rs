@@ -124,11 +124,8 @@ impl AppView {
         self.follow = true;
     }
 
-    /// CI check runs of the PR under review, in the background.
-    pub(super) fn load_checks(&mut self, cx: &mut Context<Self>) {
-        let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
-            return;
-        };
+    /// CI check runs for the selected PR, in the background.
+    fn load_pr_checks(&mut self, pr: PrRef, cx: &mut Context<Self>) {
         let job_pr = pr.clone();
         let job = cx
             .background_executor()
@@ -136,7 +133,7 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let result = job.await.map_err(|e| e.to_string());
             let _ = this.update(cx, |view, cx| {
-                if view.s.pr.as_ref().is_some_and(|d| d.pr == pr) {
+                if matches!(&view.open, Some(Target::Pr(open)) if *open == pr) {
                     view.checks = Some((pr, result));
                     cx.notify();
                 }
@@ -157,8 +154,14 @@ impl AppView {
             Target::Local => 0,
             Target::Pr(pr) => pr.number,
         };
+        if self.open.as_ref() != Some(&target) {
+            self.checks = None;
+        }
         match &target {
-            Target::Pr(pr) => self.load_detail(pr.clone(), cx),
+            Target::Pr(pr) => {
+                self.load_detail(pr.clone(), cx);
+                self.load_pr_checks(pr.clone(), cx);
+            }
             Target::Local => {
                 self.activate_local();
                 let busy = self
@@ -172,6 +175,47 @@ impl AppView {
         }
         self.open = Some(target);
         self.nav.open_pr(number);
+    }
+
+    pub(super) fn pick_local_repository(&mut self, cx: &mut Context<Self>) {
+        let selected = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open local repository".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let selected = selected.await;
+            let _ = this.update(cx, |view, cx| {
+                let path = match selected {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                    Ok(Ok(None)) => None,
+                    Ok(Err(err)) => {
+                        view.show_toast(format!("Could not open folder picker: {err}"), cx);
+                        None
+                    }
+                    Err(_) => None,
+                };
+                let Some(path) = path else { return };
+                match Session::load(&path, None) {
+                    Ok(session) if session.hunks.is_empty() => {
+                        view.show_toast("No changes to review in this repository.".into(), cx);
+                    }
+                    Ok(session) => {
+                        view.s = session;
+                        view.local_stash = None;
+                        view.reviewing = None;
+                        view.queue.has_local = true;
+                        view.sync_queue_count();
+                        view.reset_review_state();
+                        view.open_target(Target::Local, cx);
+                        cx.notify();
+                    }
+                    Err(err) => view.show_toast(format!("Could not open repository: {err}"), cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Ask the agent for a plan in the background (T-071).
@@ -275,6 +319,24 @@ impl AppView {
         }
     }
 
+    pub(super) fn planning_since(&self, session: &Session) -> Option<Instant> {
+        self.planning
+            .as_ref()
+            .filter(|(key, _)| *key == session.key)
+            .map(|(_, since)| *since)
+    }
+
+    pub(super) fn plan_indicator(&self, session: &Session) -> gpui::Div {
+        match self.planning_since(session) {
+            Some(since) => self.ai_activity(format!(
+                "{} is planning the steps… {}s",
+                agent_name(),
+                since.elapsed().as_secs()
+            )),
+            None => div().child(self.plan_status(session)),
+        }
+    }
+
     /// What the start bar says about the plan of `s`.
     pub(super) fn plan_status(&self, s: &Session) -> String {
         if self.planning.as_ref().is_some_and(|(k, _)| *k == s.key) {
@@ -341,11 +403,10 @@ impl AppView {
                 // T-117: the review on screen is of an older head (the cached
                 // detail opened it): switch to the new one, same tab.
                 if let Screen::Workspace { tab, .. } = view.nav.screen
-                    && view
-                        .s
-                        .pr
-                        .as_ref()
-                        .is_some_and(|d| d.pr == pr && d.head_sha != detail.head_sha)
+                    && view.s.pr.as_ref().is_some_and(|d| {
+                        d.pr == pr
+                            && (d.head_sha != detail.head_sha || d.base_sha != detail.base_sha)
+                    })
                     && matches!(view.prepare, Prepare::Ready(..))
                 {
                     view.start_pr_review();
@@ -500,7 +561,6 @@ impl AppView {
         self.seen_sig = None;
         self.thread_sel = None;
         self.ask_msgs.clear();
-        self.checks = None;
         self.approved = self.s.approvals();
         self.expand.clear();
         self.expand_below.clear();
@@ -572,13 +632,16 @@ impl AppView {
                                 .save(&detail_key(&pr), &detail);
                         }
                         // A newer head than the cached detail: prepare again.
-                        let stale = view
-                            .detail
-                            .as_ref()
-                            .is_none_or(|d| d.head_sha != detail.head_sha);
+                        let stale = view.detail.as_ref().is_none_or(|d| {
+                            d.head_sha != detail.head_sha || d.base_sha != detail.base_sha
+                        });
                         view.detail = Some(detail.clone());
                         // Fresh title, body and comment count for the sidebar.
-                        if view.s.pr.as_ref().is_some_and(|d| d.pr == pr) {
+                        if view.s.pr.as_ref().is_some_and(|d| {
+                            d.pr == pr
+                                && d.head_sha == detail.head_sha
+                                && d.base_sha == detail.base_sha
+                        }) {
                             view.s.pr = Some(detail.clone());
                         }
                         if stale {
@@ -613,8 +676,8 @@ impl AppView {
         if self.s.pr.as_ref().is_some_and(|d| d.pr == pr) {
             self.fetch_conversation(true, cx);
             self.round_refresh = true;
-            self.load_checks(cx);
         }
+        self.load_pr_checks(pr.clone(), cx);
         self.load_detail(pr, cx);
     }
 }

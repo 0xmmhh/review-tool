@@ -10,6 +10,7 @@ use diff::{FileStatus, LineKind};
 use gpui::{FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use shell::theme::scale;
+use std::collections::HashMap;
 use std::ops::Range;
 
 thread_local! {
@@ -43,7 +44,10 @@ pub fn code_px() -> gpui::Pixels {
 }
 
 // The comment composer's buttons (handled by the view, T-080).
-gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
+gpui::actions!(
+    composer,
+    [AddToReview, CommentNow, CancelComment, HideNotes]
+);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 /// The slot left of the line numbers that holds the cursor arrow.
@@ -75,8 +79,20 @@ pub fn split_cols(width: f32) -> usize {
 /// Opacity of revealed context lines (C.3a "rendered dimmer").
 const DIM: f32 = 0.55;
 
-/// A note card's button handler: (note index, "Comment with this"?).
-pub type NoteHandler = std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>;
+/// What a click does to an agent note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteAct {
+    /// "Comment with this": the note becomes a held review comment.
+    Comment,
+    /// Hide this note; a mark beside its line brings it back.
+    Hide,
+    Show,
+    /// Show the whole text, or fold it back to two lines.
+    Expand,
+}
+
+/// A note card's button handler: (note index, what to do).
+pub type NoteHandler = std::rc::Rc<dyn Fn(usize, NoteAct, &mut gpui::App)>;
 
 /// What a click on a row of the diff asks for (T-156): the same as the key
 /// shown on it. The numbers are step-local hunk indices.
@@ -132,9 +148,11 @@ pub struct Ctx<'a> {
     pub composer: Option<&'a gpui::Entity<gpui_component::input::TextareaState>>,
     /// The agent's name on note cards (`omp`).
     pub agent: &'a str,
-    /// A note card's button: (note index, `true` = "Comment with this",
-    /// `false` = "Dismiss").
+    /// A note card's buttons and the hidden-note marks.
     pub on_note: Option<NoteHandler>,
+    /// Hidden notes by their line: (`Session::hunks` index, line index) →
+    /// note index. Their lines get a mark that shows the note again.
+    pub hidden_notes: HashMap<(usize, usize), usize>,
     /// A click on a row's key (approve, comment, show more lines, …).
     pub on_row: Option<RowHandler>,
     /// M10: how far the composer has opened (0…1); lines below move down.
@@ -488,18 +506,47 @@ fn line_cell(
         .when(at_cursor && !selected, |d| d.bg(rgba(t.colors.glass_hover)))
         // The cursor is a small arrow before the line number; the text
         // itself stays untouched.
-        .child(
-            div()
+        .child({
+            // A hidden note shows as a mark here; a click brings it back.
+            let hidden = body
+                .and_then(|k| cx.hidden_notes.get(&(st.k, k)).copied())
+                .filter(|_| !(gutter == Gutter::Old && line.kind == LineKind::Context));
+            let slot = div()
                 .w(px(CURSOR_W))
                 .h(px(LINE_H))
                 .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
-                .when(arrow, |d| {
-                    d.child(components::icon(Icon::ChevronRight, 12., t.colors.brand))
-                }),
-        )
+                .justify_center();
+            match hidden {
+                Some(idx) => {
+                    let on = cx.on_note.clone();
+                    slot.id(("note-show", idx))
+                        .cursor_pointer()
+                        .tooltip(components::tooltip(t, "Show the hidden note", Some("x")))
+                        .child(components::icon(
+                            Icon::MessageSquare,
+                            11.,
+                            if at_cursor {
+                                t.colors.brand
+                            } else {
+                                t.colors.note_fg
+                            },
+                        ))
+                        .on_click(move |_, _, app| {
+                            if let Some(on) = &on {
+                                on(idx, NoteAct::Show, app);
+                            }
+                        })
+                        .into_any_element()
+                }
+                None => slot
+                    .when(arrow, |d| {
+                        d.child(components::icon(Icon::ChevronRight, 12., t.colors.brand))
+                    })
+                    .into_any_element(),
+            }
+        })
         .child(
             div()
                 .flex()
@@ -646,36 +693,42 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
 }
 
 /// The agent's note under its line (C.4, v1-06): name, tag, "Only you see
-/// this", the text, "Comment with this" and "Dismiss".
-fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div {
+/// this", the text (two lines, or all of it when expanded), "Comment with
+/// this", "Hide", "Show more" and "Hide notes".
+fn note_row(
+    t: &Theme,
+    cx: &Ctx,
+    idx: usize,
+    tag: &str,
+    text: &str,
+    lines: u8,
+    long: bool,
+) -> gpui::Div {
     let tag_color = match tag {
         "Risk" => t.colors.deletion,
         "Question" => t.colors.note_fg,
         _ => t.colors.success,
     };
-    let action = |id: &'static str, label: &str, key: &str, icon: Option<Icon>, comment: bool| {
+    let action = |id: &'static str, label: &str, key: Option<&str>, icon: Option<Icon>, act| {
         let on = cx.on_note.clone();
-        div()
-            .id((id, idx))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .cursor_pointer()
-            .text_color(rgb(t.colors.muted))
-            .hover(|d| d.text_color(rgb(t.colors.ink)))
-            .children(icon.map(|i| components::icon(i, 14., t.colors.muted)))
-            .child(label.to_string())
-            .when(!cx.typing, |d| {
-                d.child(components::keycap(t, key.to_string()))
-            })
-            .on_click(move |_, _, app| {
-                if let Some(on) = &on {
-                    on(idx, comment, app);
-                }
-            })
+        components::button(
+            t,
+            (id, idx),
+            components::ButtonKind::Secondary,
+            icon,
+            label,
+            key.filter(|_| !cx.typing),
+        )
+        .h(px(24.))
+        .on_click(move |_, _, app| {
+            if let Some(on) = &on {
+                on(idx, act, app);
+            }
+        })
     };
+    let expanded = lines > 2;
     div()
-        .h(px(crate::rows::NOTE_H))
+        .h(px(crate::rows::note_height(lines)))
         .flex_none()
         .px(px(14.))
         .py(px(8.))
@@ -725,41 +778,51 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str) -> gpui::Div
                     // Fixed heights, so the two text lines never yield to
                     // the actions row (FIX-008).
                     div()
-                        .h(px(42.))
+                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines.max(2))))
                         .flex_none()
                         .overflow_hidden()
                         .text_size(components::fs(15.))
-                        .line_height(px(21.))
-                        .line_clamp(2)
-                        .text_ellipsis()
+                        .line_height(px(crate::rows::NOTE_LINE_H))
+                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
                         .child(text.to_string()),
                 )
                 .child(
                     div()
-                        .h(px(22.))
                         .flex_none()
                         .flex()
                         .items_center()
-                        .gap(px(20.))
-                        .text_size(components::fs(14.))
-                        // While a field has the keys the actions don't apply:
-                        // the row keeps its height but stays empty (T-117).
-                        .when(!cx.typing, |d| {
+                        .gap(px(8.))
+                        .child(action(
+                            "note-comment",
+                            "Comment with this",
+                            Some("⇧M"),
+                            Some(Icon::MessageSquare),
+                            NoteAct::Comment,
+                        ))
+                        .child(action("note-hide", "Hide", Some("X"), None, NoteAct::Hide))
+                        .when(long, |d| {
                             d.child(action(
-                                "note-comment",
-                                "Comment with this",
-                                "⇧M",
-                                Some(Icon::MessageSquare),
-                                true,
-                            ))
-                            .child(action(
-                                "note-dismiss",
-                                "Dismiss",
-                                "X",
+                                "note-expand",
+                                if expanded { "Show less" } else { "Show more" },
                                 None,
-                                false,
+                                Some(Icon::ChevronsUpDown),
+                                NoteAct::Expand,
                             ))
-                        }),
+                        })
+                        .child(div().flex_1())
+                        // Hides every note for now, not just this one (⇧N).
+                        .child(
+                            components::button(
+                                t,
+                                ("note-hide-all", idx),
+                                components::ButtonKind::Secondary,
+                                None,
+                                "Hide notes",
+                                (!cx.typing).then_some("⇧N"),
+                            )
+                            .h(px(24.))
+                            .on_click(|_, w, app| w.dispatch_action(Box::new(HideNotes), app)),
+                        ),
                 ),
         )
 }
@@ -1100,9 +1163,14 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                 Row::Split { .. } => split_row(t, cx, row).into_any_element(),
                 Row::Composer { .. } => composer_row(t, cx).into_any_element(),
                 Row::Draft { text, .. } => draft_row(t, text).into_any_element(),
-                Row::Note { idx, tag, text, .. } => {
-                    note_row(t, cx, *idx, tag, text).into_any_element()
-                }
+                Row::Note {
+                    idx,
+                    tag,
+                    text,
+                    lines,
+                    long,
+                    ..
+                } => note_row(t, cx, *idx, tag, text, *lines, *long).into_any_element(),
             })
         })
         .when(after > 0., |d| d.child(div().flex_none().h(px(after))));
