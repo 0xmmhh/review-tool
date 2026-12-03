@@ -52,15 +52,15 @@ The diff, as hunks with stable ids:
 {hunks}
 Split these hunks into an ordered list of review steps so a reviewer understands the foundations first, then what builds on them. Reply with ONLY one JSON object, no prose and no code fence, in English:
 
-{{"summary":"Moves the path cache to std's LazyLock and evicts before inserting. The eviction order is the part to check.","steps":[{{"title":"Understand cache initialization and eviction","instruction":"Review the move to standard-library APIs. Check that eviction removes the same number of entries.","hunks":[{{"id":"<hunk id>","category":"Low risk","collapsed":true}}]}}],"notes":[{{"hunk_id":"<hunk id>","line":{{"side":"new","number":60}},"tag":"Interesting","text":"Eviction now happens before the insert."}}]}}
+{{"summary":"Moves the path cache to the standard library. It also changes when the cache evicts entries.","steps":[{{"title":"Check the cache size limit","instruction":"Check that inserting a new key at capacity stays within the limit, and that replacing a key at capacity does not evict an unrelated entry.","hunks":[{{"id":"<hunk id>"}}]}}],"notes":[{{"hunk_id":"<hunk id>","line":{{"side":"new","number":60}},"tag":"Risk","title":"Replacement at capacity can evict another key","text":"If replacement takes this branch, it can evict an unrelated key. Check the at-capacity replacement test."}}]}}
 
 Rules:
 - Every hunk id above appears in exactly one step. Use the ids exactly as given.
 - 3 to 12 steps; fewer for a small change. Group hunks that belong to one idea, across files if needed.
-- title: imperative, at most 60 characters. instruction: one or two sentences saying what to check.
-- Mark trivial hunks (imports, formatting, lockfiles, generated code, renames) "collapsed": true with the "category" "Low risk". Leave real changes uncollapsed without a category.
-- summary: 2 or 3 plain sentences for the reviewer: what the change does, why, and where the risk is. Do not repeat the title.
-- notes: at most 5, only for lines a reviewer should not miss; tag is "Interesting", "Risk" or "Question". line.number is the file line number printed before `|` in the diff; side is "old" for a `-` line, else "new".
+- title: imperative, at most 60 characters. instruction: one or two sentences naming a concrete behavior, invariant, or edge case and how to verify it, for example by tracing a named caller or checking a test's expected result. Do not merely restate the diff or claim a check passed without evidence.
+- Label trivial hunks (imports, formatting, lockfiles, generated code, renames) with category "Low risk". Do not set collapsed or imply approval.
+- summary: 2 or 3 plain sentences on what changes and why. Do not repeat the title or list detailed risks here; put those in notes.
+- notes: at most 5, prioritize actionable Risk and Question notes over Interesting observations. State the consequence or question and what to verify. Use the exact file line printed before `|`, never a position within the hunk; side is "old" for a `-` line, else "new". title: at most 8 words naming the topic, not the full note; the text explains it.
 {guidance}"#,
         title = req.pr_title,
         guidance = req.guidance,
@@ -158,8 +158,9 @@ pub fn run(
 pub fn plan_key(req: &PlanRequest) -> String {
     // FNV-1a over the ids: stable across runs and platforms.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let guidance = std::iter::once(req.guidance.as_bytes()).filter(|g| !g.is_empty());
-    for id in req.hunks.iter().map(|h| h.id.as_bytes()).chain(guidance) {
+    // Bump this when the prompt contract changes so old plans are regenerated.
+    let inputs = [b"review-plan-v3".as_slice(), req.guidance.as_bytes()];
+    for id in req.hunks.iter().map(|h| h.id.as_bytes()).chain(inputs) {
         for &b in id.iter().chain(b"\n") {
             h ^= u64::from(b);
             h = h.wrapping_mul(0x0100_0000_01b3);

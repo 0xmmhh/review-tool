@@ -23,7 +23,7 @@ impl AppView {
         cx.notify();
     }
 
-    /// A click on a tab of the sidebar: what its key does.
+    /// A click on a workspace tab: what its key does.
     pub(super) fn select_tab(&mut self, tab: Tab) {
         match tab {
             Tab::Changes => self.nav.set_tab(Tab::Changes),
@@ -32,18 +32,109 @@ impl AppView {
         }
     }
 
+    /// Shared top edge for the workspace and the Ask card, below Windows chrome.
+    pub(super) fn workspace_top_inset(&self) -> f32 {
+        if chrome::pc_chrome() {
+            chrome::CAPTION_H + 4.
+        } else {
+            12.
+        }
+    }
+
+    fn render_folder_tabs(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
+        let t = &self.theme;
+        div()
+            .flex_none()
+            .flex()
+            .items_end()
+            .children(
+                [Tab::Changes, Tab::Conversation]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, x)| {
+                        let active = x == tab || (x == Tab::Changes && tab == Tab::Verdict);
+                        let enabled = x != Tab::Conversation || self.s.pr.is_some();
+                        div()
+                            .id(("folder-tab", index))
+                            .flex_none()
+                            .px(px(14.))
+                            .py(px(7.))
+                            .rounded_t(px(crate::settings::rr(9.)))
+                            .border_1()
+                            .border_color(rgba(t.colors.hairline_strong))
+                            // The open tab has no bottom edge: it runs into the
+                            // box below. The others keep it and stay behind.
+                            .when(active, |d| d.border_b_0().pb(px(8.)))
+                            .bg(rgb(if active {
+                                t.colors.surface
+                            } else {
+                                t.colors.sunken2
+                            }))
+                            .text_color(rgb(if active {
+                                t.colors.ink
+                            } else if enabled {
+                                t.colors.muted
+                            } else {
+                                t.colors.faint
+                            }))
+                            .child(x.label())
+                            .when(enabled, |d| {
+                                d.cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_tab(x);
+                                        cx.notify();
+                                    }))
+                            })
+                            .when(!enabled, |d| {
+                                d.tooltip(components::tooltip(
+                                    t,
+                                    "Conversation is only available for GitHub pull requests",
+                                    None,
+                                ))
+                            })
+                    }),
+            )
+            // The box's top edge, right of the tabs.
+            .child(
+                div()
+                    .flex_1()
+                    .border_b_1()
+                    .border_color(rgba(t.colors.hairline_strong)),
+            )
+    }
+
     pub(super) fn render_workspace(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Div {
         let step = self.nav.step;
         let main = match tab {
             Tab::Changes => self.render_changes(step, cx),
             Tab::Conversation => self.render_conversation(),
-            Tab::Verdict => self.render_verdict(),
+            Tab::Verdict => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div().flex_none().child(
+                        components::button(
+                            &self.theme,
+                            "back-to-code",
+                            ButtonKind::Secondary,
+                            None,
+                            "Back to code",
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.select_tab(Tab::Changes);
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .child(div().flex_1().min_h_0().child(self.render_verdict())),
         };
         // M12: the new tab's column fades in.
         // It starts at 40 % and 8 px low, not from nothing: Tab is pressed
         // often, and a blank column between two tabs read as a blink (T-127).
         let main = match self.fx.tab_change {
-            Some((_, start)) => {
+            Some(start) => {
                 let p = eased(start, motion::dur::CONTENT, Instant::now());
                 div()
                     .relative()
@@ -54,6 +145,7 @@ impl AppView {
             }
             None => main,
         };
+        let tabs = self.render_folder_tabs(tab, cx);
         div()
             .relative()
             .flex()
@@ -79,7 +171,7 @@ impl AppView {
                                 .w(px(from + (to - from) * p))
                                 .overflow_hidden()
                                 .child(
-                                    self.render_sidebar(tab, step, cx)
+                                    self.render_sidebar(step, cx)
                                         .absolute()
                                         .top_0()
                                         .left_0()
@@ -94,7 +186,7 @@ impl AppView {
                                 ),
                         )
                     }
-                    None if shown => d.child(self.render_sidebar(tab, step, cx)),
+                    None if shown => d.child(self.render_sidebar(step, cx)),
                     None => d.child(self.render_rail(step, cx)),
                 }
             })
@@ -104,13 +196,25 @@ impl AppView {
                     .min_w_0()
                     .h_full()
                     .px(px(12.))
-                    // Below the caption buttons off a Mac (T-176).
-                    .pt(px(if chrome::pc_chrome() {
-                        chrome::CAPTION_H + 4.
-                    } else {
-                        12.
-                    }))
-                    .child(main),
+                    .pt(px(self.workspace_top_inset()))
+                    .flex()
+                    .flex_col()
+                    .child(tabs)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .rounded_b(px(card_radius()))
+                            .border_1()
+                            // The top edge is drawn by the tabs (no line
+                            // under the open one).
+                            .border_t_0()
+                            .border_color(rgba(self.theme.colors.hairline_strong))
+                            .bg(rgb(self.theme.colors.surface))
+                            .p(px(8.))
+                            .child(main),
+                    ),
             )
             // No room beside the diff: the sidebar opens over it, from the
             // rail; a click outside, esc or picking a step closes it (T-134).
@@ -139,7 +243,7 @@ impl AppView {
                         .border_r_1()
                         .border_color(rgba(self.theme.colors.hairline_strong))
                         .shadow_lg()
-                        .child(self.render_sidebar(tab, step, cx)),
+                        .child(self.render_sidebar(step, cx)),
                 )
             })
             // The Ask panel docks on the right; the diff narrows (D). With
@@ -165,7 +269,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .absolute()
-                                        .top(px(12.))
+                                        .top(px(self.workspace_top_inset()))
                                         .bottom(px(12.))
                                         .left_0()
                                         .right(px(12.))
@@ -200,6 +304,16 @@ impl AppView {
             .is_some_and(|s| now.duration_since(s) >= motion::dur::CONTENT)
         {
             self.close_composer();
+        }
+        // A jump to a note: aim at the middle each frame until the layout
+        // has caught up with the step change or unfold.
+        if self.center_note > 0 {
+            self.center_note -= 1;
+            self.follow = false;
+            if let Some(target) = self.note_center_offset() {
+                self.smooth.to(&self.scroll, -target, now);
+            }
+            window.request_animation_frame();
         }
         if self.follow {
             self.follow = false;

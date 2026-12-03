@@ -110,10 +110,14 @@ impl AppView {
                     if now.len() != shown || result.is_some() {
                         shown = now.len();
                         draft.show(agent::describe::clean(&now), Instant::now());
-                        let s = &view.desc_scroll;
-                        let left = f32::from(s.max_offset().y) + f32::from(s.offset().y);
-                        if left < 200. {
-                            s.scroll_to_bottom();
+                        if matches!(view.nav.screen, Screen::Description { .. })
+                            && matches!(&view.open, Some(Target::Pr(open)) if *open == pr)
+                        {
+                            let s = &view.desc_scroll;
+                            let left = f32::from(s.max_offset().y) + f32::from(s.offset().y);
+                            if left < 200. {
+                                s.scroll_to_bottom();
+                            }
                         }
                     }
                     // Also keeps the "writing…" shimmer moving.
@@ -249,6 +253,9 @@ impl AppView {
                     .max_w(px(840.))
                     .flex_initial()
                     .min_h_0()
+                    .id("local-description")
+                    .track_scroll(&self.desc_scroll)
+                    .overflow_y_scroll()
                     .px(px(28.))
                     .py(px(24.))
                     .flex()
@@ -270,25 +277,8 @@ impl AppView {
                         s.repo.display(),
                         s.target
                     )))
-                    .child(div().pt(px(8.)).flex().flex_col().gap(px(6.)).children(
-                        s.steps.iter().enumerate().map(|(i, st)| {
-                            div()
-                                .flex()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .w(px(20.))
-                                        .text_color(rgb(t.colors.brand))
-                                        .child(format!("{}", i + 1)),
-                                )
-                                .child(step_title(&st.title))
-                                .child(
-                                    div()
-                                        .text_color(rgb(t.colors.faint))
-                                        .child(format!("{} changes", st.hunks.len())),
-                                )
-                        }),
-                    )),
+                    .children(self.render_note_overview(s))
+                    .child(self.render_step_overview(s)),
             )
             .child(
                 div()
@@ -313,7 +303,7 @@ impl AppView {
                                     .gap(px(8.))
                                     .text_size(crate::components::fs(15.))
                                     .text_color(rgb(t.colors.muted))
-                                    .child(self.plan_status(s)),
+                                    .child(self.plan_indicator(s)),
                             )
                             .child(
                                 components::button(
@@ -334,24 +324,79 @@ impl AppView {
             )
     }
 
+    fn render_step_overview(&self, session: &Session) -> gpui::Div {
+        let t = &self.theme;
+        div()
+            .flex_none()
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(rgba(t.colors.hairline_strong))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child("Review steps"),
+            )
+            .when(session.steps.is_empty(), |d| {
+                d.child("No changes to review.")
+            })
+            .children(session.steps.iter().enumerate().map(|(i, step)| {
+                let (added, deleted) = step
+                    .hunks
+                    .iter()
+                    .flat_map(|&index| &session.hunks[index].lines)
+                    .fold((0, 0), |(added, deleted), line| match line.kind {
+                        diff::LineKind::Add => (added + 1, deleted),
+                        diff::LineKind::Del => (added, deleted + 1),
+                        diff::LineKind::Context => (added, deleted),
+                    });
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .flex_none()
+                            .text_color(rgb(t.colors.brand))
+                            .child(format!("{}.", i + 1)),
+                    )
+                    .child(div().flex_1().min_w_0().child(step_title(&step.title)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_color(rgb(t.diff.add_rail))
+                                    .child(format!("+{}", queue::count(added))),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(t.diff.del_rail))
+                                    .child(format!("−{}", queue::count(deleted))),
+                            ),
+                    )
+            }))
+    }
+
     /// PR description (v1-02) for a GitHub PR: meta, title, the rendered
     /// markdown body in one tall glass sheet, and the floating start bar.
     /// The agent's intro to the PR, from its plan (T-114).
     pub(super) fn summary_of(&self, pr: &PrRef) -> Option<&str> {
-        let session = if self.s.pr.as_ref().is_some_and(|d| d.pr == *pr) {
-            &self.s
-        } else {
-            match &self.prepare {
-                Prepare::Ready(p, s) if p == pr => &**s,
-                _ => return None,
-            }
+        let session = match &self.prepare {
+            Prepare::Ready(p, s) if p == pr => s.as_ref(),
+            _ if self.s.pr.as_ref().is_some_and(|d| d.pr == *pr) => &self.s,
+            _ => return None,
         };
         Some(session.summary.as_str()).filter(|s| !s.is_empty())
     }
 
     /// "Summary by omp" over the author's description; for your own PR,
     /// the way to have the agent draft one (`gd`).
-    pub(super) fn render_summary(&self, pr: &PrRef) -> Option<gpui::Div> {
+    fn render_summary(&self, pr: &PrRef, session: Option<&Session>) -> Option<gpui::Div> {
         let t = &self.theme;
         let own = self
             .detail
@@ -422,8 +467,9 @@ impl AppView {
                                 div()
                                     .text_size(crate::components::fs(16.))
                                     .line_height(crate::components::fs(23.))
-                                    .child(text.to_string()),
-                            ),
+                                    .child(self.render_markdown(&markdown::parse(text))),
+                            )
+                            .children(session.and_then(|s| self.render_note_overview(s))),
                     )
                 })
                 .children(draft_hint),
@@ -438,9 +484,7 @@ impl AppView {
         let agent = agent_name();
         let now = Instant::now();
         let status = if draft.writing {
-            div()
-                .opacity(shimmer(now))
-                .child(format!("{agent} is writing…"))
+            self.ai_activity(format!("{agent} is writing…"))
         } else if draft.saving {
             div().child("Saving on GitHub…")
         } else if let Some(e) = &draft.error {
@@ -503,7 +547,7 @@ impl AppView {
             )
         } else {
             let born = &draft.born;
-            self.render_markdown_with(&markdown::parse(&draft.text), |i| {
+            self.render_markdown_with(&markdown::parse(&draft.text), t.colors.muted, |i| {
                 born.get(i)
                     .map_or(1., |b| eased(*b, motion::dur::CONTENT, now))
             })
@@ -601,6 +645,11 @@ impl AppView {
             (None, None) => div()
                 .text_color(rgb(t.colors.faint))
                 .child("Loading the description…"),
+        };
+        let steps = match &self.prepare {
+            Prepare::Ready(p, session) if p == pr => Some(session.as_ref()),
+            _ if self.s.pr.as_ref().is_some_and(|d| &d.pr == pr) => Some(&self.s),
+            _ => None,
         };
         div()
             .size_full()
@@ -754,11 +803,17 @@ impl AppView {
                             }),
                     )
                     .child(div().h(px(1.)).bg(rgba(t.colors.hairline_strong)))
-                    .children(self.render_summary(pr))
+                    .children(self.render_checks_card(pr))
+                    .children(self.render_summary(pr, steps))
                     .child(match self.render_draft(pr) {
                         Some(draft) => draft,
                         None => body,
-                    }),
+                    })
+                    .children(
+                        steps
+                            .filter(|session| session.planned_by_agent)
+                            .map(|session| self.render_step_overview(session)),
+                    ),
             )
             .child(
                 div()
@@ -808,17 +863,11 @@ impl AppView {
                             // Only a plan on its way, or one that failed, is
                             // worth a word here (T-115, T-119).
                             Prepare::Ready(p, session) if p == pr => bar
-                                .when(
-                                    self.planning
-                                        .as_ref()
-                                        .is_some_and(|(k, _)| *k == session.key),
-                                    |bar| {
-                                        bar.child(
-                                            caption(t.colors.muted)
-                                                .child(self.plan_status(session)),
-                                        )
-                                    },
-                                )
+                                .when(self.planning_since(session).is_some(), |bar| {
+                                    bar.child(
+                                        caption(t.colors.muted).child(self.plan_indicator(session)),
+                                    )
+                                })
                                 .when(
                                     self.plan_error.is_some() && !session.planned_by_agent,
                                     |bar| {
@@ -917,5 +966,133 @@ impl AppView {
                 .text_color(rgb(self.theme.colors.ink))
                 .child(h.text.clone()),
         )
+    }
+
+    fn render_checks_card(&self, pr: &PrRef) -> Option<gpui::Div> {
+        let (_, result) = self.checks.as_ref().filter(|(loaded, _)| loaded == pr)?;
+        let body = match result {
+            Err(err) => div()
+                .text_color(rgb(self.theme.colors.deletion))
+                .child(format!("Could not load the checks: {err}")),
+            Ok(runs) if runs.is_empty() => return None,
+            Ok(runs) => self.render_checks(runs),
+        };
+        Some(self.card().p(px(20.)).gap(px(14.)).flex_none().child(body))
+    }
+
+    /// The CI card's content (v1-16): summary, bar, then each run with
+    /// failures first.
+    fn render_checks(&self, runs: &[git::CheckRun]) -> gpui::Div {
+        let t = &self.theme;
+        let sum = git::ChecksSummary::of(runs);
+        let (icon, color, headline) = if sum.failed > 0 {
+            (
+                Icon::X,
+                t.colors.deletion,
+                format!("{} failing", sum.failed),
+            )
+        } else if sum.pending > 0 {
+            (
+                Icon::RefreshCw,
+                t.colors.note_fg,
+                format!("{} running", sum.pending),
+            )
+        } else {
+            (
+                Icon::Check,
+                t.colors.success,
+                "All checks passed".to_string(),
+            )
+        };
+        let count = |n: u64, what: &str, c: u32| {
+            (n > 0).then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(div().size(px(7.)).rounded_full().bg(rgb(c)))
+                    .child(format!("{n} {what}"))
+            })
+        };
+        let n = runs.len().max(1) as f32;
+        let segment =
+            |k: u64, c: u32| (k > 0).then(|| div().h_full().w(relative(k as f32 / n)).bg(rgb(c)));
+        let mut ordered: Vec<&git::CheckRun> = runs.iter().collect();
+        ordered.sort_by_key(|r| match r.status {
+            git::CheckStatus::Failed => 0,
+            git::CheckStatus::Pending => 1,
+            git::CheckStatus::Passed => 2,
+            git::CheckStatus::Skipped => 3,
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .size(px(34.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(components::with_alpha(color, 0x2e)))
+                            .child(components::icon(icon, 18., color)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(crate::components::fs(17.)).child(headline))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(12.))
+                                    .text_size(crate::components::fs(14.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .children(count(sum.failed, "failed", t.colors.deletion))
+                                    .children(count(sum.pending, "running", t.colors.note_fg))
+                                    .children(count(sum.passed, "passed", t.colors.success))
+                                    .children(count(sum.skipped, "skipped", t.colors.faint)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .rounded(px(crate::settings::pill()))
+                    .overflow_hidden()
+                    .flex()
+                    .gap(px(3.))
+                    .children(segment(sum.failed, t.colors.deletion))
+                    .children(segment(sum.pending, t.colors.note_fg))
+                    .children(segment(sum.passed, t.colors.success))
+                    .children(segment(sum.skipped, t.colors.faint)),
+            )
+            .children(ordered.into_iter().map(|r| {
+                let (icon, c) = match r.status {
+                    git::CheckStatus::Failed => (Icon::X, t.colors.deletion),
+                    git::CheckStatus::Pending => (Icon::RefreshCw, t.colors.note_fg),
+                    git::CheckStatus::Passed => (Icon::Check, t.colors.success),
+                    git::CheckStatus::Skipped => (Icon::ChevronRight, t.colors.faint),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(crate::components::fs(15.))
+                    .child(components::icon(icon, 15., c))
+                    .child(div().child(r.name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(rgb(t.colors.faint))
+                            .child(r.source.clone()),
+                    )
+            }))
     }
 }

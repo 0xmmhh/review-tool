@@ -143,61 +143,10 @@ impl AppView {
 
     /// Workspace sidebar (v1-03): back row, PR meta, title, description card,
     /// tabs, step count, the step list and the "From" footer.
-    pub(super) fn render_sidebar(
-        &self,
-        tab: Tab,
-        step: usize,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    pub(super) fn render_sidebar(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let now = Instant::now();
         let prog = self.progress();
-        let sliding = self.fx.tab_change.is_some();
-        let well = shell::theme::mix(
-            t.colors.panel >> 8,
-            0x000000,
-            if t.appearance == shell::theme::Appearance::Dark {
-                0.3
-            } else {
-                0.06
-            },
-        );
-        let tabs = [Tab::Changes, Tab::Conversation, Tab::Verdict].map(|x| {
-            let active = x == tab;
-            let spot = &self.tab_spots[tab_index(x)];
-            // Sized by content (a long "Conversation 12" squeezed its
-            // neighbours when all three were a third wide).
-            div()
-                .flex_auto()
-                .flex()
-                .gap(px(6.))
-                .justify_center()
-                .items_center()
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(crate::settings::rr(8.)))
-                .border_1()
-                .border_color(rgba(0))
-                .whitespace_nowrap()
-                .text_size(crate::components::fs(14.))
-                .text_color(rgb(if active { t.colors.ink } else { t.colors.muted }))
-                .when(active && !sliding, |d| {
-                    d.bg(rgb(t.colors.surface))
-                        .border_color(rgba(t.colors.hairline_strong))
-                })
-                .relative()
-                .child(crate::transitions::probe(spot))
-                .child(x.label())
-                // Clickable like the key (tab, c, v) that does the same.
-                .id(("tab", tab_index(x)))
-                .cursor_pointer()
-                .when(!active, |d| d.hover(|d| d.text_color(rgb(t.colors.ink))))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_tab(x);
-                    cx.notify();
-                }))
-        });
-        let tabs: Vec<_> = tabs.into_iter().collect();
         let steps = self
             .s
             .steps
@@ -208,7 +157,7 @@ impl AppView {
                 let (done, total) = self.step_done(i);
                 let complete = done == total && total > 0;
                 let file = step_files(&self.s, i);
-                let notes = self.step_notes(i);
+                let marks = self.step_marks(i);
                 // M7: the highlight cross-fades from the old step to the new one.
                 let hl = match self.fx.step_change {
                     Some((prev, start)) => {
@@ -291,10 +240,26 @@ impl AppView {
                             .min_w_0()
                             .gap(px(2.))
                             .child(
+                                div().flex().items_center().gap(px(8.)).child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(crate::components::fs(16.))
+                                        .child(step_title(&st.title)),
+                                ),
+                            )
+                            // "2 of 5 reviewed" and the step's marks share a
+                            // line: a dot and a count per kind, the words in
+                            // the tooltip, so comments still fit beside notes.
+                            .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
+                                    .text_size(crate::components::fs(13.))
                                     .child(
                                         div()
                                             .flex_1()
@@ -302,28 +267,47 @@ impl AppView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(crate::components::fs(16.))
-                                            .child(step_title(&st.title)),
+                                            .text_color(rgb(t.colors.muted))
+                                            .child(step_subtitle(&st.title, &file, done, total)),
                                     )
-                                    // ◇ N: the agent's notes in this step (C.1 item 7).
-                                    .when(notes > 0, |d| {
+                                    .when(!marks.is_empty(), |d| {
+                                        let words = marks
+                                            .iter()
+                                            .map(|m| m.words.as_str())
+                                            .collect::<Vec<_>>()
+                                            .join(" · ");
                                         d.child(
                                             div()
+                                                .id(("step-marks", i))
+                                                .tooltip(components::tooltip(t, &words, None))
                                                 .flex_none()
-                                                .text_size(crate::components::fs(14.))
-                                                .text_color(rgb(t.colors.note_fg))
-                                                .child(format!(
-                                                    "{notes} note{}",
-                                                    if notes == 1 { "" } else { "s" }
-                                                )),
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .children(marks.iter().map(|m| {
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(3.))
+                                                        .text_color(rgb(m.color))
+                                                        .child(if m.comment {
+                                                            components::icon(
+                                                                Icon::MessageSquare,
+                                                                12.,
+                                                                m.color,
+                                                            )
+                                                            .into_any_element()
+                                                        } else {
+                                                            div()
+                                                                .size(px(7.))
+                                                                .rounded_full()
+                                                                .bg(rgb(m.color))
+                                                                .into_any_element()
+                                                        })
+                                                        .child(m.count.to_string())
+                                                })),
                                         )
                                     }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(crate::components::fs(13.))
-                                    .text_color(rgb(t.colors.muted))
-                                    .child(step_subtitle(&st.title, &file, done, total)),
                             )
                             .child(div().mt(px(6.)).child(components::progress_bar(t, frac))),
                     )
@@ -394,24 +378,6 @@ impl AppView {
                             d
                         }
                     }))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(self.ws_block(3, now).1))
-                            .opacity(self.ws_block(3, now).0)
-                            .flex()
-                            .gap(px(4.))
-                            .p(px(4.))
-                            .rounded(px(crate::settings::rr(10.)))
-                            .border_1()
-                            .border_color(rgba(t.colors.hairline))
-                            // A well darker than the sidebar, with the active
-                            // tab raised in it.
-                            .bg(rgb(well))
-                            .child(crate::transitions::probe(&self.tabs_spot))
-                            .children(self.tab_slider(tab, now))
-                            .children(tabs),
-                    )
                     .child(
                         div()
                             .relative()
@@ -656,32 +622,20 @@ impl AppView {
                 )
                 .child(
                     div()
+                        .id("sidebar-summary-body")
                         .line_height(crate::components::fs(21.))
-                        .when(!self.summary_open, |d| d.line_clamp(4).text_ellipsis())
-                        .child(self.s.summary.clone()),
-                )
-                // About four sidebar lines (the narrowest sidebar fits ~100 characters): past that, the rest is behind
-                // a click or `gs` (T-124).
-                .when(self.s.summary.chars().count() > 100, |d| {
-                    d.child(
-                        div()
-                            .id("summary-toggle")
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .cursor_pointer()
-                            .text_size(crate::components::fs(13.))
-                            .text_color(rgb(t.colors.muted))
-                            .hover(|d| d.text_color(rgb(t.colors.ink)))
-                            .child(if self.summary_open {
-                                "Show less"
-                            } else {
-                                "Show the whole summary"
-                            })
-                            .child(self.keycap(&self.kl(KeyAction::ToggleSummary)))
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleSummaryAct), cx)),
-                    )
-                }),
+                        .max_h(px(if self.summary_open {
+                            (self.win_h * 0.22).min(176.)
+                        } else {
+                            (self.win_h * 0.12).min(84.)
+                        }))
+                        .when(self.summary_open, |d| d.overflow_y_scroll())
+                        .when(!self.summary_open, |d| d.overflow_hidden())
+                        .child(self.render_markdown(&markdown::parse(&self.s.summary)))
+                        .when(self.summary_open, |d| {
+                            d.children(self.render_note_overview(&self.s))
+                        }),
+                ),
         )
     }
 
@@ -701,15 +655,11 @@ impl AppView {
                 .text_ellipsis()
                 .child(text)
         };
-        let card = |summary: gpui::Div| {
-            // A plain Div around the clickable card: the intro is a list of Divs.
+        // `read` adds "Read the description": not under the AI summary,
+        // which stands on its own (`d` still opens the description).
+        let card = |summary: gpui::Div, read: bool| {
             div().child(
                 div()
-                    // The whole card is the button behind `d` (T-156).
-                    .id("read-description")
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgba(t.colors.glass_hover)))
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(ReadDescriptionAct), cx))
                     .rounded(px(crate::settings::rr(10.)))
                     .bg(rgba(t.colors.glass_subtle))
                     .border_1()
@@ -721,28 +671,39 @@ impl AppView {
                     .gap(px(4.))
                     .text_size(crate::components::fs(15.))
                     .child(summary.text_color(rgb(t.colors.muted)))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_color(rgb(t.colors.brand))
-                                    .child("Read the description"),
-                            )
-                            // A key that reads as a button: brand outline and tint,
-                            // visible on every theme's card colour.
-                            .child(
-                                components::keycap(
-                                    &self.theme,
-                                    self.kl(KeyAction::ReadDescription),
+                    .when(read, |d| {
+                        d.child(
+                            div()
+                                .id("read-description")
+                                .cursor_pointer()
+                                .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+                                .on_click(|_, w, cx| {
+                                    w.dispatch_action(Box::new(ReadDescriptionAct), cx)
+                                })
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_color(rgb(t.colors.brand))
+                                        .child("Read the description"),
                                 )
-                                .border_color(rgba(components::with_alpha(t.colors.brand, 0xb0)))
-                                .bg(rgba(components::with_alpha(t.colors.brand, 0x26)))
-                                .text_color(rgb(t.colors.brand)),
-                            ),
-                    ),
+                                // A key that reads as a button: brand outline and tint,
+                                // visible on every theme's card colour.
+                                .child(
+                                    components::keycap(
+                                        &self.theme,
+                                        self.kl(KeyAction::ReadDescription),
+                                    )
+                                    .border_color(rgba(components::with_alpha(
+                                        t.colors.brand,
+                                        0xb0,
+                                    )))
+                                    .bg(rgba(components::with_alpha(t.colors.brand, 0x26)))
+                                    .text_color(rgb(t.colors.brand)),
+                                ),
+                        )
+                    }),
             )
         };
         let meta = div()
@@ -767,19 +728,23 @@ impl AppView {
                         }
                     }),
                     title(queue::plain_title(&d.title)),
-                    card(if let Some(summary) = self.sidebar_summary() {
-                        summary
-                    } else if excerpt.is_empty() {
-                        div()
-                            .text_color(rgb(t.colors.faint))
-                            .child("No description provided.")
-                    } else {
-                        div()
-                            .line_height(crate::components::fs(21.))
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .child(excerpt)
-                    }),
+                    match self.sidebar_summary() {
+                        Some(summary) => card(summary, false),
+                        None if excerpt.is_empty() => card(
+                            div()
+                                .text_color(rgb(t.colors.faint))
+                                .child("No description provided."),
+                            true,
+                        ),
+                        None => card(
+                            div()
+                                .line_height(crate::components::fs(21.))
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .child(excerpt),
+                            true,
+                        ),
+                    },
                 ]
             }
             None => [
@@ -790,35 +755,18 @@ impl AppView {
                 )
                 .child(pill(t, "Local", t.colors.success)),
                 title(self.s.branch.clone()),
-                card(self.sidebar_summary().unwrap_or_else(|| {
-                    div().child(format!(
-                        "{}, {}",
-                        home_relative(&self.s.repo),
-                        self.s.target
-                    ))
-                })),
+                match self.sidebar_summary() {
+                    Some(summary) => card(summary, false),
+                    None => card(
+                        div().child(format!(
+                            "{}, {}",
+                            home_relative(&self.s.repo),
+                            self.s.target
+                        )),
+                        true,
+                    ),
+                },
             ],
         }
-    }
-
-    /// M12: the tab highlight sliding from the old tab to the new one.
-    pub(super) fn tab_slider(&self, tab: Tab, now: Instant) -> Option<gpui::Div> {
-        let (prev, start) = self.fx.tab_change?;
-        let from = self.tab_spots[tab_index(prev)].get()?;
-        let to = self.tab_spots[tab_index(tab)].get()?;
-        let strip = self.tabs_spot.get()?;
-        let b = crate::transitions::lerp_bounds(from, to, eased(start, motion::dur::CONTENT, now));
-        Some(
-            div()
-                .absolute()
-                .left(b.origin.x - strip.origin.x)
-                .top(b.origin.y - strip.origin.y)
-                .w(b.size.width)
-                .h(b.size.height)
-                .rounded(px(crate::settings::rr(8.)))
-                .border_1()
-                .border_color(rgba(self.theme.colors.hairline_strong))
-                .bg(rgb(self.theme.colors.surface)),
-        )
     }
 }

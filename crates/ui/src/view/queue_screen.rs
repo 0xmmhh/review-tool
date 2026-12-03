@@ -231,6 +231,11 @@ impl AppView {
                         ))
                     }),
             );
+        let pick_local = cx.listener(|this, _, _, cx| this.pick_local_repository(cx));
+        let open_pr_link = cx.listener(|this, _, _, cx| {
+            this.drop_filter();
+            this.dispatch(KeyAction::Filter, cx);
+        });
         let rows = self.queue.rows().into_iter().map(|row| match &row {
             QueueRow::Section { section, count } => div()
                 .flex()
@@ -353,6 +358,37 @@ impl AppView {
                     .flex_col()
                     .pb(px(96.))
                     .child(header)
+                    .child(
+                        div()
+                            .mt(px(12.))
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(
+                                components::button(
+                                    t,
+                                    "open-local-repository",
+                                    ButtonKind::Secondary,
+                                    None,
+                                    "Open local repository…",
+                                    None,
+                                )
+                                .on_click(pick_local),
+                            )
+                            .when(self.github, |d| {
+                                d.child(
+                                    components::button(
+                                        t,
+                                        "open-pr-link",
+                                        ButtonKind::Secondary,
+                                        None,
+                                        "Open PR from link…",
+                                        None,
+                                    )
+                                    .on_click(open_pr_link),
+                                )
+                            }),
+                    )
                     .when(
                         self.composing == Some(Field::Filter) || !self.queue.filter.is_empty(),
                         |d| {

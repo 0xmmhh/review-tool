@@ -689,22 +689,30 @@ impl<R: Runner> GithubRest<R> {
     }
 
     /// Submit the pending review: verdict (+ own-PR rule) with all held comments
-    /// as one GitHub review. Empty body + no comments is rejected client-side.
+    /// as one GitHub review. Only an approval can have no text or comments.
     pub fn submit_review(
         &self,
         pr: &PrRef,
+        reviewed_head: &str,
         is_own_pr: bool,
         verdict: Verdict,
         body: &str,
         comments: &[ReviewComment],
     ) -> Result<SubmittedReview, GitError> {
-        if body.trim().is_empty() && comments.is_empty() {
+        let (effective, notice) = resolve_verdict(is_own_pr, verdict);
+        if effective != EffectiveVerdict::Approve && body.trim().is_empty() && comments.is_empty() {
             return Err(GitError::Rejected(
                 "nothing to submit: empty verdict text and no comments".to_string(),
             ));
         }
-        let (effective, notice) = resolve_verdict(is_own_pr, verdict);
+        if self.head_sha(pr)? != reviewed_head {
+            return Err(GitError::Rejected(
+                "The PR has new commits. Refresh and review the latest changes before submitting."
+                    .into(),
+            ));
+        }
         let payload = serde_json::json!({
+            "commit_id": reviewed_head,
             "body": body,
             "event": effective.event(),
             "comments": comments.iter().map(|c| serde_json::json!({
@@ -1160,12 +1168,59 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_review_before_network() {
-        let gh = GithubRest::new(FakeRunner::new());
+    fn submits_approval_without_a_message_or_comments() {
+        struct ReviewRunner;
+        impl Runner for ReviewRunner {
+            fn run(
+                &self,
+                _: &str,
+                args: &[&str],
+                _: Option<&Path>,
+                stdin: Option<&[u8]>,
+            ) -> Result<String, GitError> {
+                if args.ends_with(&["--jq", ".head.sha"]) {
+                    return Ok("a".into());
+                }
+                let payload: serde_json::Value = serde_json::from_slice(stdin.unwrap()).unwrap();
+                assert_eq!(payload["commit_id"], "a");
+                assert_eq!(payload["event"], "APPROVE");
+                Ok("{}".into())
+            }
+        }
+        let gh = GithubRest::new(ReviewRunner);
+        let sent = gh
+            .submit_review(&pr(), "a", false, Verdict::Approve, "", &[])
+            .unwrap();
+        assert_eq!(sent.event, "APPROVE");
+    }
+
+    #[test]
+    fn rejects_stale_review_without_posting() {
+        let gh = GithubRest::new(FakeRunner::new().with(
+            "gh",
+            &["api", "repos/octo/hunk/pulls/1013", "--jq", ".head.sha"],
+            "b",
+        ));
         let err = gh
-            .submit_review(&pr(), false, Verdict::Comment, "  ", &[])
+            .submit_review(&pr(), "a", false, Verdict::Approve, "", &[])
             .unwrap_err();
         assert!(matches!(err, GitError::Rejected(_)));
+        assert_eq!(gh.runner.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn rejects_empty_review_before_network() {
+        let gh = GithubRest::new(FakeRunner::new());
+        for (own_pr, verdict) in [
+            (false, Verdict::Comment),
+            (false, Verdict::RequestChanges),
+            (true, Verdict::Approve),
+        ] {
+            let err = gh
+                .submit_review(&pr(), "a", own_pr, verdict, "  ", &[])
+                .unwrap_err();
+            assert!(matches!(err, GitError::Rejected(_)));
+        }
         assert!(gh.runner.calls.borrow().is_empty());
     }
 

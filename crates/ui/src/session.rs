@@ -32,16 +32,15 @@ pub struct Session {
     pub repo: PathBuf,
     pub repo_name: String,
     pub branch: String,
-    /// Human description of what is being diffed (`main...HEAD`, `uncommitted`).
+    /// Human description of what is being diffed.
     pub target: String,
     pub hunks: Vec<Hunk>,
     pub steps: Vec<StepInfo>,
-    pub store: Option<store::Store>,
+    pub store: Option<Rc<store::Store>>,
     pub key: String,
     /// The GitHub PR under review (`None` for local and demo reviews).
     pub pr: Option<git::PrDetail>,
-    /// The revision of the diff's old side (merge base, or `HEAD` for
-    /// uncommitted changes); `None` when there is no repository (demo).
+    /// The revision of the diff's old side; `None` without a repository (demo).
     pub base: Option<String>,
     files: RefCell<HashMap<String, Rc<Vec<String>>>>,
     parsed: RefCell<HashMap<String, Option<Rc<ParsedFile>>>>,
@@ -108,42 +107,40 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 impl Session {
-    /// Diff `base...HEAD`; with no base, try main/master, else uncommitted changes.
+    /// With an explicit base, diff committed changes. Otherwise compare the
+    /// working tree against the branch's merge base with main/master, or HEAD.
     pub fn load(repo: &Path, base: Option<&str>) -> Result<Self, String> {
         let repo = repo
             .canonicalize()
             .map(shell::platform::simplify)
             .map_err(|e| format!("{}: {e}", repo.display()))?;
-        git(&repo, &["rev-parse", "--git-dir"])
-            .map_err(|_| format!("{} is not a git repository", repo.display()))?;
+        let root = git(&repo, &["rev-parse", "--show-toplevel"])
+            .map_err(|err| format!("{}: {err}", repo.display()))?;
+        let repo = PathBuf::from(root.trim_end_matches(['\r', '\n']));
         let branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])
             .unwrap_or_default()
             .trim()
             .to_string();
-        let (target, raw) = match base {
-            Some(b) => (
-                format!("{b}...HEAD"),
-                git(&repo, &["diff", "--no-color", &format!("{b}...HEAD")])?,
-            ),
-            None => {
-                let mut found = None;
-                for b in ["main", "master"] {
-                    if branch != b && git(&repo, &["rev-parse", "--verify", "-q", b]).is_ok() {
-                        let d = git(&repo, &["diff", "--no-color", &format!("{b}...HEAD")])?;
-                        if !d.trim().is_empty() {
-                            found = Some((format!("{b}...HEAD"), d));
-                            break;
-                        }
-                    }
-                }
-                match found {
-                    Some(f) => f,
-                    None => (
-                        "uncommitted".into(),
-                        git(&repo, &["diff", "--no-color", "HEAD"])?,
-                    ),
-                }
-            }
+        let (target, scope, base, raw) = if let Some(b) = base {
+            let range = format!("{b}...HEAD");
+            let raw = git(&repo, &["diff", "--no-color", &range, "--"])?;
+            let base = git(&repo, &["merge-base", b, "HEAD"])?;
+            (range.clone(), range, base, raw)
+        } else {
+            let branch_base = ["main", "master"]
+                .into_iter()
+                .filter(|_| !matches!(branch.as_str(), "main" | "master"))
+                .find_map(|b| {
+                    git(&repo, &["merge-base", b, "HEAD"])
+                        .ok()
+                        .map(|rev| (b, rev))
+                });
+            let (target, scope, base) = match branch_base {
+                Some((b, rev)) => (format!("{b} → working tree"), format!("{b}...HEAD"), rev),
+                None => ("uncommitted".into(), "uncommitted".into(), "HEAD".into()),
+            };
+            let raw = git(&repo, &["diff", "--no-color", base.trim(), "--"])?;
+            (target, scope, base, raw)
         };
         let repo_name = repo
             .file_name()
@@ -154,14 +151,9 @@ impl Session {
             .map(|s| PathBuf::from(s.trim()))
             .ok();
         let store = git_dir.and_then(|d| store::Store::open(d.join("review.sqlite")).ok());
-        let key = store::pr_key("local", &repo_name, 0) + &format!("@{target}");
-        let base = match target.split_once("...") {
-            Some((b, _)) => git(&repo, &["merge-base", b, "HEAD"]).ok(),
-            None => Some("HEAD".into()),
-        }
-        .map(|b| b.trim().to_string());
+        let key = store::pr_key("local", &repo_name, 0) + &format!("@{scope}");
         Ok(Self {
-            base,
+            base: Some(base.trim().into()),
             ..Self::from_hunks(repo, repo_name, branch, target, hunks, store, key)
         })
     }
@@ -246,7 +238,7 @@ impl Session {
             branch,
             target,
             hunks,
-            store,
+            store: store.map(Rc::new),
             key,
             pr: None,
             base: None,
@@ -355,10 +347,9 @@ impl Session {
             .steps
             .iter()
             .flat_map(|st| &st.hunks)
-            .filter(|h| h.collapsed)
             .filter_map(|h| {
                 let i = *index.get(h.id.as_str())?;
-                Some((i, h.category.clone().unwrap_or_else(|| "Low risk".into())))
+                Some((i, h.category.clone()?))
             })
             .collect();
         self.notes = plan.notes.clone();
@@ -373,20 +364,26 @@ impl Session {
     }
 
     /// Where an agent note sits: the hunk index and the line index in it.
-    /// The number is a file line on the note's side; agents that counted
-    /// lines inside the hunk instead are taken at their word (1-based).
+    /// Match the exact file line on the note's side.
     pub fn note_pos(&self, n: &agent::Note) -> Option<(usize, usize)> {
         let i = self.hunks.iter().position(|h| h.id.0 == n.hunk_id)?;
         let lines = &self.hunks[i].lines;
-        let side = if n.line.side == "old" { "old" } else { "new" };
-        let exact = lines
+        let line = lines
             .iter()
-            .position(|l| draft_anchor(l) == Some((side, n.line.number)));
-        let k = exact.or_else(|| {
-            let k = (n.line.number as usize).checked_sub(1)?;
-            (k < lines.len()).then_some(k)
-        })?;
-        Some((i, k))
+            .position(|l| draft_anchor(l) == Some((n.line.side.as_str(), n.line.number)))?;
+        Some((i, line))
+    }
+
+    /// Hide or show note `i`; saved with the cached plan, so it stays so.
+    pub fn set_note_hidden(&mut self, i: usize, hidden: bool) {
+        match self.notes.get_mut(i) {
+            Some(n) if n.hidden != hidden => n.hidden = hidden,
+            _ => return,
+        }
+        if let Some(mut plan) = self.cached_plan() {
+            plan.notes = self.notes.clone();
+            self.cache_plan(&plan);
+        }
     }
 
     /// Drop note `i` for good (it is removed from the cached plan too).
@@ -613,16 +610,6 @@ impl Session {
         c
     }
 
-    /// The function or type hunk `i` sits in, as its signature without the
-    /// opening brace (`None` at the top level, in data files or deleted files).
-    pub fn scope_label(&self, i: usize) -> Option<String> {
-        let h = &self.hunks[i];
-        let file = self.parsed(&h.path)?;
-        let scope = diff::scope::enclosing_scope(&file, h.new.start)?;
-        let sig = scope.signature.trim().trim_end_matches('{').trim();
-        (!sig.is_empty()).then(|| sig.to_string())
-    }
-
     /// The nearest other hunks of hunk `i`'s file.
     pub fn neighbors(&self, i: usize) -> Neighbors {
         self.neighbors[i]
@@ -814,6 +801,7 @@ mod tests {
             "use std::fmt;\n\nimpl Foo {\n    fn bar() {\n        let x = 2;\n    }\n}\n",
         )
         .unwrap();
+        sh(d.path(), &["add", "a.rs"]);
         std::fs::write(d.path().join("b.rs"), "fn b() { 1 }\n").unwrap();
         let s = Session::load(d.path(), None).unwrap();
         assert_eq!(s.target, "uncommitted");
@@ -829,9 +817,41 @@ mod tests {
         std::fs::write(d.path().join("b.rs"), "fn b() { 2 }\n").unwrap();
         sh(d.path(), &["commit", "-qam", "change"]);
         let s = Session::load(d.path(), None).unwrap();
-        assert_eq!(s.target, "main...HEAD");
+        assert_eq!(s.target, "main → working tree");
         assert_eq!(s.branch, "feat");
         assert_eq!(s.hunks.len(), 1);
+    }
+
+    #[test]
+    fn branch_steps_include_committed_staged_and_unstaged_changes() {
+        let d = repo();
+        sh(d.path(), &["checkout", "-qb", "feat"]);
+        std::fs::write(d.path().join("committed.rs"), "fn committed() {}\n").unwrap();
+        sh(d.path(), &["add", "committed.rs"]);
+        sh(d.path(), &["commit", "-qm", "add committed file"]);
+
+        std::fs::write(d.path().join("a.rs"), "fn staged() {}\n").unwrap();
+        sh(d.path(), &["add", "a.rs"]);
+        std::fs::write(d.path().join("b.rs"), "fn unstaged() {}\n").unwrap();
+
+        let planned = |session: Session| {
+            session
+                .steps
+                .iter()
+                .flat_map(|step| &step.hunks)
+                .flat_map(|&i| &session.hunks[i].lines)
+                .filter(|line| line.kind == LineKind::Add)
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            planned(Session::load(d.path(), None).unwrap()),
+            ["fn staged() {}", "fn unstaged() {}", "fn committed() {}"],
+        );
+        assert_eq!(
+            planned(Session::load(d.path(), Some("main")).unwrap()),
+            ["fn committed() {}"],
+        );
     }
 
     #[test]
@@ -937,6 +957,48 @@ mod tests {
     }
 
     #[test]
+    fn shifted_draft_can_be_reattached_without_losing_text() {
+        let repo = repo();
+        let path = repo.path().join("b.rs");
+        std::fs::write(&path, "fn b() { 9 }\n").unwrap();
+        let session = Session::load(repo.path(), None).unwrap();
+        let line = session.hunks[0]
+            .lines
+            .iter()
+            .find(|l| l.kind == LineKind::Add)
+            .unwrap();
+        session
+            .add_draft(0, line, "Keep this exact comment")
+            .unwrap();
+        drop(session);
+
+        std::fs::write(&path, "\nfn b() { 9 }\n").unwrap();
+        let session = Session::load(repo.path(), None).unwrap();
+        let old = session.drafts().pop().unwrap();
+        assert_eq!(session.draft_pos(&old), None);
+        let line = session.hunks[0]
+            .lines
+            .iter()
+            .find(|l| l.new_no == Some(2))
+            .unwrap();
+        session.add_draft(0, line, &old.text).unwrap();
+        session
+            .store
+            .as_ref()
+            .unwrap()
+            .delete_draft(&session.key, old.id.unwrap())
+            .unwrap();
+        drop(session);
+
+        let session = Session::load(repo.path(), None).unwrap();
+        let drafts = session.drafts();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].text, "Keep this exact comment");
+        let (hunk, line) = session.draft_pos(&drafts[0]).unwrap();
+        assert_eq!(session.hunks[hunk].lines[line].new_no, Some(2));
+    }
+
+    #[test]
     fn import_only_hunk_is_plumbing() {
         let d = repo();
         std::fs::write(d.path().join("a.rs"), "use std::fmt;\nuse std::io;\n\nimpl Foo {\n    fn bar() {\n        let x = 1;\n    }\n}\n").unwrap();
@@ -945,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_anchor_to_file_lines_or_to_positions_in_the_hunk() {
+    fn notes_only_anchor_to_exact_file_lines_and_sides() {
         let s = Session::demo();
         let h = &s.hunks[0];
         let k = h
@@ -960,13 +1022,15 @@ mod tests {
                 number,
             },
             tag: "Risk".into(),
+            title: String::new(),
             text: "t".into(),
+            hidden: false,
         };
         // The added line's real new-side number.
         let no = h.lines[k].new_no.unwrap();
         assert_eq!(s.note_pos(&note("new", no)), Some((0, k)));
-        // A number past the file's lines is a 1-based position in the hunk.
-        assert_eq!(s.note_pos(&note("new", 2)).map(|p| p.0), Some(0));
+        assert_ne!(s.note_pos(&note("old", no)), Some((0, k)));
+        assert_eq!(s.note_pos(&note("new", 0)), None);
         assert_eq!(s.note_pos(&note("new", 99_999)), None);
     }
 

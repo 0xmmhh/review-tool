@@ -22,10 +22,10 @@ A pull request page shows every file at once and leaves you to find the order, t
 
 1. **Queue.** Your pull requests, the ones waiting for your review, and the ones where you commented or were mentioned. It renders from a cache at once and refreshes in the background.
 2. **Description.** Read the PR text, then start the review.
-3. **Steps.** The agent groups the changes into ordered steps ("Step 3 of 7") with a short instruction and notes on specific changes (interesting, risk, question, nit). Without an agent you get one step per file.
-4. **Code.** Move with `j` / `k`, mark a change as reviewed with `l`, comment with `m`, ask the agent with `a`. Low-risk changes fold into one line.
+3. **Steps.** The agent groups related changes and suggests concrete checks. The expanded **AI summary** includes a compact list of risks, questions and observations with links to the diff. Without an agent you get one step per file.
+4. **Code.** Move with `j` / `k`, jump between files with `[f` / `]f`, mark a change as reviewed with `Shift+L`, comment with `m`, and ask the agent with `a`.
 5. **Conversation.** The PR conversation from GitHub, with replies.
-6. **Submit.** Coverage, CI checks and your comments in one place. Approve, request changes or comment, and the review goes to GitHub as one review. Or copy it as a prompt for a coding agent (`Y`).
+6. **Finish review.** Use `v` in Code to open the review form. Approve, request changes or comment to send one review to GitHub. CI checks are in Description. Local reviews do not submit anything.
 
 Approvals are saved per change and survive when the PR is updated, so the second round starts with what changed since your review.
 
@@ -41,8 +41,9 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `^D` / `^U` | half a page down / up |
 | `gg` / `G` | first / last line |
 | `]c` / `[c` | next / previous change |
+| `]f` / `[f` | next / previous file |
 | `⌘J` / `⌘K` | next / previous step |
-| `l` / `u` | mark a change as reviewed / undo |
+| `Shift+L` / `u` | mark a change as reviewed / undo |
 | `space` | fold or expand a change |
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
 | `m` | comment on the line (`⌘↵` adds it to the review) |
@@ -51,8 +52,9 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `]n` / `[n` | next / previous agent note (`⇧M` turns it into a comment, `x` hides it) |
 | `]t` / `[t` | next / previous comment thread |
 | `s` | unified or split |
-| `tab` | next tab (Code, Conversation, Submit) |
-| `d` | read the description |
+| `tab` | switch between the Code and Conversation folder tabs on GitHub PRs |
+| `d` | expand or collapse AI summary; open Description if there is no summary |
+| `v` | open Finish review for a GitHub PR |
 | `gd` | have the agent draft the description of your own PR |
 | `Y` | copy the review as a prompt for an AI agent |
 | `⌘B` | hide or show the sidebar |
@@ -84,7 +86,7 @@ open ~/Applications/Review.app
 
 Building needs Rust (stable) and the Xcode command line tools; full Xcode is not needed. On first start a checklist checks GitHub sign-in and the agent for you.
 
-Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (review the uncommitted and branch changes of a local repository, no GitHub needed).
+Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample data) or `-- /path/to/repo` (local steps, no GitHub submission). Local steps cover the net changes in tracked files: branch commits relative to `main` or `master`, plus staged and unstaged edits. Pass `-- /path/to/repo BASE` to review only committed changes against a specific base.
 
 
 ### Windows (in testing)
@@ -134,6 +136,8 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (parts are out of date) and
 ```
 
 Work is tracked in `tasks/` (one card per task, see [tasks/INDEX.md](tasks/INDEX.md)) and lands on `main` as one squashed commit per task, only when `check.sh` passes. [docs/HANDOFF.md](docs/HANDOFF.md) holds the current state and conventions.
+
+**UI and shortcuts:** When changing a button, label, or keyboard action, update its on-screen hint, the in-app `?` sheet ([keymap](crates/shell/src/keymap.rs)), and the relevant Keys/workflow entries in this README and [the public release README](release/README.public.md) in the same change. Put deferred UX work in [the handoff backlog](docs/HANDOFF.md#next-steps-after-the-desktop-tab-redesign), not in the current shortcut reference.
 
 ## License
 

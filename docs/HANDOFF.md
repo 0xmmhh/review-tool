@@ -4,6 +4,15 @@ Last updated: 2026-11-30 (after T-178). **Read this first in every new session.*
 
 > **Warning:** this file was emptied once by accident (commit T-144, 0 bytes) and restored from git on 2026-11-29. Edit it with targeted replacements; never redirect output into it (`> docs/HANDOFF.md`) or write it from a short buffer.
 
+## Next steps after the desktop tab redesign
+
+1. **Distribute without Rust.** Validate the existing binary installers on clean Windows and macOS systems. Check that installation, first launch, and upgrades work without Rust, that temporary files are cleaned up, and that drafts and settings survive upgrades. On Windows, build and test the planned signed, timestamped per-user setup wizard. Detect Git and `gh`, offer to install missing prerequisites, and keep `gh auth login` interactive. See [RELEASING.md](RELEASING.md).
+2. **Review Conversation separately.** Assess readability, thread navigation, and replies in the new folder-tab layout before changing the workflow.
+3. **Prototype multi-range AI questions.** Try sending one question about several non-contiguous diff selections, with links back to each range. Use Zed as a reference and verify that links land on the correct file and diff side.
+4. **Explore optional relative line numbers.** Use Zed as a reference. Keep absolute file line numbers for comments and links; relative numbering should affect display only.
+
+**State 2026-12-03 (T-181):** this checkout is `~/review-tool` (remote `0xmmhh/review-tool`, **public**). T-181 holds the work done here after T-178: "Finish review" opened with `v` from Code (CI moved to Description; T-179/T-180 from `~/Desktop/code-review-tool-spec/app` were never pushed and are not in this history), `Shift+L` marks reviewed, `]f`/`[f`, reviews pinned to the reviewed head, and the AI notes rework: a one-line-per-note list under the AI summary (`Note.title`, plan key `review-plan-v3`), dot counts on step rows, `x` hides one note (a mark left of the line number shows it again, saved in the plan), `N` hides all for the session, "Show more" on long notes, a jump to a note centres it. Line endings are LF, enforced by `.gitattributes`. Next: CI on Windows/Linux (Arch) as a gate, then a beta release (`docs/RELEASING.md`).
+
 ## 0. Start here: what to do next (2026-11-29)
 State: `main` is at T-177, `./scripts/check.sh` passes, `main` is in sync with `origin/main`. **The installed `~/Applications/Review.app` may be older than `main`: run `scripts/bundle.sh --install` before asking the user to test.** `website/` was deleted in T-156 (user's call).
 

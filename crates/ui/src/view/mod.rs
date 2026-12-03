@@ -183,15 +183,6 @@ fn shimmer(now: Instant) -> f32 {
     0.45 + 0.55 * wave
 }
 
-/// A sidebar tab's place in the strip.
-fn tab_index(tab: Tab) -> usize {
-    match tab {
-        Tab::Changes => 0,
-        Tab::Conversation => 1,
-        Tab::Verdict => 2,
-    }
-}
-
 /// Width of the collapsed sidebar (clears the traffic lights).
 const RAIL_W: f32 = 84.;
 
@@ -246,6 +237,8 @@ pub struct AppView {
     help_capture: bool,
     help_msg: Option<String>,
     help_scroll: ScrollHandle,
+    help_query: String,
+    help_searching: bool,
     keymap: Keymap,
     started: Instant,
     sidebar: bool,
@@ -284,8 +277,13 @@ pub struct AppView {
     last_overlay: bool,
     /// The agent summary shown whole, not in four lines (T-124).
     summary_open: bool,
-    tab_spots: [crate::transitions::Spot; 3],
-    tabs_spot: crate::transitions::Spot,
+    /// `⇧N`: the agent notes are hidden from the diff for now. Not saved;
+    /// Settings → AI notes turns them off for good.
+    notes_hidden: bool,
+    /// Notes shown whole ("Show more"), by index into `Session::notes`.
+    expanded_notes: HashSet<usize>,
+    /// Frames left to keep a jumped-to note in the middle of the diff.
+    center_note: u8,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
     pill_spot: crate::transitions::Spot,
@@ -343,8 +341,6 @@ pub struct AppView {
     posting: bool,
     /// Fetch the conversation again (set by keys, done where `cx` is at hand).
     conv_refresh: bool,
-    /// Fetch the CI checks again (on entering the Verdict tab).
-    checks_refresh: bool,
     /// The Ask panel (T-073): open, its conversation, its field, the agent
     /// (started on the first question, kept for follow-ups) and the
     /// running answer's cancel handle.
@@ -359,6 +355,7 @@ pub struct AppView {
     narrow: bool,
     /// The window's width (last frame).
     win_w: f32,
+    win_h: f32,
     /// Time spent on each review (session key), counted between keys and
     /// clicks less than [`IDLE`] apart (T-116).
     active: HashMap<String, Duration>,
@@ -605,7 +602,6 @@ gpui::actions!(ask_panel, [OpenAsk, SubmitAsk, StopAsk, SendReply]);
 gpui::actions!(
     sidebar,
     [
-        ToggleSummaryAct,
         RetryAct,
         ReadDescriptionAct,
         AskBackAct,
@@ -633,6 +629,10 @@ gpui::actions!(
         ReviewAgainBtn
     ]
 );
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct OpenAiNote(usize);
 
 /// Opacity of an approved, folded row that is not selected (T-130).
 const APPROVED_DIM: f32 = 0.6;
@@ -679,8 +679,6 @@ struct Fx {
     step_enter: Option<Instant>,
     /// M7: the previous step's cards fading out.
     step_exit: Option<(usize, Instant)>,
-    /// M6: when each hunk was approved (its header dot turns green).
-    approved_at: HashMap<HunkId, Instant>,
     /// M6: the step that just became complete ("all good" slides in).
     all_good: Option<(usize, Instant)>,
     /// M6: a sidebar step bar animating from this fraction.
@@ -693,9 +691,8 @@ struct Fx {
     composer_out: Option<Instant>,
     /// M11: the VISUAL LINE pill appearing.
     visual_in: Option<Instant>,
-    /// M12: the sidebar tab highlight leaving this tab; the Verdict's first
-    /// show (the donut and bars grow).
-    tab_change: Option<(Tab, Instant)>,
+    /// M12: the workspace tab content entering.
+    tab_change: Option<Instant>,
     /// The sidebar folding into the rail or opening again (T-124).
     side_slide: Option<Instant>,
     /// Settings, setup or the key sheet opening (T-127).
@@ -773,7 +770,6 @@ impl Fx {
         {
             self.step_exit = None;
         }
-        self.approved_at.retain(|_, s| live(*s, motion::dur::MICRO));
         let done = |f: &mut Option<Instant>, d: Duration| {
             if f.is_some_and(|s| !live(s, d)) {
                 *f = None;
@@ -786,7 +782,7 @@ impl Fx {
         done(&mut self.overlay_in, motion::dur::CONTENT);
         if self
             .tab_change
-            .is_some_and(|(_, s)| !live(s, motion::dur::CONTENT))
+            .is_some_and(|s| !live(s, motion::dur::CONTENT))
         {
             self.tab_change = None;
         }
@@ -845,7 +841,6 @@ impl Fx {
             || self.side_slide.is_some()
             || self.overlay_in.is_some()
             || self.ask_dock.is_some()
-            || !self.approved_at.is_empty()
             || !self.bar_from.is_empty()
             || self.all_good.is_some()
             || self.step_change.is_some()
@@ -881,6 +876,8 @@ impl AppView {
             help_capture: false,
             help_msg: None,
             help_scroll: ScrollHandle::new(),
+            help_query: String::new(),
+            help_searching: false,
             started: Instant::now(),
             sidebar: true,
             hunk_cur: 0,
@@ -901,9 +898,10 @@ impl AppView {
             last_side: None,
             side_overlay: false,
             last_overlay: false,
-            summary_open: false,
-            tab_spots: Default::default(),
-            tabs_spot: Default::default(),
+            summary_open: true,
+            notes_hidden: false,
+            expanded_notes: HashSet::new(),
+            center_note: 0,
             pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
             github: opts.github,
@@ -964,6 +962,7 @@ impl AppView {
             desc_draft: None,
             narrow: false,
             win_w: 1280.,
+            win_h: 800.,
             active: HashMap::new(),
             last_input: None,
             submitted: None,
@@ -982,7 +981,6 @@ impl AppView {
             ask_scroll: ScrollHandle::new(),
             desc_scroll: ScrollHandle::new(),
             seen_sig: None,
-            checks_refresh: false,
         };
         if me.github {
             // Cached queue first (instant), then the fresh one (DECISIONS: cache).
@@ -1071,8 +1069,8 @@ impl AppView {
         }));
         me.note_handler = Some(std::rc::Rc::new({
             let view = view.clone();
-            move |idx, comment, app: &mut gpui::App| {
-                let _ = view.update(app, |v, cx| v.note_action(idx, comment, cx));
+            move |idx, act, app: &mut gpui::App| {
+                let _ = view.update(app, |v, cx| v.note_action(idx, act, cx));
             }
         }));
         me.row_handler = Some(std::rc::Rc::new(move |a, app: &mut gpui::App| {

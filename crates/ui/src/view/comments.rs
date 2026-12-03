@@ -1,5 +1,44 @@
 use super::*;
 
+fn pr_from_queue_link(input: &str) -> Option<git::PrRef> {
+    let path = input.trim().strip_prefix("https://github.com/")?;
+    let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+    let mut parts = path.split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    if parts.next()? != "pull" {
+        return None;
+    }
+    let number = parts.next()?.parse().ok()?;
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if number == 0
+        || !valid(owner)
+        || !valid(repo)
+        || !matches!(parts.next(), None | Some("files" | "commits" | "checks"))
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    Some(git::PrRef::new(owner, repo, number))
+}
+
+#[test]
+fn queue_link_opens_the_pr_from_a_files_url() {
+    assert_eq!(
+        pr_from_queue_link(" https://github.com/octo/my-repo/pull/42/files?x=1#diff-example "),
+        Some(git::PrRef::new("octo", "my-repo", 42)),
+    );
+    assert!(pr_from_queue_link("https://github.com.example/octo/my-repo/pull/42").is_none());
+    assert!(pr_from_queue_link("https://github.com/octo/my-repo/issues/42").is_none());
+    assert!(pr_from_queue_link("#42").is_none());
+}
+
 impl AppView {
     /// Threads on lines in the Comments timeline: (item index, the id to
     /// reply to, "path:line").
@@ -203,7 +242,7 @@ impl AppView {
             let field = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
-                    .placeholder("Filter by title, repository, author or #number")
+                    .placeholder("Filter the queue or paste a GitHub PR link")
             });
             cx.subscribe(&field, |this, f, ev: &InputEvent, cx| match ev {
                 InputEvent::Change => {
@@ -211,10 +250,16 @@ impl AppView {
                     this.queue.set_filter(&v);
                     cx.notify();
                 }
-                // ↵ keeps the filter and gives j/k back to the list.
+                // Enter opens a PR link or returns focus to the filtered list.
                 InputEvent::PressEnter { .. } => {
                     this.composing = None;
                     this.focus_field = Some(None);
+                    if this.github
+                        && let Some(pr) = pr_from_queue_link(f.read(cx).value().as_ref())
+                    {
+                        this.drop_filter();
+                        this.open_target(Target::Pr(pr), cx);
+                    }
                     cx.notify();
                 }
                 _ => {}
@@ -285,13 +330,15 @@ impl AppView {
         let when = |e: &git::Entry| {
             div()
                 .text_size(crate::components::fs(13.))
-                .text_color(rgb(t.colors.faint))
+                .text_color(rgb(t.colors.muted))
                 .child(queue::relative_time(&e.created_at, now))
         };
         let body = |e: &git::Entry| {
-            div()
-                .min_w_0()
-                .child(self.render_markdown(&markdown::parse(&e.body)))
+            div().min_w_0().child(self.render_markdown_with(
+                &markdown::parse(&e.body),
+                t.colors.ink,
+                |_| 1.,
+            ))
         };
         // The left column: a 32 px marker over the timeline's thread.
         let marker = |inner: gpui::Div| {
@@ -324,14 +371,14 @@ impl AppView {
                 .bg(rgba(t.colors.glass_subtle))
                 .overflow_hidden()
         };
-        let bubble_head = || {
+        let bubble_head = |color| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .px(px(14.))
                 .py(px(7.))
-                .bg(rgba(t.colors.glass_hover))
+                .bg(rgba(components::with_alpha(color, 0x19)))
                 .border_b_1()
                 .border_color(rgba(t.colors.hairline))
                 .text_size(crate::components::fs(14.))
@@ -360,9 +407,9 @@ impl AppView {
             Item::Comment(e) => row().child(marker(self.user_avatar(&e.author, 28.))).child(
                 bubble()
                     .child(
-                        bubble_head()
+                        bubble_head(t.colors.brand)
                             .child(name(&e.author))
-                            .child(div().text_color(rgb(t.colors.faint)).child("commented"))
+                            .child(div().text_color(rgb(t.colors.muted)).child("commented"))
                             .child(div().flex_1())
                             .child(when(e)),
                     )
@@ -399,7 +446,12 @@ impl AppView {
                                 .child(when(e)),
                         )
                         .when(!e.body.trim().is_empty(), |d| {
-                            d.child(bubble().child(div().px(px(14.)).py(px(10.)).child(body(e))))
+                            d.child(
+                                bubble()
+                                    .border_l_2()
+                                    .border_color(rgba(components::with_alpha(color, 0x66)))
+                                    .child(div().px(px(14.)).py(px(10.)).child(body(e))),
+                            )
                         }),
                 )
             }
@@ -413,66 +465,75 @@ impl AppView {
                     Some(l) => format!("{}:{l}", queue::middle(path, 64)),
                     None => queue::middle(path, 64),
                 };
-                row()
-                    .child(marker(dot(Icon::MessageSquare, t.colors.brand)))
-                    .child(
-                        bubble()
-                            .when(selected, |d| {
-                                d.border_color(rgba(components::with_alpha(t.colors.brand, 0xcc)))
-                            })
-                            .child(
-                                bubble_head()
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .font_family(diffview::mono())
-                                            .text_size(crate::components::fs(13.))
-                                            .text_color(rgb(t.colors.ink))
-                                            .child(place),
-                                    )
-                                    .when(line.is_none(), |d| {
-                                        d.child(components::badge(t, "Outdated"))
-                                    })
-                                    .child(div().flex_1())
-                                    .child(
-                                        div()
-                                            .text_size(crate::components::fs(13.))
-                                            .text_color(rgb(t.colors.faint))
-                                            .child(match entries.len() {
-                                                1 => "1 comment".to_string(),
-                                                n => format!("{n} comments"),
-                                            }),
-                                    ),
-                            )
-                            // T-116: the lines the thread is about, from the
-                            // PR's head, the commented one marked.
-                            .children(line.and_then(|l| self.thread_snippet(path, l)))
-                            .children(entries.iter().enumerate().map(|(i, e)| {
-                                div()
-                                    .px(px(14.))
-                                    .py(px(10.))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.))
-                                    .when(i > 0, |d| {
-                                        d.border_t_1().border_color(rgba(t.colors.hairline))
-                                    })
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .text_size(crate::components::fs(14.))
-                                            .child(self.user_avatar(&e.author, 20.))
-                                            .child(name(&e.author))
-                                            .child(when(e)),
-                                    )
-                                    .child(body(e))
-                            })),
-                    )
+                let color = if line.is_some() {
+                    t.colors.brand
+                } else {
+                    t.colors.note_fg
+                };
+                row().child(marker(dot(Icon::MessageSquare, color))).child(
+                    bubble()
+                        .border_l_2()
+                        .border_color(rgba(components::with_alpha(color, 0x66)))
+                        .when(selected, |d| d.border_color(rgb(color)))
+                        .child(
+                            bubble_head(color)
+                                .when(selected, |d| {
+                                    d.bg(rgba(components::with_alpha(color, 0x2e)))
+                                })
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .font_family(diffview::mono())
+                                        .text_size(crate::components::fs(13.))
+                                        .text_color(rgb(color))
+                                        .child(place),
+                                )
+                                .when(line.is_none(), |d| {
+                                    d.child(components::badge(t, "Outdated"))
+                                })
+                                .child(div().flex_1())
+                                .child(
+                                    div()
+                                        .text_size(crate::components::fs(13.))
+                                        .text_color(rgb(t.colors.muted))
+                                        .child(match entries.len() {
+                                            1 => "1 comment".to_string(),
+                                            n => format!("{n} comments"),
+                                        }),
+                                ),
+                        )
+                        // T-116: the lines the thread is about, from the
+                        // PR's head, the commented one marked.
+                        .children(line.and_then(|l| self.thread_snippet(path, l)))
+                        .children(entries.iter().enumerate().map(|(i, e)| {
+                            div()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .when(i > 0, |d| {
+                                    d.pl(px(24.))
+                                        .bg(rgba(components::with_alpha(color, 0x0d)))
+                                        .border_t_1()
+                                        .border_color(rgba(t.colors.hairline_strong))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .text_size(crate::components::fs(14.))
+                                        .child(self.user_avatar(&e.author, 20.))
+                                        .child(name(&e.author))
+                                        .child(when(e)),
+                                )
+                                .child(body(e))
+                        })),
+                )
             }
         }
     }
@@ -501,7 +562,7 @@ impl AppView {
                         .flex()
                         .px(px(14.))
                         .when(here, |d| {
-                            d.bg(rgba(components::with_alpha(t.colors.brand, 0x1c)))
+                            d.bg(rgba(components::with_alpha(t.colors.brand, 0x2e)))
                         })
                         .child(
                             div()

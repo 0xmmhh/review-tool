@@ -269,8 +269,9 @@ pub fn build(d: &ThemeDef) -> Theme {
             mix(bg, white, 0.35)
         },
     };
-    let add_bg = mix(bg, success, if dark { 0.14 } else { 0.16 });
-    let del_bg = mix(bg, deletion, if dark { 0.14 } else { 0.16 });
+    let green = status(if dark { 0x78c995 } else { 0x257343 });
+    let add_bg = mix(bg, green, if dark { 0.18 } else { 0.16 });
+    let del_bg = mix(bg, deletion, if dark { 0.18 } else { 0.16 });
     let diff = DiffColors {
         text: ensure(ink, &[add_bg, del_bg, code_bg], 7.3, toward),
         muted,
@@ -278,9 +279,9 @@ pub fn build(d: &ThemeDef) -> Theme {
         border: mix(bg, d.fg, if dark { 0.14 } else { 0.18 }),
         add_bg,
         del_bg,
-        add_word_bg: mix(bg, success, if dark { 0.34 } else { 0.32 }),
+        add_word_bg: mix(bg, green, if dark { 0.34 } else { 0.32 }),
         del_word_bg: mix(bg, deletion, if dark { 0.34 } else { 0.32 }),
-        add_rail: success,
+        add_rail: green,
         del_rail: deletion,
         hunk_bg: code_bg,
     };

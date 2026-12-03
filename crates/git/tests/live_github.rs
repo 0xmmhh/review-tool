@@ -178,7 +178,14 @@ fn review_round_trip_as_the_test_account() {
     // One review with a held comment. It is the author's own PR, so the
     // approval must go out as a plain comment, and the notice says so.
     let sent = gh
-        .submit_review(&pr, true, Verdict::Approve, "", &[comment(6, "held")])
+        .submit_review(
+            &pr,
+            &head,
+            true,
+            Verdict::Approve,
+            "",
+            &[comment(6, "held")],
+        )
         .expect("submit");
     assert_eq!(sent.event, "COMMENT");
     assert!(sent.notice.is_some(), "own PR: the user is told");

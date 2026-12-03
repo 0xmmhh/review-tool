@@ -226,10 +226,32 @@ impl AppView {
         }
     }
 
+    #[allow(clippy::type_complexity)]
+    pub(super) fn help_groups(
+        &self,
+    ) -> Vec<(&'static str, Vec<(KeyAction, &'static str, String, bool)>)> {
+        let mut groups = self.keymap.sheet_rows();
+        let query = self.help_query.trim().to_lowercase();
+        if !query.is_empty() {
+            groups.retain_mut(|(group, rows)| {
+                let group = group.to_lowercase();
+                rows.retain(|(_, description, key, _)| {
+                    let description = description.to_lowercase();
+                    let key = shell::platform::key_text(key).to_lowercase();
+                    query.split_whitespace().all(|word| {
+                        group.contains(word) || description.contains(word) || key.contains(word)
+                    })
+                });
+                !rows.is_empty()
+            });
+        }
+        groups
+    }
+
     /// `?`: every key by group, what it does, and how to change it (T-133).
     pub(super) fn render_help(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
-        let groups = self.keymap.sheet_rows();
+        let groups = self.help_groups();
         let mut idx = 0usize;
         let mut children: Vec<gpui::AnyElement> = Vec::new();
         for (group, rows) in groups {
@@ -262,6 +284,7 @@ impl AppView {
                                 .border_color(rgba(t.colors.hairline_strong))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.help_searching = false;
                             this.help_sel = i;
                             this.help_msg = None;
                             this.start_capture(action);
@@ -321,7 +344,8 @@ impl AppView {
             .occlude()
             .child(
                 div()
-                    .w(px(640.))
+                    .w(gpui::relative(0.94))
+                    .max_w(px(900.))
                     .max_h(gpui::relative(0.84))
                     .flex()
                     .flex_col()
@@ -347,6 +371,39 @@ impl AppView {
                     )
                     .child(
                         div()
+                            .id("help-search")
+                            .cursor_pointer()
+                            .rounded(px(crate::settings::rr(8.)))
+                            .border_1()
+                            .border_color(if self.help_searching {
+                                rgb(t.colors.brand)
+                            } else {
+                                rgba(t.colors.hairline_strong)
+                            })
+                            .px(px(10.))
+                            .py(px(8.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.help_capture = false;
+                                this.help_searching = true;
+                                this.help_msg = None;
+                                cx.notify();
+                            }))
+                            .child(if self.help_query.is_empty() {
+                                "Search category, description, or key (/)".to_string()
+                            } else {
+                                self.help_query.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .px(px(10.))
+                            .child(components::section_label(t, "Action"))
+                            .child(components::section_label(t, "Shortcut")),
+                    )
+                    .child(
+                        div()
                             .id("help-rows")
                             .track_scroll(&self.help_scroll)
                             .flex_initial()
@@ -354,6 +411,7 @@ impl AppView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
+                            .when(children.is_empty(), |d| d.child("No matching shortcuts"))
                             .children(children),
                     )
                     .child(

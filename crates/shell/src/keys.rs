@@ -25,9 +25,9 @@ pub enum KeyAction {
     LoadFunction,
     /// `space` fold / unfold hunk.
     ToggleFold,
-    /// `l` approve ("Looks good").
+    /// `Shift+L` mark the current change as reviewed (not a PR approval).
     Approve,
-    /// `u` undo approval.
+    /// `u` undo the reviewed mark.
     UndoApprove,
     /// `m` comment on current line.
     Comment,
@@ -41,7 +41,7 @@ pub enum KeyAction {
     PrevStep,
     /// `a` Ask agent panel.
     AskAgent,
-    /// `d` read description.
+    /// `d` read the description or toggle the AI summary in place.
     ReadDescription,
     /// `c` Conversation tab.
     ConversationTab,
@@ -57,6 +57,9 @@ pub enum KeyAction {
     NextChange,
     /// `[c` previous changed block.
     PrevChange,
+    /// `]f` / `[f` jump between files in review order.
+    NextFile,
+    PrevFile,
     /// `zc` re-collapse expanded context.
     CollapseContext,
     /// `?` cheat sheet.
@@ -95,14 +98,14 @@ pub enum KeyAction {
     PrevNote,
     /// `⇧M` the note on the cursor line becomes a review comment.
     NoteComment,
-    /// `x` dismiss the note on the cursor line.
+    /// `x` hide the note on the cursor line, or show a hidden one.
     NoteDismiss,
+    /// `⇧N` hide / show the agent notes in the diff for now (not saved).
+    ToggleNotes,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
     /// `⇧R` run the agent's last failed job again: the plan, or the last question (T-136).
     RetryAgent,
-    /// `gs` show the agent's whole summary in the sidebar, or fold it (T-124).
-    ToggleSummary,
     /// `←` / `→` the other side of the row in split view (T-117).
     OtherSide,
     /// `]t` / `[t` the next / previous comment thread in Comments (T-117).
@@ -127,7 +130,7 @@ impl KeyAction {
             KeyAction::ExpandGapAlt => "\\",
             KeyAction::LoadFunction => "{",
             KeyAction::ToggleFold => "space",
-            KeyAction::Approve => "l",
+            KeyAction::Approve => "L",
             KeyAction::UndoApprove => "u",
             KeyAction::Comment => "m",
             KeyAction::VisualLine => "V",
@@ -143,6 +146,8 @@ impl KeyAction {
             KeyAction::CopyForAgent => "Y",
             KeyAction::NextChange => "]c",
             KeyAction::PrevChange => "[c",
+            KeyAction::NextFile => "]f",
+            KeyAction::PrevFile => "[f",
             KeyAction::CollapseContext => "zc",
             KeyAction::Help => "?",
             KeyAction::BackToQueue => "q",
@@ -164,8 +169,8 @@ impl KeyAction {
             KeyAction::PrevNote => "[n",
             KeyAction::NoteComment => "⇧M",
             KeyAction::NoteDismiss => "x",
+            KeyAction::ToggleNotes => "N",
             KeyAction::DraftDescription => "gd",
-            KeyAction::ToggleSummary => "gs",
             KeyAction::RetryAgent => "R",
             KeyAction::OtherSide => "← →",
             KeyAction::NextThread => "]t",
@@ -199,6 +204,8 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "cmdk" | "⌘k" => return Some(KeyAction::PrevStep),
         "]c" => return Some(KeyAction::NextChange),
         "[c" => return Some(KeyAction::PrevChange),
+        "]f" => return Some(KeyAction::NextFile),
+        "[f" => return Some(KeyAction::PrevFile),
         "zc" => return Some(KeyAction::CollapseContext),
         "]n" => return Some(KeyAction::NextNote),
         "[n" => return Some(KeyAction::PrevNote),
@@ -224,17 +231,18 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "\\" => Some(KeyAction::ExpandGapAlt),
         "{" => Some(KeyAction::LoadFunction),
         " " => Some(KeyAction::ToggleFold),
-        "l" | "L" => Some(KeyAction::Approve),
+        "L" | "⇧L" => Some(KeyAction::Approve),
         "u" | "U" => Some(KeyAction::UndoApprove),
         "m" => Some(KeyAction::Comment),
         "M" => Some(KeyAction::NoteComment),
         "x" | "X" => Some(KeyAction::NoteDismiss),
+        "N" => Some(KeyAction::ToggleNotes),
         "V" => Some(KeyAction::VisualLine),
         "v" => Some(KeyAction::VerdictTab),
         "y" => Some(KeyAction::Yank),
         "Y" => Some(KeyAction::CopyForAgent),
         "a" | "A" => Some(KeyAction::AskAgent),
-        "d" | "D" => Some(KeyAction::ReadDescription),
+        "d" => Some(KeyAction::ReadDescription),
         "c" | "C" => Some(KeyAction::ConversationTab),
         "q" | "Q" => Some(KeyAction::BackToQueue),
         "p" | "P" => Some(KeyAction::ReviewFirst),
@@ -261,7 +269,8 @@ mod tests {
     fn parses_fold_approve_undo() {
         assert_eq!(parse_key("space"), Some(KeyAction::ToggleFold));
         assert_eq!(parse_key(" "), Some(KeyAction::ToggleFold));
-        assert_eq!(parse_key("l"), Some(KeyAction::Approve));
+        assert_eq!(parse_key("l"), None);
+        assert_eq!(parse_key("L"), Some(KeyAction::Approve));
         assert_eq!(parse_key("u"), Some(KeyAction::UndoApprove));
     }
 
@@ -298,6 +307,8 @@ mod tests {
             ("CmdB", KeyAction::ToggleSidebar),
             ("]c", KeyAction::NextChange),
             ("[c", KeyAction::PrevChange),
+            ("]f", KeyAction::NextFile),
+            ("[f", KeyAction::PrevFile),
             ("zc", KeyAction::CollapseContext),
             ("?", KeyAction::Help),
             ("q", KeyAction::BackToQueue),

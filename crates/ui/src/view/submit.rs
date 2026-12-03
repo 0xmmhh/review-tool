@@ -89,29 +89,52 @@ impl AppView {
         if self.submitting {
             return;
         }
+        if self.detail.as_ref().is_some_and(|latest| {
+            latest.pr == d.pr && (latest.head_sha != d.head_sha || latest.base_sha != d.base_sha)
+        }) {
+            self.show_toast(
+                "The PR changed. Review the latest diff before submitting.".into(),
+                cx,
+            );
+            return;
+        }
         let body = self
             .verdict_text
             .as_ref()
             .map(|v| v.read(cx).value().trim().to_string())
             .unwrap_or_default();
-        let comments: Vec<git::ReviewComment> = self
-            .s
-            .drafts()
-            .iter()
-            .filter_map(|dr| {
-                let (i, _) = self.s.draft_pos(dr)?;
-                Some(git::ReviewComment {
-                    path: self.s.hunks[i].path.clone(),
-                    side: if dr.side == "old" {
-                        git::Side::Old
-                    } else {
-                        git::Side::New
-                    },
-                    line: dr.line,
-                    body: dr.text.clone(),
-                })
-            })
-            .collect();
+        let drafts = match &self.s.store {
+            Some(store) => match store.drafts(&self.s.key) {
+                Ok(drafts) => drafts,
+                Err(err) => {
+                    self.show_toast(format!("Could not load drafts: {err}"), cx);
+                    return;
+                }
+            },
+            None => Vec::new(),
+        };
+        let mut comments = Vec::with_capacity(drafts.len());
+        let mut sent_ids = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            let Some((i, _)) = self.s.draft_pos(&draft) else {
+                self.nav.set_tab(Tab::Verdict);
+                self.show_toast("Resolve unmatched drafts before submitting.".into(), cx);
+                return;
+            };
+            sent_ids.extend(draft.id);
+            comments.push(git::ReviewComment {
+                path: self.s.hunks[i].path.clone(),
+                side: if draft.side == "old" {
+                    git::Side::Old
+                } else {
+                    git::Side::New
+                },
+                line: draft.line,
+                body: draft.text,
+            });
+        }
+        let store = self.s.store.clone();
+        let key = self.s.key.clone();
         self.submitting = true;
         self.composing = None;
         self.focus_field = Some(None);
@@ -119,6 +142,7 @@ impl AppView {
         let job = cx.background_executor().spawn(async move {
             GithubRest::new(SystemRunner).submit_review(
                 &d.pr,
+                &d.head_sha,
                 d.viewer_is_author,
                 verdict,
                 &body,
@@ -131,8 +155,22 @@ impl AppView {
                 view.submitting = false;
                 let msg = match result {
                     Ok(done) => {
-                        view.s.clear_drafts();
-                        view.clear_verdict = true;
+                        if let Some(store) = &store {
+                            for id in sent_ids {
+                                if let Err(err) = store.delete_draft(&key, id) {
+                                    view.show_toast(
+                                        format!(
+                                            "Review sent, but a draft could not be cleared: {err}"
+                                        ),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                            }
+                        }
+                        if view.s.key == key {
+                            view.clear_verdict = true;
+                        }
                         view.submitted = Some(Submitted {
                             pr: sent_pr,
                             event: done.event.clone(),
@@ -337,7 +375,11 @@ impl AppView {
     pub(super) fn render_verdict(&self) -> gpui::Div {
         let t = &self.theme;
         let p = self.progress();
-        let held = self.s.drafts().len();
+        let drafts = self.s.drafts();
+        let held = drafts.len();
+        let unmatched = drafts
+            .into_iter()
+            .filter(|draft| self.s.draft_pos(draft).is_none());
         let label = |text: &str| {
             div()
                 .text_size(crate::components::fs(13.))
@@ -346,18 +388,6 @@ impl AppView {
                 .child(text.to_uppercase())
         };
         let section = || self.card().p(px(20.)).flex().flex_col().gap(px(14.));
-        // No card while loading or when the repo has no CI at all (T-144).
-        let checks = self.s.pr.as_ref().and_then(|d| {
-            let body = match self.checks.as_ref().filter(|(p, _)| *p == d.pr) {
-                None => return None,
-                Some((_, Err(err))) => div()
-                    .text_color(rgb(t.colors.deletion))
-                    .child(format!("Could not load the checks: {err}")),
-                Some((_, Ok(runs))) if runs.is_empty() => return None,
-                Some((_, Ok(runs))) => self.render_checks(runs),
-            };
-            Some(section().child(body))
-        });
         let own = self.s.pr.as_ref().is_some_and(|d| d.viewer_is_author);
         let notes = match held {
             0 => "no line comments".to_string(),
@@ -371,11 +401,6 @@ impl AppView {
                     "GitHub does not let you approve your own pull request. Post {notes} as a \
                      comment, or copy them as a prompt and let your coding agent fix them."
                 ),
-            )
-        } else if self.s.pr.is_none() {
-            (
-                "Local review",
-                "There is no pull request here, so nothing is sent to GitHub.".to_string(),
             )
         } else {
             ("Finish your review", String::new())
@@ -439,6 +464,11 @@ impl AppView {
             )
             .child(label("Message (optional)"))
             .when_some(self.verdict_text.as_ref(), |d, v| d.child(Textarea::new(v)))
+            .children(unmatched.map(|draft| {
+                div().flex().flex_col().gap(px(6.)).child(
+                    "Unmatched draft — its original line is no longer in this diff. This review cannot be submitted while the draft is unmatched.",
+                ).child(draft.text)
+            }))
             // T-115: one row — the way out to an agent and the writing hint
             // on the left, the verdicts on the right.
             .child(
@@ -477,8 +507,8 @@ impl AppView {
             );
         let sent = self.sent_view();
         let verdict = match &sent {
-            Some(x) => self.render_sent(x),
-            None => verdict_form,
+            Some(x) if held == 0 => self.render_sent(x),
+            _ => verdict_form,
         };
         // A scroll container in a flex column needs `min_h_0`, and its cards
         // must not shrink, or nothing overflows and nothing scrolls.
@@ -514,124 +544,7 @@ impl AppView {
                             },
                         ),
                 )
-                .children(checks.map(|c| c.flex_none()))
                 .child(verdict.flex_none()),
         )
-    }
-
-    /// The CI card's content (v1-16): summary, bar, then each run with
-    /// failures first.
-    pub(super) fn render_checks(&self, runs: &[git::CheckRun]) -> gpui::Div {
-        let t = &self.theme;
-        let sum = git::ChecksSummary::of(runs);
-        let (icon, color, headline) = if sum.failed > 0 {
-            (
-                Icon::X,
-                t.colors.deletion,
-                format!("{} failing", sum.failed),
-            )
-        } else if sum.pending > 0 {
-            (
-                Icon::RefreshCw,
-                t.colors.note_fg,
-                format!("{} running", sum.pending),
-            )
-        } else {
-            (
-                Icon::Check,
-                t.colors.success,
-                "All checks passed".to_string(),
-            )
-        };
-        let count = |n: u64, what: &str, c: u32| {
-            (n > 0).then(|| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(c)))
-                    .child(format!("{n} {what}"))
-            })
-        };
-        let n = runs.len().max(1) as f32;
-        let segment =
-            |k: u64, c: u32| (k > 0).then(|| div().h_full().w(relative(k as f32 / n)).bg(rgb(c)));
-        let mut ordered: Vec<&git::CheckRun> = runs.iter().collect();
-        ordered.sort_by_key(|r| match r.status {
-            git::CheckStatus::Failed => 0,
-            git::CheckStatus::Pending => 1,
-            git::CheckStatus::Passed => 2,
-            git::CheckStatus::Skipped => 3,
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .size(px(34.))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(rgba(components::with_alpha(color, 0x2e)))
-                            .child(components::icon(icon, 18., color)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(crate::components::fs(17.)).child(headline))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(12.))
-                                    .text_size(crate::components::fs(14.))
-                                    .text_color(rgb(t.colors.muted))
-                                    .children(count(sum.failed, "failed", t.colors.deletion))
-                                    .children(count(sum.pending, "running", t.colors.note_fg))
-                                    .children(count(sum.passed, "passed", t.colors.success))
-                                    .children(count(sum.skipped, "skipped", t.colors.faint)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .h(px(6.))
-                    .rounded(px(crate::settings::pill()))
-                    .overflow_hidden()
-                    .flex()
-                    .gap(px(3.))
-                    .children(segment(sum.failed, t.colors.deletion))
-                    .children(segment(sum.pending, t.colors.note_fg))
-                    .children(segment(sum.passed, t.colors.success))
-                    .children(segment(sum.skipped, t.colors.faint)),
-            )
-            .children(ordered.into_iter().map(|r| {
-                let (icon, c) = match r.status {
-                    git::CheckStatus::Failed => (Icon::X, t.colors.deletion),
-                    git::CheckStatus::Pending => (Icon::RefreshCw, t.colors.note_fg),
-                    git::CheckStatus::Passed => (Icon::Check, t.colors.success),
-                    git::CheckStatus::Skipped => (Icon::ChevronRight, t.colors.faint),
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_size(crate::components::fs(15.))
-                    .child(components::icon(icon, 15., c))
-                    .child(div().child(r.name.clone()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(rgb(t.colors.faint))
-                            .child(r.source.clone()),
-                    )
-            }))
     }
 }
