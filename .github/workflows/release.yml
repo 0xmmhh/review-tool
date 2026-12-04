@@ -1,8 +1,8 @@
 name: Release
 
-# Tag `vX.Y.Z` to publish: builds Review.app for Apple silicon and Intel and
+# Tag `vX.Y.Z` for a draft release: builds Review.app for Apple silicon and Intel and
 # review.exe for Windows x64 (T-177), zips them, writes SHA256SUMS and attaches
-# them (and install.sh, install.ps1) to a GitHub release.
+# them (and install.sh, install.ps1) to a draft GitHub release.
 # Run by hand (workflow_dispatch) to build the zips as artifacts without a release.
 on:
   push:
@@ -93,12 +93,20 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum Review-*.zip > SHA256SUMS && cat SHA256SUMS
 
-      - name: Publish
+      # A draft: nothing is public until someone checks the assets and
+      # presses Publish. A tag with a dash (v0.1.0-beta.1) is a prerelease.
+      # GitHub's /latest skips prereleases, so the attached install scripts
+      # download this tag's files.
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp scripts/install.sh dist/install.sh
-          cp scripts/install.ps1 dist/install.ps1
-          gh release create "$GITHUB_REF_NAME" --generate-notes \
+          sed "s/\${REVIEW_VERSION:-latest}/\${REVIEW_VERSION:-$GITHUB_REF_NAME}/" scripts/install.sh > dist/install.sh
+          sed "s/else { 'latest' }/else { '$GITHUB_REF_NAME' }/" scripts/install.ps1 > dist/install.ps1
+          grep -q "$GITHUB_REF_NAME" dist/install.sh
+          grep -q "$GITHUB_REF_NAME" dist/install.ps1
+          pre=
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --generate-notes \
             dist/Review-arm64.zip dist/Review-x86_64.zip dist/Review-windows-x86_64.zip \
             dist/SHA256SUMS dist/install.sh dist/install.ps1

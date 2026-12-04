@@ -2,7 +2,7 @@
 
 **Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, mark each change as reviewed with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
 
-[![CI](https://github.com/0xmmhh/review/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review/actions/workflows/ci.yml)
+[![CI](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
@@ -74,12 +74,35 @@ Solid, like an editor. Four themes ported one to one from VS Code (Fili.VSCode20
 
 ## Install
 
+### Beta builds (no Rust needed)
+
+Prebuilt builds are on the [releases page](https://github.com/0xmmhh/review-tool/releases). Replace `TAG` with the release tag, e.g. `v0.1.0-beta.1`. Each script checks the download against `SHA256SUMS`.
+
+macOS (Apple silicon or Intel) installs `~/Applications/Review.app`:
+
+```sh
+curl -fsSL https://github.com/0xmmhh/review-tool/releases/download/TAG/install.sh | sh
+```
+
+Windows 10 or 11 (x64) puts `review.exe` in `%LOCALAPPDATA%\Programs\Review`, with no shortcut and no PATH change:
+
+```powershell
+irm https://github.com/0xmmhh/review-tool/releases/download/TAG/install.ps1 | iex
+```
+
+Both need Git and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). The builds are not signed yet:
+
+- **macOS:** the script needs no extra step. A zip opened from the browser says the app "is damaged"; run `xattr -dr com.apple.quarantine Review.app` once.
+- **Windows:** SmartScreen may warn on first start; choose **More info**, then **Run anyway**.
+
+### From source
+
 You need macOS 13 or newer, the [GitHub CLI](https://cli.github.com) and, for the AI parts, an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (omp, Claude Code, Gemini CLI, Codex or OpenCode). The agent is optional; without it you review file by file.
 
 ```sh
 brew install gh && gh auth login        # once
 
-git clone https://github.com/0xmmhh/review.git && cd review
+git clone https://github.com/0xmmhh/review-tool.git && cd review-tool
 ./scripts/bundle.sh --install            # builds Review.app into ~/Applications
 open ~/Applications/Review.app
 ```
@@ -94,7 +117,7 @@ Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample
 Windows 10 or 11 (x64), the GitHub CLI (`winget install --id GitHub.cli`, then `gh auth login`) and Git. Shortcuts written with ⌘ on a Mac use Ctrl. Build from source with Rust stable and the MSVC build tools:
 
 ```powershell
-git clone https://github.com/0xmmhh/review.git; cd review
+git clone https://github.com/0xmmhh/review-tool.git; cd review-tool
 cargo build --release -p ui
 .\target\release\review.exe
 ```
