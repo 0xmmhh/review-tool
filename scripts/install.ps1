@@ -1,12 +1,15 @@
 # Install Review on Windows from the latest GitHub release (T-177).
-#   irm https://github.com/0xmmhh/review/releases/latest/download/install.ps1 | iex
-# Puts review.exe in %LOCALAPPDATA%\Programs\Review, adds a Start menu
-# shortcut and that folder to the user's PATH (so `review` works in a terminal).
-# Overrides, for tests and forks: REVIEW_REPO, REVIEW_BASE_URL, REVIEW_INSTALL_DIR.
+#   irm https://github.com/0xmmhh/review-tool/releases/latest/download/install.ps1 | iex
+# Puts review.exe in %LOCALAPPDATA%\Programs\Review. No shortcut and no PATH
+# change yet. No Rust needed: it downloads the exe built by the release workflow.
+# Overrides, for tests and forks: REVIEW_REPO, REVIEW_VERSION, REVIEW_BASE_URL, REVIEW_INSTALL_DIR.
 $ErrorActionPreference = 'Stop'
 
-$repo = if ($env:REVIEW_REPO) { $env:REVIEW_REPO } else { '0xmmhh/review' }
-$base = if ($env:REVIEW_BASE_URL) { $env:REVIEW_BASE_URL } else { "https://github.com/$repo/releases/latest/download" }
+$repo = if ($env:REVIEW_REPO) { $env:REVIEW_REPO } else { '0xmmhh/review-tool' }
+# The release workflow writes the tag here, since /latest skips prereleases.
+$version = if ($env:REVIEW_VERSION) { $env:REVIEW_VERSION } else { 'latest' }
+$release = if ($version -eq 'latest') { 'latest/download' } else { "download/$version" }
+$base = if ($env:REVIEW_BASE_URL) { $env:REVIEW_BASE_URL } else { "https://github.com/$repo/releases/$release" }
 $dir = if ($env:REVIEW_INSTALL_DIR) { $env:REVIEW_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Review' }
 
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
@@ -39,21 +42,9 @@ try {
     # Downloaded files carry the web mark; drop it so SmartScreen asks once at most.
     Unblock-File $exe
 
-    $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Review.lnk'
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($menu)
-    $link.TargetPath = $exe
-    $link.WorkingDirectory = $env:USERPROFILE
-    $link.Save()
-
-    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not (($path -split ';') -contains $dir)) {
-        [Environment]::SetEnvironmentVariable('Path', ($path.TrimEnd(';') + ";$dir").TrimStart(';'), 'User')
-        Write-Host "Added $dir to your PATH (open a new terminal to use 'review')."
-    }
-
-    Write-Host "Installed Review in $dir. Start it from the Start menu or run: review"
-    Write-Host "It needs the GitHub CLI: winget install --id GitHub.cli, then gh auth login"
+    Write-Host "Installed $exe"
+    Write-Host "Start it with: & '$exe'"
+    Write-Host "It needs Git and the GitHub CLI: winget install --id GitHub.cli, then gh auth login"
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

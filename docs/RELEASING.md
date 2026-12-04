@@ -1,6 +1,6 @@
 # Releasing Review
 
-This is the proposed release process, not a list of currently supported downloads. The existing [release workflow](../.github/workflows/release.yml) builds macOS and Windows ZIPs and publishes automatically on `v*` tags. It does not yet build Linux packages, signed Windows installers, or notarized macOS images. **Do not push a release tag merely to test packaging.** Use the manual workflow or build locally first.
+This is the proposed release process, not a list of currently supported downloads. The existing [release workflow](../.github/workflows/release.yml) builds macOS and Windows ZIPs and, on a `v*` tag, creates a draft release (a prerelease when the tag has a dash) that someone publishes by hand. It does not yet build Linux packages, signed Windows installers, or notarized macOS images. **Do not push a release tag merely to test packaging.** Use the manual workflow or build locally first.
 
 ## Distribution targets
 

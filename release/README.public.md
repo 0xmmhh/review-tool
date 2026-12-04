@@ -2,7 +2,7 @@
 
 **Review GitHub pull requests with the keyboard, in a native Mac app.** An AI agent first reads the PR and splits it into a short list of steps. You walk the steps with vim keys, mark each change as reviewed with one key, comment on any line, ask the agent about the code, and send the review to GitHub when you are done.
 
-[![CI](https://github.com/0xmmhh/review/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review/actions/workflows/ci.yml)
+[![CI](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/0xmmhh/review-tool/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#license)
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 
@@ -73,7 +73,7 @@ Solid, like an editor. Four themes ported one to one from VS Code (Fili.VSCode20
 You need macOS 13 or newer, the [GitHub CLI](https://cli.github.com) (`brew install gh && gh auth login`, once) and, for the AI parts, an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (omp, Claude Code, Gemini CLI, Codex or OpenCode). The agent is optional; without it you review file by file.
 
 ```sh
-curl -fsSL https://github.com/0xmmhh/review/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/0xmmhh/review-tool/releases/latest/download/install.sh | sh
 ```
 
 This puts `Review.app` in `~/Applications` and a `review` command in `~/.local/bin`. The app is signed ad hoc (no Apple Developer ID); files fetched with `curl` carry no quarantine flag, so macOS opens it without a prompt. If you download the zip in a browser instead, run `xattr -dr com.apple.quarantine Review.app` once.
@@ -81,7 +81,7 @@ This puts `Review.app` in `~/Applications` and a `review` command in `~/.local/b
 Or build it yourself (Rust stable and the Xcode command line tools; full Xcode is not needed):
 
 ```sh
-git clone https://github.com/0xmmhh/review.git && cd review
+git clone https://github.com/0xmmhh/review-tool.git && cd review-tool
 ./scripts/bundle.sh --install            # builds Review.app into ~/Applications
 ```
 
@@ -93,7 +93,7 @@ Run from source with `cargo run -p ui --bin review` (queue), `-- --demo` (sample
 Windows 10 or 11 (x64), the GitHub CLI (`winget install --id GitHub.cli`, then `gh auth login`) and Git. In PowerShell:
 
 ```powershell
-irm https://github.com/0xmmhh/review/releases/latest/download/install.ps1 | iex
+irm https://github.com/0xmmhh/review-tool/releases/latest/download/install.ps1 | iex
 ```
 
 This puts `review.exe` in `%LOCALAPPDATA%\Programs\Review`, adds a Start menu entry and the `review` command. The exe is not signed, so SmartScreen may ask once ("More info" → "Run anyway"). Shortcuts written with ⌘ on a Mac use Ctrl. Data lives in `%APPDATA%\review\`.

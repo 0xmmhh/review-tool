@@ -1,12 +1,18 @@
 #!/bin/sh
 # Install Review.app from the latest GitHub release (T-170).
-#   curl -fsSL https://github.com/0xmmhh/review/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/0xmmhh/review-tool/releases/latest/download/install.sh | sh
 # Puts Review.app in ~/Applications and a `review` command in ~/.local/bin.
-# Overrides, for tests and forks: REVIEW_REPO, REVIEW_BASE_URL, REVIEW_APPS_DIR, REVIEW_BIN_DIR.
+# Overrides, for tests and forks: REVIEW_REPO, REVIEW_VERSION, REVIEW_BASE_URL, REVIEW_APPS_DIR, REVIEW_BIN_DIR.
 set -eu
 
-REPO=${REVIEW_REPO:-0xmmhh/review}
-BASE=${REVIEW_BASE_URL:-https://github.com/$REPO/releases/latest/download}
+REPO=${REVIEW_REPO:-0xmmhh/review-tool}
+# The release workflow writes the tag here, since /latest skips prereleases.
+VERSION=${REVIEW_VERSION:-latest}
+case "$VERSION" in
+    latest) RELEASE=latest/download ;;
+    *) RELEASE=download/$VERSION ;;
+esac
+BASE=${REVIEW_BASE_URL:-https://github.com/$REPO/releases/$RELEASE}
 APPS=${REVIEW_APPS_DIR:-$HOME/Applications}
 BIN=${REVIEW_BIN_DIR:-$HOME/.local/bin}
 
