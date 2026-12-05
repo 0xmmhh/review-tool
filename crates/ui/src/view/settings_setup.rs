@@ -101,9 +101,73 @@ impl AppView {
         self.agent_ok != Some(false)
     }
 
+    /// Repaint every 90 ms while the Setup screen waits on a background job,
+    /// so its spinners turn.
+    fn tick_setup(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(90))
+                    .await;
+                let more = this
+                    .update(cx, |view, cx| {
+                        let busy = view.setup.as_ref().is_some_and(|s| s.busy());
+                        if busy {
+                            cx.notify();
+                        }
+                        busy
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Start the agent from the Setup screen and say whether it answered.
+    fn test_agent(&mut self, cx: &mut Context<Self>) {
+        let Some(st) = self.setup.as_mut() else {
+            return;
+        };
+        if st.test == crate::setup::Test::Running {
+            return;
+        }
+        let was_busy = st.busy();
+        st.test = crate::setup::Test::Running;
+        st.testing_since = Some(Instant::now());
+        if !was_busy {
+            self.tick_setup(cx);
+        }
+        let job = cx
+            .background_executor()
+            .spawn(async move { crate::setup::test_agent() });
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |view, cx| {
+                if let Some(st) = view.setup.as_mut() {
+                    st.testing_since = None;
+                    st.test = match res {
+                        Ok(name) => crate::setup::Test::Ok(name),
+                        Err(e) => crate::setup::Test::Failed(e),
+                    };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn recheck_setup(&mut self, cx: &mut Context<Self>, auto: bool) {
         if let Some(st) = self.setup.as_mut() {
-            st.check = None;
+            // The old result stays on screen; a spinner shows the new check.
+            let was_busy = st.busy();
+            st.checking_since = Some(Instant::now());
+            st.test = crate::setup::Test::Idle;
+            if !was_busy {
+                self.tick_setup(cx);
+            }
         }
         let job = cx
             .background_executor()
@@ -117,6 +181,7 @@ impl AppView {
                 }
                 if let Some(st) = view.setup.as_mut() {
                     st.check = Some(check);
+                    st.checking_since = None;
                 }
                 cx.notify();
             });
@@ -184,6 +249,7 @@ impl AppView {
                 let _ = crate::settings::set(s);
                 self.recheck_setup(cx, false);
             }
+            Event::TestAgent => self.test_agent(cx),
             Event::Recheck => {
                 self.recheck_setup(cx, false);
                 if self.github {

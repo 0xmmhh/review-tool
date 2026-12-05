@@ -52,6 +52,30 @@ pub fn fs(v: f32) -> gpui::Pixels {
     px((v * crate::settings::ui_scale()).round())
 }
 
+static SPINNER_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The waiting animation: a braille spinner frame, the same everywhere. It
+/// turns with the clock, so every spinner on screen is in step. Drawing one
+/// marks the frame, and the view asks for the next (`take_spinner_seen`).
+pub fn spinner() -> &'static str {
+    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    if crate::motion::reduced_motion() {
+        return "…";
+    }
+    SPINNER_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    let ms = EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as usize;
+    FRAMES[ms / 90 % FRAMES.len()]
+}
+
+/// Whether a spinner was drawn since the last call.
+pub fn take_spinner_seen() -> bool {
+    SPINNER_SEEN.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
 /// strong hairline border, `sunken2` fill, faint text.
 pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {

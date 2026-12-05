@@ -677,11 +677,12 @@ impl AppView {
             .filter(|(p, _)| *p == detail.pr)
             .map(|(_, e)| e.as_slice());
         let list: Vec<gpui::Div> = match entries {
-            None if self.conversation_error.is_none() => vec![
-                div()
-                    .text_color(rgb(t.colors.faint))
-                    .child("Loading the conversation…"),
-            ],
+            None if self.conversation_error.is_none() => {
+                vec![div().text_color(rgb(t.colors.faint)).child(format!(
+                    "{} Loading the conversation…",
+                    components::spinner()
+                ))]
+            }
             None => Vec::new(),
             Some([]) => vec![
                 div()
@@ -763,7 +764,7 @@ impl AppView {
                             .text_color(rgb(t.colors.muted))
                             .map(|d| {
                                 if self.posting {
-                                    d.child("Posting…")
+                                    d.child(format!("{} Posting…", components::spinner()))
                                 } else {
                                     // T-117: replies go into a picked thread.
                                     let place = self.thread_sel.and_then(|i| {

@@ -294,6 +294,12 @@ impl AppView {
     /// `⇧R` or the Retry button: run the agent's failed job again, the last
     /// question first, else the plan (T-136).
     pub(super) fn retry_agent(&mut self, cx: &mut Context<Self>) {
+        // Running it again cannot help when the agent is not installed:
+        // open Setup, where it can be fixed and tested.
+        if !self.agent_available() {
+            self.open_setup(cx);
+            return;
+        }
         let failed_answer = matches!(
             self.ask_msgs.last(),
             Some(ask::Msg::Agent {
@@ -350,6 +356,13 @@ impl AppView {
                 s.steps.len(),
                 notes,
                 if notes == 1 { "" } else { "s" }
+            );
+        }
+        if self.plan_error.is_some() && !self.agent_available() {
+            return format!(
+                "{} was not found, using {} steps, one per file",
+                agent_name(),
+                s.steps.len()
             );
         }
         match &self.plan_error {

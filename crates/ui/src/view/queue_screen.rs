@@ -88,7 +88,7 @@ impl AppView {
         let t = &self.theme;
         let (title, detail) = match &self.queue.status {
             QueueStatus::Loading => (
-                "Loading pull requests…".to_string(),
+                format!("{} Loading pull requests…", components::spinner()),
                 "Asking GitHub for your PRs and the ones waiting for your review.".to_string(),
             ),
             QueueStatus::Failed(e) => (
@@ -125,12 +125,18 @@ impl AppView {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         let (status, status_color) = match &self.queue.status {
-            QueueStatus::Loading => ("Loading pull requests…".to_string(), t.colors.muted),
+            QueueStatus::Loading => (
+                format!("{} Loading pull requests…", components::spinner()),
+                t.colors.muted,
+            ),
             // The spinner on the right already says it (T-121).
             QueueStatus::Cached(_) if self.refreshing.is_some() && !self.quiet_refresh => {
                 (String::new(), t.colors.faint)
             }
-            QueueStatus::Cached(_) => ("Refreshing…".to_string(), t.colors.faint),
+            QueueStatus::Cached(_) => (
+                format!("{} Refreshing…", components::spinner()),
+                t.colors.faint,
+            ),
             QueueStatus::Fresh | QueueStatus::Offline => (String::new(), t.colors.faint),
             QueueStatus::Failed(e) => (queue::friendly_error(e), t.colors.deletion),
         };
@@ -203,8 +209,7 @@ impl AppView {
                                 .gap(px(8.))
                                 .text_size(crate::components::fs(14.))
                                 .text_color(rgb(t.colors.muted))
-                                .opacity(shimmer(Instant::now()))
-                                .child(components::icon(Icon::RefreshCw, 15., t.colors.muted))
+                                .child(components::spinner())
                                 .child("Refreshing…"),
                         )
                     })

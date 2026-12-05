@@ -11,6 +11,7 @@ use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// What the checks found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -153,11 +154,34 @@ pub enum Login {
     Failed(String),
 }
 
+/// Where the agent connection test stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Test {
+    #[default]
+    Idle,
+    Running,
+    Ok(String),
+    Failed(String),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct State {
-    /// `None` while checking.
+    /// `None` until the first check is done; a recheck keeps the old one on
+    /// screen.
     pub check: Option<Check>,
     pub login: Login,
+    pub test: Test,
+    /// When the checks in the background started; `None` when idle.
+    pub checking_since: Option<Instant>,
+    /// When the connection test started.
+    pub testing_since: Option<Instant>,
+}
+
+impl State {
+    /// Something runs in the background (the screen must keep repainting).
+    pub fn busy(&self) -> bool {
+        self.checking_since.is_some() || self.testing_since.is_some()
+    }
 }
 
 /// What a click in the setup panel asks for.
@@ -168,20 +192,42 @@ pub enum Event {
     Copy(String),
     UseAgent(&'static str),
     Recheck,
+    TestAgent,
     Close,
 }
 
 pub type Handler = Rc<dyn Fn(Event, &mut gpui::App)>;
 
 /// Commands that install an ACP agent, offered when none is installed.
+/// The first is the default agent.
 const INSTALL: &[(&str, &str)] = &[
+    ("omp", "npm install -g @oh-my-pi/pi-coding-agent"),
     (
         "Claude Code",
         "npm install -g @zed-industries/claude-code-acp",
     ),
     ("Gemini", "npm install -g @google/gemini-cli"),
     ("Codex", "npm install -g @zed-industries/codex-acp"),
+    ("OpenCode", "npm install -g opencode-ai"),
 ];
+
+/// Start the configured agent and complete the ACP handshake: the proof that
+/// it runs, not just that its program is on the PATH. Returns what the agent
+/// calls itself ("omp 19.4.4"). Blocking: run it in the background.
+pub fn test_agent() -> Result<String, String> {
+    let cmd = crate::settings::agent_cmd();
+    let cwd = std::env::temp_dir();
+    let path = path();
+    let (client, info) =
+        agent::acp::AcpClient::spawn_within(&cmd, &cwd, Some(&path), Duration::from_secs(15))
+            .map_err(|e| e.0)?;
+    drop(client);
+    let name = info["agentInfo"]["name"].as_str().unwrap_or("The agent");
+    Ok(match info["agentInfo"]["version"].as_str() {
+        Some(v) => format!("{name} {v}"),
+        None => name.to_string(),
+    })
+}
 
 /// What a key does in the checklist (T-113): `↵` the next thing to do,
 /// `1`–`9` picks an agent (or copies its install command), `r` checks
@@ -191,6 +237,7 @@ pub fn key(st: &State, key: &str) -> Option<Event> {
     match key {
         "escape" | "q" => Some(Event::Close),
         "r" => Some(Event::Recheck),
+        "t" if check.is_some_and(|c| c.agent_ok) => Some(Event::TestAgent),
         "enter" => Some(match (check, &st.login) {
             (Some(c), _) if !c.gh => Event::Copy(INSTALL_GH.into()),
             (Some(c), Login::Idle | Login::Failed(_)) if c.user.is_none() => Event::SignIn,
@@ -225,40 +272,57 @@ fn button(
         .on_click(move |_, _, cx| on(ev.clone(), cx))
 }
 
-fn command(t: &Theme, id: (&'static str, usize), cmd: &str, key: &str, on: &Handler) -> gpui::Div {
+fn command(
+    t: &Theme,
+    id: (&'static str, usize),
+    cmd: &str,
+    key: Option<&str>,
+    on: &Handler,
+) -> gpui::Div {
     let on = on.clone();
     let text = cmd.to_string();
     div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(8.))
+        .gap_x(px(8.))
+        .gap_y(px(4.))
         .child(
             div()
+                .flex_none()
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(crate::settings::rr(6.)))
                 .bg(rgba(t.colors.glass_hover))
                 .font_family(crate::diffview::mono())
                 .text_size(crate::components::fs(13.))
+                .whitespace_nowrap()
                 .child(cmd.to_string()),
         )
         .child(
             div()
                 .id(id)
+                .flex_none()
                 .cursor_pointer()
                 .text_size(crate::components::fs(13.))
                 .text_color(rgb(t.colors.brand))
                 .on_click(move |_, _, cx| on(Event::Copy(text.clone()), cx))
                 .child("Copy"),
         )
-        .child(components::keycap(t, key.to_string()))
+        .children(key.map(|k| components::keycap(t, k.to_string())))
 }
 
-fn item(t: &Theme, ok: Option<bool>, title: &str, body: gpui::Div) -> gpui::Div {
+fn item(
+    t: &Theme,
+    ok: Option<bool>,
+    wait: &'static str,
+    title: &str,
+    body: gpui::Div,
+) -> gpui::Div {
     let (mark, color) = match ok {
         Some(true) => ("✓", t.colors.success),
         Some(false) => ("✕", t.colors.deletion),
-        None => ("…", t.colors.muted),
+        None => (wait, t.colors.muted),
     };
     div()
         .flex()
@@ -297,11 +361,17 @@ fn item(t: &Theme, ok: Option<bool>, title: &str, body: gpui::Div) -> gpui::Div 
 
 /// The checklist over a dimmed screen.
 pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
+    let wait = if st.check.is_none() || st.checking_since.is_some() {
+        components::spinner()
+    } else {
+        "…"
+    };
     let github = match &st.check {
-        None => item(t, None, "GitHub", div().child("Checking…")),
+        None => item(t, None, wait, "GitHub", div().child("Checking…")),
         Some(c) if !c.gh => item(
             t,
             Some(false),
+            wait,
             "GitHub CLI",
             div()
                 .flex()
@@ -310,17 +380,19 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .child(
                     "Review talks to GitHub through the GitHub CLI. Install it, then check again:",
                 )
-                .child(command(t, ("copy-gh", 0), INSTALL_GH, "↵", on)),
+                .child(command(t, ("copy-gh", 0), INSTALL_GH, Some("↵"), on)),
         ),
         Some(Check { user: Some(u), .. }) => item(
             t,
             Some(true),
+            wait,
             "GitHub",
             div().child(format!("Signed in as {u}")),
         ),
         Some(_) => item(
             t,
             Some(false),
+            wait,
             "GitHub",
             match &st.login {
                 Login::Idle => div()
@@ -337,7 +409,9 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         Event::SignIn,
                         on,
                     ))),
-                Login::Starting => div().child("Starting the sign-in…"),
+                Login::Starting => {
+                    div().child(format!("{} Starting the sign-in…", components::spinner()))
+                }
                 Login::Code(code) => div()
                     .flex()
                     .flex_col()
@@ -387,57 +461,144 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
             },
         ),
     };
+    let cmd_now = crate::settings::agent_cmd();
     let agent = match &st.check {
-        None => item(t, None, "Agent", div().child("Checking…")),
+        None => item(t, None, wait, "Agent", div().child("Checking…")),
         Some(c) if c.agent_ok => item(
             t,
-            Some(true),
-            "Agent",
-            div().child(format!(
-                "Using {} for planning, notes and questions. Change it in Settings ({}).",
-                crate::settings::agent_cmd(),
-                shell::platform::key_text("⌘,")
-            )),
-        ),
-        Some(c) if !c.agents.is_empty() => item(
-            t,
-            Some(false),
+            Some(!matches!(st.test, Test::Failed(_))),
+            wait,
             "Agent",
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .child(format!(
-                    "{} is not installed. These agents are:",
-                    crate::settings::agent_cmd()
+                    "Using {cmd_now} for planning, notes and questions. Change it in Settings ({}).",
+                    shell::platform::key_text("⌘,")
                 ))
-                .child(div().flex().flex_wrap().gap(px(8.)).children(c.agents.iter().enumerate().map(
-                    |(i, &(name, cmd))| {
-                        let on = on.clone();
-                        let key = (i + 1).to_string();
-                        components::button(t, ("use-agent", i), ButtonKind::Secondary, None, &format!("Use {name}"), Some(&key))
-                            .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
-                    },
-                ))),
-        ),
-        Some(_) => item(
-            t,
-            Some(false),
-            "Agent",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child("The AI agent plans the review and answers questions. Install one (it uses your own account with that provider), then check again:")
-                .children(INSTALL.iter().enumerate().map(|(i, (name, cmd))| {
+                .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(10.))
-                        .child(div().w(px(96.)).child(name.to_string()))
-                        .child(command(t, ("copy-agent", i), cmd, &(i + 1).to_string(), on))
-                })),
+                        .gap_x(px(12.))
+                        .gap_y(px(6.))
+                        .child(button(
+                            t,
+                            "test-agent",
+                            ButtonKind::Secondary,
+                            if st.test == Test::Running {
+                                "Testing…"
+                            } else {
+                                "Test connection"
+                            },
+                            "t",
+                            Event::TestAgent,
+                            on,
+                        ))
+                        .child(match &st.test {
+                            Test::Idle => div(),
+                            Test::Running => div().child(format!(
+                                "{} Starting the agent…",
+                                components::spinner()
+                            )),
+                            Test::Ok(name) => div()
+                                .text_color(rgb(t.colors.success))
+                                .child(format!("✓ Connected: {name}")),
+                            Test::Failed(e) => div()
+                                .min_w_0()
+                                .text_color(rgb(t.colors.deletion))
+                                .child(format!("✕ {}", crate::ask::tidy_error(e))),
+                        }),
+                ),
         ),
+        Some(c) => {
+            let installed = !c.agents.is_empty();
+            let keyed_install = !installed;
+            item(
+                t,
+                Some(false),
+                wait,
+                "Agent",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(format!(
+                        "{cmd_now} was not found on this computer. Review looks in your login \
+                         shell's PATH and in the PATH it was started with."
+                    ))
+                    .when(installed, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child("Installed here, use one:")
+                                .child(
+                                    div().flex().flex_wrap().gap(px(8.)).children(
+                                        c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
+                                            let on = on.clone();
+                                            let key = (i + 1).to_string();
+                                            components::button(
+                                                t,
+                                                ("use-agent", i),
+                                                ButtonKind::Secondary,
+                                                None,
+                                                &format!("Use {name}"),
+                                                Some(&key),
+                                            )
+                                            .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
+                                        }),
+                                    ),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                "Or install one (it uses your own account with that provider), \
+                                 then check again:",
+                            )
+                            .children(INSTALL.iter().enumerate().map(|(i, (name, cmd))| {
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_x(px(10.))
+                                    .gap_y(px(2.))
+                                    .child(
+                                        div()
+                                            .w(px(104.))
+                                            .flex_none()
+                                            .text_size(crate::components::fs(13.))
+                                            .text_color(rgb(t.colors.ink))
+                                            .child(name.to_string()),
+                                    )
+                                    .child(command(
+                                        t,
+                                        ("copy-agent", i),
+                                        cmd,
+                                        keyed_install.then(|| (i + 1).to_string()).as_deref(),
+                                        on,
+                                    ))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::components::fs(13.))
+                            .child(format!(
+                                "Installed somewhere else? Put the full command in Settings ({}) \
+                                 and test it here.",
+                                shell::platform::key_text("⌘,")
+                            )),
+                    ),
+            )
+        }
     };
     let ready = st.check.as_ref().is_some_and(Check::all_good);
     div()
@@ -445,13 +606,19 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
         .top_0()
         .left_0()
         .size_full()
+        // The screen behind is dimmed and out of reach: no hover, no click.
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
         .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
         .child(
             div()
+                .id("setup-card")
                 .w(px(640.))
+                .max_w_full()
+                .max_h_full()
+                .overflow_y_scroll()
                 .rounded(px(crate::settings::rr(14.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
@@ -483,8 +650,12 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         .child(button(
                             t,
                             "setup-recheck",
-                            ButtonKind::Ghost,
-                            "Check again",
+                            ButtonKind::Secondary,
+                            &if st.checking_since.is_some() {
+                                format!("{} Checking…", components::spinner())
+                            } else {
+                                "Check again".to_string()
+                            },
                             "r",
                             Event::Recheck,
                             on,
@@ -520,7 +691,9 @@ mod tests {
                 agents: vec![("omp", "omp acp"), ("Claude Code", "claude-code-acp")],
             }),
             login: Login::Idle,
+            ..State::default()
         };
+        assert_eq!(key(&st, "t"), None);
         assert_eq!(key(&st, "enter"), Some(Event::SignIn));
         assert_eq!(key(&st, "2"), Some(Event::UseAgent("claude-code-acp")));
         assert_eq!(key(&st, "3"), None);
@@ -531,6 +704,31 @@ mod tests {
         assert_eq!(key(&st, "r"), Some(Event::Recheck));
         st.check.as_mut().unwrap().agents.clear();
         assert_eq!(key(&st, "1"), Some(Event::Copy(INSTALL[0].1.into())));
+    }
+
+    #[test]
+    fn test_key_needs_a_found_agent() {
+        let mut st = State {
+            check: Some(Check {
+                gh: true,
+                user: Some("me".into()),
+                agent_ok: true,
+                agents: Vec::new(),
+            }),
+            ..State::default()
+        };
+        assert_eq!(key(&st, "t"), Some(Event::TestAgent));
+        st.check.as_mut().unwrap().agent_ok = false;
+        assert_eq!(key(&st, "t"), None);
+        assert!(!st.busy());
+        st.testing_since = Some(Instant::now());
+        assert!(st.busy());
+    }
+
+    #[test]
+    fn install_list_starts_with_the_default_agent() {
+        assert_eq!(INSTALL[0].0, "omp");
+        assert!(INSTALL.iter().any(|(n, _)| *n == "OpenCode"));
     }
 
     #[test]

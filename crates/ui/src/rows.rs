@@ -17,9 +17,27 @@ pub const COMPOSER_H: f32 = 150.;
 pub const DRAFT_H: f32 = 90.;
 /// An agent note card under its line (C.4, v1-06).
 pub const NOTE_H: f32 = 140.;
-/// Width of a character of a note's 15 px text, px. The font is monospaced
-/// at about 0.55 em; a little over, so a card is never short.
-const BODY_EM: f32 = 8.5;
+/// Width of a character of a note's 15 px text, px, ×100. Measured from the
+/// real font by the view (`set_body_em`); until then the monospace guess.
+static BODY_EM_X100: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(850);
+
+/// Tell the note layout how wide the average character of the body text is.
+pub fn set_body_em(px: f32) {
+    if px > 3. {
+        BODY_EM_X100.store(
+            (px * 100.).round() as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
+fn body_em() -> f32 {
+    BODY_EM_X100.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.
+}
+
+/// Slack on the measured width so a card is never short: words wrap before
+/// the last column, and bold and code runs are wider.
+const BODY_SLACK: f32 = 1.04;
 
 /// One text line of a note card.
 pub const NOTE_LINE_H: f32 = 21.;
@@ -34,6 +52,17 @@ pub fn note_height(lines: u8) -> f32 {
 /// text, ~0.5 em a character; rounded up so the card is never short). The
 /// block heights follow `AppView::render_markdown_with`.
 pub fn note_md_lines(text: &str, width: f32) -> usize {
+    md_lines(text, width, body_em() * BODY_SLACK)
+}
+
+/// Whether `text` fills more than the two lines a folded note shows. Judged
+/// on the measured width without slack, so "Show more" is not offered for a
+/// note that already fits.
+pub fn note_overflows(text: &str, width: f32) -> bool {
+    md_lines(text, width, body_em()) > 2
+}
+
+fn md_lines(text: &str, width: f32, body_em: f32) -> usize {
     use crate::markdown::{Block, parse, plain};
     // The renderer's measure is at most 720 px.
     let room = (width - 70.).clamp(100., 720.);
@@ -57,11 +86,11 @@ pub fn note_md_lines(text: &str, width: f32) -> usize {
         }
         in_list = item;
         height += match &b {
-            Block::Paragraph(r) => wrap(&plain(r), room, BODY_EM) * NOTE_LINE_H,
-            Block::Quote(r) => wrap(&plain(r), room - 16., BODY_EM) * NOTE_LINE_H,
+            Block::Paragraph(r) => wrap(&plain(r), room, body_em) * NOTE_LINE_H,
+            Block::Quote(r) => wrap(&plain(r), room - 16., body_em) * NOTE_LINE_H,
             Block::Item { depth, runs, .. } => {
                 let indent = 6. + *depth as f32 * 22. + 24.;
-                wrap(&plain(runs), room - indent, BODY_EM) * NOTE_LINE_H
+                wrap(&plain(runs), room - indent, body_em) * NOTE_LINE_H
             }
             // 21/18/16 px headings on 27/23/21 px lines, with space above
             // and, for the first two levels, a rule below.
@@ -985,6 +1014,16 @@ mod tests {
         );
         assert!(visible_lines(&cards, &[top], &[false], 0., 1000.).is_empty());
         assert!(visible_lines(&cards, &[None], &[true], 0., 1000.).is_empty());
+    }
+
+    #[test]
+    fn show_more_only_for_notes_that_do_not_fit() {
+        assert!(!note_overflows("short", 800.));
+        // Two lines of text at 8.5 px a character in a 730 px measure.
+        assert!(!note_overflows(&"x".repeat(150), 800.));
+        assert!(note_overflows(&"x".repeat(200), 800.));
+        // A bullet list of three is four lines.
+        assert!(note_overflows("- a\n- b\n- c", 800.));
     }
 
     #[test]

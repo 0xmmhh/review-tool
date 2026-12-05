@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -44,8 +44,23 @@ pub fn login_path() -> Option<String> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    let path = String::from_utf8(out.stdout).ok()?;
-    (!path.trim().is_empty()).then_some(path)
+    let login = String::from_utf8(out.stdout).ok()?;
+    if login.trim().is_empty() {
+        return None;
+    }
+    // A login shell skips `~/.bashrc` and `~/.zshrc`, where installers often
+    // add `~/.local/bin`: keep what this app was started with as well.
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&login).collect();
+    if let Some(own) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&own) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    std::env::join_paths(dirs)
+        .ok()
+        .and_then(|p| p.into_string().ok())
 }
 
 /// One thing the agent reported while answering.
@@ -153,6 +168,18 @@ impl AcpClient {
     /// Start `cmd` (run by `/bin/sh -c`, `cmd /C` on Windows, with `path` as `PATH` when given)
     /// in `cwd` and complete the `initialize` handshake.
     pub fn spawn(cmd: &str, cwd: &Path, path: Option<&str>) -> Result<Self, AgentError> {
+        Self::spawn_within(cmd, cwd, path, Duration::from_secs(60)).map(|(client, _)| client)
+    }
+
+    /// Start `cmd`, complete the handshake within `timeout` and return the
+    /// agent's `initialize` answer too (its name and version are in
+    /// `agentInfo`). The Setup screen's "Test connection" uses it.
+    pub fn spawn_within(
+        cmd: &str,
+        cwd: &Path,
+        path: Option<&str>,
+        timeout: Duration,
+    ) -> Result<(Self, Value), AgentError> {
         let mut command = shell::platform::shell_command(cmd);
         command
             .current_dir(cwd)
@@ -203,7 +230,7 @@ impl AcpClient {
                 e.0
             ))
         };
-        client
+        let info = client
             .request(
                 "initialize",
                 json!({
@@ -213,10 +240,10 @@ impl AcpClient {
                         "terminal": false
                     }
                 }),
-                Duration::from_secs(60),
+                timeout,
             )
             .map_err(explain)?;
-        Ok(client)
+        Ok((client, info))
     }
 
     fn send_request(
