@@ -34,7 +34,7 @@ impl AppView {
                     ButtonKind::Secondary,
                     None,
                     "Back to queue",
-                    None,
+                    Some(&self.kl(KeyAction::BackToQueue)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.go_to_queue(cx)))
             }

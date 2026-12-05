@@ -184,9 +184,6 @@ impl AppView {
                 div()
                     .id(("step", i))
                     .cursor_pointer()
-                    .when(can_be_cut(&st.title), |d| {
-                        d.tooltip(components::tooltip(t, &st.title, None))
-                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.go_step(i as isize - this.nav.step as isize);
                         cx.notify();
@@ -271,15 +268,9 @@ impl AppView {
                                             .child(step_subtitle(&st.title, &file, done, total)),
                                     )
                                     .when(!marks.is_empty(), |d| {
-                                        let words = marks
-                                            .iter()
-                                            .map(|m| m.words.as_str())
-                                            .collect::<Vec<_>>()
-                                            .join(" · ");
                                         d.child(
                                             div()
                                                 .id(("step-marks", i))
-                                                .tooltip(components::tooltip(t, &words, None))
                                                 .flex_none()
                                                 .flex()
                                                 .items_center()
@@ -621,19 +612,32 @@ impl AppView {
                         .child("AI summary"),
                 )
                 .child(
+                    // The thumb sits over the body's right edge; the body
+                    // keeps a little room so text never runs under it.
                     div()
-                        .id("sidebar-summary-body")
-                        .line_height(crate::components::fs(21.))
-                        .max_h(px(if self.summary_open {
-                            (self.win_h * 0.22).min(176.)
-                        } else {
-                            (self.win_h * 0.12).min(84.)
-                        }))
-                        .when(self.summary_open, |d| d.overflow_y_scroll())
-                        .when(!self.summary_open, |d| d.overflow_hidden())
-                        .child(self.render_markdown(&markdown::parse(&self.s.summary)))
+                        .relative()
+                        .child(
+                            div()
+                                .id("sidebar-summary-body")
+                                .line_height(crate::components::fs(21.))
+                                .max_h(px(if self.summary_open {
+                                    (self.win_h * 0.22).min(176.)
+                                } else {
+                                    (self.win_h * 0.12).min(84.)
+                                }))
+                                .when(self.summary_open, |d| {
+                                    d.track_scroll(&self.summary_scroll)
+                                        .overflow_y_scroll()
+                                        .pr(px(8.))
+                                })
+                                .when(!self.summary_open, |d| d.overflow_hidden())
+                                .child(self.render_markdown(&markdown::parse(&self.s.summary)))
+                                .when(self.summary_open, |d| {
+                                    d.children(self.render_note_overview(&self.s))
+                                }),
+                        )
                         .when(self.summary_open, |d| {
-                            d.children(self.render_note_overview(&self.s))
+                            d.children(components::scroll_thumb(t, &self.summary_scroll))
                         }),
                 ),
         )

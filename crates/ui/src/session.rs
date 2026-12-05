@@ -386,18 +386,6 @@ impl Session {
         }
     }
 
-    /// Drop note `i` for good (it is removed from the cached plan too).
-    pub fn dismiss_note(&mut self, i: usize) {
-        if i >= self.notes.len() {
-            return;
-        }
-        self.notes.remove(i);
-        if let Some(mut plan) = self.cached_plan() {
-            plan.notes = self.notes.clone();
-            self.cache_plan(&plan);
-        }
-    }
-
     /// The agent's plan for this exact diff, if one was cached.
     pub fn cached_plan(&self) -> Option<agent::Plan> {
         let key = agent::planning::plan_key(&self.plan_request());

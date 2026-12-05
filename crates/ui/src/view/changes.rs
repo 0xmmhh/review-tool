@@ -4,6 +4,10 @@ use super::*;
 /// unfold the cards are laid out a frame or two later.
 const CENTER_FRAMES: u8 = 8;
 
+/// A diff narrower than this (px) has no room for the key hints on a note's
+/// buttons: Hide, Show more and Hide notes with their keys need ~360 px.
+const NOTE_NARROW: f32 = 400.;
+
 const NOTE_GROUPS: [(&str, &str, &str); 4] = [
     ("Risk", "Risks", "risk"),
     ("Question", "Questions", "question"),
@@ -45,13 +49,12 @@ fn note_headline(note: &agent::Note) -> String {
     format!("{}…", cut.trim_end_matches([',', ';', ':']))
 }
 
-/// One entry of a step's marks: a colour dot (or the comment icon), the
-/// count, and the words for the tooltip ("2 risks").
+/// One entry of a step's marks: a colour dot (or the comment icon) and the
+/// count.
 pub(super) struct StepMark {
     pub count: usize,
     pub color: u32,
     pub comment: bool,
-    pub words: String,
 }
 
 impl AppView {
@@ -71,7 +74,6 @@ impl AppView {
                 }
             }
         }
-        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
         let mut marks: Vec<StepMark> = counts
             .into_iter()
             .enumerate()
@@ -80,7 +82,6 @@ impl AppView {
                 count,
                 color: self.note_color(group),
                 comment: false,
-                words: plural(count, NOTE_GROUPS[group].2),
             })
             .collect();
         let comments = self
@@ -94,7 +95,6 @@ impl AppView {
                 count: comments,
                 color: self.theme.colors.muted,
                 comment: true,
-                words: plural(comments, "comment"),
             });
         }
         marks
@@ -332,9 +332,8 @@ impl AppView {
         v
     }
 
-    /// A note's buttons: "Comment with this" holds the note's text as a
-    /// review comment on its line and drops the note; "Hide" hides it (a
-    /// mark beside its line shows it again); "Show more" shows all of it.
+    /// A note's buttons: "Hide" hides it (a mark beside its line shows it
+    /// again); "Show more" shows all of it.
     pub(super) fn note_action(
         &mut self,
         idx: usize,
@@ -342,26 +341,10 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         use diffview::NoteAct;
-        let Some(n) = self.s.notes.get(idx).cloned() else {
+        if idx >= self.s.notes.len() {
             return;
-        };
+        }
         match act {
-            NoteAct::Comment => {
-                if let Some((k, line)) = self.s.note_pos(&n) {
-                    let l = self.s.hunks[k].lines[line].clone();
-                    let msg = match self.s.add_draft(k, &l, &n.text) {
-                        Ok(()) => "The note is now a comment in your review".to_string(),
-                        Err(e) => format!("Could not hold the comment: {e}"),
-                    };
-                    self.show_toast(msg, cx);
-                }
-                self.s.dismiss_note(idx);
-                // Later notes moved up by one.
-                self.expanded_notes = (self.expanded_notes.iter())
-                    .filter(|&&i| i != idx)
-                    .map(|&i| if i > idx { i - 1 } else { i })
-                    .collect();
-            }
             NoteAct::Hide => {
                 self.s.set_note_hidden(idx, true);
                 self.show_toast(
@@ -884,7 +867,7 @@ impl AppView {
             if let Some((k, line)) = self.s.note_pos(n)
                 && let Some(&i) = local.get(&k)
             {
-                let needed = rows::note_lines(&n.text, width);
+                let needed = rows::note_md_lines(&n.text, width);
                 let lines = if self.expanded_notes.contains(&idx) {
                     needed.clamp(2, 40) as u8
                 } else {
@@ -902,6 +885,8 @@ impl AppView {
                         text: n.text.clone(),
                         lines,
                         long: needed > 2,
+                        // Hide + Show more + Hide notes, each with its key.
+                        narrow: width < NOTE_NARROW,
                     },
                 );
             }
@@ -1059,6 +1044,12 @@ impl AppView {
             },
             on_row: self.row_handler.clone(),
             typing: self.composing.is_some(),
+            note_body: Some(&|text, full| self.note_markdown(text, full)),
+            note_keys: diffview::NoteKeys {
+                hide: self.kl(KeyAction::NoteDismiss),
+                hide_all: self.kl(KeyAction::ToggleNotes),
+                expand: self.kl(KeyAction::ToggleNoteText),
+            },
             // Closing plays the opening backwards (T-116: `1 - eased`
             // dropped fast first and felt abrupt).
             composer_open: match (self.fx.composer_in, self.fx.composer_out) {
@@ -1275,27 +1266,19 @@ impl AppView {
                                     .child(step_title(&st.title)),
                             )
                             .child(
-                                // Four lines; the whole text on hover (T-126). The
-                                // fallback plan's sentence says nothing new: hidden.
+                                // All of it; a long one stops at a third of the
+                                // window and scrolls there. The fallback plan's
+                                // sentence says nothing new: hidden.
                                 div()
                                     .id("step-instruction")
                                     .when(is_fallback_instruction(&st.instruction), |d| {
                                         d.h_0().overflow_hidden()
                                     })
-                                    .when(st.instruction.chars().count() > 200, |d| {
-                                        d.tooltip(components::tooltip(
-                                            t,
-                                            &queue::plain_title(&st.instruction),
-                                            None,
-                                        ))
-                                    })
                                     .pt(px(3.))
                                     .text_size(crate::components::fs(16.))
                                     .line_height(crate::components::fs(23.))
-                                    // About four lines (tall enough for a
-                                    // paragraph), the rest on hover.
-                                    .max_h(px(23. * 4. + 2.))
-                                    .overflow_hidden()
+                                    .max_h(px((self.win_h * 0.3).max(23. * 4. + 2.)))
+                                    .overflow_y_scroll()
                                     .text_color(rgb(t.colors.muted))
                                     .opacity(header_in)
                                     // The agent writes Markdown: code spans,

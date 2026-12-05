@@ -96,12 +96,16 @@ pub enum KeyAction {
     NextNote,
     /// `[n` the previous agent note.
     PrevNote,
-    /// `⇧M` the note on the cursor line becomes a review comment.
-    NoteComment,
     /// `x` hide the note on the cursor line, or show a hidden one.
     NoteDismiss,
     /// `⇧N` hide / show the agent notes in the diff for now (not saved).
     ToggleNotes,
+    /// `e` the note on the cursor line shows all of its text, or folds again.
+    ToggleNoteText,
+    /// `⌘.` stop the agent's answer in the Ask panel.
+    StopAsk,
+    /// `⇧O` open a local repository (the queue's button).
+    OpenLocal,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
     /// `⇧R` run the agent's last failed job again: the plan, or the last question (T-136).
@@ -167,9 +171,11 @@ impl KeyAction {
             KeyAction::GoBottom => "G",
             KeyAction::NextNote => "]n",
             KeyAction::PrevNote => "[n",
-            KeyAction::NoteComment => "⇧M",
             KeyAction::NoteDismiss => "x",
             KeyAction::ToggleNotes => "N",
+            KeyAction::ToggleNoteText => "e",
+            KeyAction::StopAsk => "⌘.",
+            KeyAction::OpenLocal => "O",
             KeyAction::DraftDescription => "gd",
             KeyAction::RetryAgent => "R",
             KeyAction::OtherSide => "← →",
@@ -198,6 +204,7 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "enter" | "return" | "↵" => return Some(KeyAction::Confirm),
         "cmdb" | "⌘b" => return Some(KeyAction::ToggleSidebar),
         "cmd," | "⌘," => return Some(KeyAction::Settings),
+        "cmd." | "⌘." => return Some(KeyAction::StopAsk),
         "tab" | "⇥" => return Some(KeyAction::NextTab),
         "shift-tab" | "⇧⇥" => return Some(KeyAction::PrevTab),
         "cmdj" | "⌘j" => return Some(KeyAction::NextStep),
@@ -234,8 +241,8 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "L" | "⇧L" => Some(KeyAction::Approve),
         "u" | "U" => Some(KeyAction::UndoApprove),
         "m" => Some(KeyAction::Comment),
-        "M" => Some(KeyAction::NoteComment),
         "x" | "X" => Some(KeyAction::NoteDismiss),
+        "e" | "E" => Some(KeyAction::ToggleNoteText),
         "N" => Some(KeyAction::ToggleNotes),
         "V" => Some(KeyAction::VisualLine),
         "v" => Some(KeyAction::VerdictTab),

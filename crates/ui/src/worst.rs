@@ -283,6 +283,11 @@ pub fn conversation() -> Vec<Entry> {
         path: path.into(),
         line,
         id: None,
+        reply_to: None,
+        diff_hunk: Some(
+            "@@ -10,4 +10,5 @@ fn evict()\n let a = 1;\n-let b = 2;\n+let b = 3;\n+let c = a + b;"
+                .into(),
+        ),
     };
     let deep = "crates/very-long-crate-name-for-testing/src/some/deeply/nested/module/with_a_really_long_file_name_that_keeps_going_and_going.rs";
     let mut all = vec![

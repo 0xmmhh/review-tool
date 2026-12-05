@@ -487,7 +487,7 @@ impl AppView {
                                 ButtonKind::Ghost,
                                 Some(Icon::Bot),
                                 "Copy as AI prompt",
-                                Some("Y"),
+                                Some(&self.kl(KeyAction::CopyForAgent)),
                             )
                             .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
                         )
