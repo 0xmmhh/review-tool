@@ -414,7 +414,11 @@ impl AppView {
                 .justify_end()
                 .gap(px(10.))
                 .when(self.submitting, |d| {
-                    d.child(div().text_color(rgb(t.colors.muted)).child("Submitting…"))
+                    d.child(
+                        div()
+                            .text_color(rgb(t.colors.muted))
+                            .child(format!("{} Submitting…", components::spinner())),
+                    )
                 })
                 .child(
                     submit(

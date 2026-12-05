@@ -1049,6 +1049,14 @@ impl AppView {
             .detach();
             // T-111: a new user sees what is missing (gh, sign-in, agent).
             me.recheck_setup(cx, true);
+            // REVIEW_SETUP=1 opens the Setup screen at launch, `=test` also
+            // runs "Test connection" (dev).
+            if let Ok(mode) = std::env::var("REVIEW_SETUP") {
+                me.open_setup(cx);
+                if mode == "test" {
+                    me.setup_event(crate::setup::Event::TestAgent, cx);
+                }
+            }
         }
         me.refresh_agent_ok(cx);
         let view = cx.entity().downgrade();

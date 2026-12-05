@@ -884,7 +884,7 @@ impl AppView {
                         tag: n.tag.clone(),
                         text: n.text.clone(),
                         lines,
-                        long: needed > 2,
+                        long: rows::note_overflows(&n.text, width),
                         // Hide + Show more + Hide notes, each with its key.
                         narrow: width < NOTE_NARROW,
                     },
@@ -1166,7 +1166,25 @@ impl AppView {
         }
     }
 
+    /// How wide the average character of a note's text is in the font in use,
+    /// so the layout knows whether a note fits its two folded lines.
+    fn measure_note_font(cx: &mut Context<Self>) {
+        const SAMPLE: &str = "The quick brown fox jumps over the lazy dog, and checks that the \
+                              change handles an empty list before it reads the first item.";
+        let ts = cx.text_system();
+        let family = crate::settings::ui_font().unwrap_or_else(|| ".SystemUIFont".into());
+        let id = ts.resolve_font(&gpui::font(family));
+        let size = crate::components::fs(15.);
+        let width: f32 = SAMPLE
+            .chars()
+            .filter_map(|c| ts.advance(id, size, c).ok())
+            .map(|a| f32::from(a.width))
+            .sum();
+        rows::set_body_em(width / SAMPLE.chars().count() as f32);
+    }
+
     pub(super) fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
+        Self::measure_note_font(cx);
         let t = &self.theme;
         let now = Instant::now();
         // M7: the step's content rises and fades in after a short beat.

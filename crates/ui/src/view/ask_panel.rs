@@ -387,7 +387,11 @@ impl AppView {
                                         .on_click(|_, w, cx| {
                                             w.dispatch_action(Box::new(RetryAct), cx)
                                         })
-                                        .child("Try again")
+                                        .child(if self.agent_available() {
+                                            "Try again"
+                                        } else {
+                                            "Set up agent"
+                                        })
                                         .child(
                                             self.keycap(&self.keymap.label(KeyAction::RetryAgent)),
                                         ),

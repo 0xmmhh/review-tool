@@ -64,7 +64,6 @@ impl AppView {
     /// Activity, not estimated completion: the agent has no percentage to report.
     pub(super) fn ai_activity(&self, label: impl Into<gpui::SharedString>) -> gpui::Div {
         let colors = &self.theme.colors;
-        let now = Instant::now();
         div()
             .flex()
             .items_center()
@@ -73,11 +72,8 @@ impl AppView {
             .child(
                 div()
                     .flex_none()
-                    .w(px(32.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(rgb(colors.brand))
-                    .opacity(shimmer(now)),
+                    .text_color(rgb(colors.brand))
+                    .child(components::spinner()),
             )
             .child(label.into())
     }

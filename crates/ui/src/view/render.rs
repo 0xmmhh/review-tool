@@ -2,6 +2,17 @@ use super::*;
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = self.render_frame(window, cx).into_any_element();
+        // A waiting spinner was drawn: keep the frames coming so it turns.
+        if components::take_spinner_seen() {
+            window.request_animation_frame();
+        }
+        frame
+    }
+}
+
+impl AppView {
+    fn render_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = Instant::now();
         diffview::load_fonts();
         // text_xs / text_sm follow the interface size too (T-156).

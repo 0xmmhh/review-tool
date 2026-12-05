@@ -642,9 +642,10 @@ impl AppView {
             (None, Some(err)) => div()
                 .text_color(rgb(t.colors.deletion))
                 .child(format!("Could not load the PR: {err}")),
-            (None, None) => div()
-                .text_color(rgb(t.colors.faint))
-                .child("Loading the description…"),
+            (None, None) => div().text_color(rgb(t.colors.faint)).child(format!(
+                "{} Loading the description…",
+                components::spinner()
+            )),
         };
         let steps = match &self.prepare {
             Prepare::Ready(p, session) if p == pr => Some(session.as_ref()),
@@ -835,6 +836,11 @@ impl AppView {
                                 .gap(px(8.))
                                 .h(px(40.))
                                 .px(px(16.))
+                                .flex_none()
+                                .max_w_full()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .rounded(px(crate::settings::pill()))
                                 .bg(rgba(t.colors.glass_strong))
                                 .border_1()
@@ -858,7 +864,14 @@ impl AppView {
                             .text_size(crate::components::fs(16.))
                             .shadow_lg()
                         };
-                        let bar = div().flex().items_center().gap(px(10.));
+                        // Wraps instead of overlapping when the window is narrow.
+                        let bar = div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .items_center()
+                            .gap(px(10.))
+                            .px(px(16.));
                         match &self.prepare {
                             // Only a plan on its way, or one that failed, is
                             // worth a word here (T-115, T-119).
@@ -886,7 +899,11 @@ impl AppView {
                                                 "retry-plan",
                                                 ButtonKind::Secondary,
                                                 None,
-                                                "Retry",
+                                                if self.agent_available() {
+                                                    "Retry"
+                                                } else {
+                                                    "Set up agent"
+                                                },
                                                 Some(&self.kl(KeyAction::RetryAgent)),
                                             )
                                             .on_click(
@@ -925,7 +942,11 @@ impl AppView {
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .child(format!("Checking out {}…", pr.key())),
+                                        .child(format!(
+                                            "{} Checking out {}…",
+                                            components::spinner(),
+                                            pr.key()
+                                        )),
                                 ),
                             ),
                         }
