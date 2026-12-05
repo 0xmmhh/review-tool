@@ -46,8 +46,8 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
 | `m` | comment on the line (`⌘↵` adds it to the review) |
 | `V` then `y` | select lines, copy |
-| `a` | ask the agent about the cursor line |
-| `]n` / `[n` | next / previous agent note (`⇧M` turns it into a comment, `x` hides it) |
+| `a` | ask the agent about the cursor line (`⌘.` stops its answer) |
+| `]n` / `[n` | next / previous agent note (`x` hides it or shows it again, `e` shows more or less of it, `N` hides all) |
 | `]t` / `[t` | next / previous comment thread |
 | `s` | unified or split |
 | `tab` | switch between the Code and Conversation folder tabs on GitHub PRs |

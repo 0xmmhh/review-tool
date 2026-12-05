@@ -120,7 +120,7 @@ impl AppView {
                             ButtonKind::Secondary,
                             None,
                             "Back to code",
-                            None,
+                            Some(&self.kl(KeyAction::Cancel)),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.select_tab(Tab::Changes);

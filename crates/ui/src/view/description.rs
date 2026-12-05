@@ -887,7 +887,7 @@ impl AppView {
                                                 ButtonKind::Secondary,
                                                 None,
                                                 "Retry",
-                                                Some("R"),
+                                                Some(&self.kl(KeyAction::RetryAgent)),
                                             )
                                             .on_click(
                                                 |_, w, cx| {

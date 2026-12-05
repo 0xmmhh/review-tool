@@ -79,11 +79,29 @@ pub fn split_cols(width: f32) -> usize {
 /// Opacity of revealed context lines (C.3a "rendered dimmer").
 const DIM: f32 = 0.55;
 
+/// Draws a note's text as markdown: the source, and whether to show all of it.
+pub type NoteBody<'a> = &'a dyn Fn(&str, bool) -> gpui::AnyElement;
+
+/// The keys shown on a note's buttons, as the keymap (and `?`) spell them.
+#[derive(Debug, Clone, Default)]
+pub struct NoteKeys {
+    pub hide: String,
+    pub hide_all: String,
+    pub expand: String,
+}
+
+/// What a note card shows: text lines, whether it can grow, whether the
+/// buttons have room for key hints.
+#[derive(Debug, Clone, Copy)]
+struct NoteShape {
+    lines: u8,
+    long: bool,
+    narrow: bool,
+}
+
 /// What a click does to an agent note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteAct {
-    /// "Comment with this": the note becomes a held review comment.
-    Comment,
     /// Hide this note; a mark beside its line brings it back.
     Hide,
     Show,
@@ -159,8 +177,12 @@ pub struct Ctx<'a> {
     pub composer_open: f32,
     /// The unified view's sideways scroll, px (T-124).
     pub hscroll: f32,
-    /// A text field has the keys: the note keys (⇧M, x) don't work then.
+    /// A text field has the keys: the note keys (x, ⇧N) don't work then.
     pub typing: bool,
+    /// A note's text drawn as markdown: its source and whether it is shown
+    /// in full (else folded to two lines of styled text).
+    pub note_body: Option<NoteBody<'a>>,
+    pub note_keys: NoteKeys,
 }
 
 /// The colour of a file status badge.
@@ -523,7 +545,11 @@ fn line_cell(
                     let on = cx.on_note.clone();
                     slot.id(("note-show", idx))
                         .cursor_pointer()
-                        .tooltip(components::tooltip(t, "Show the hidden note", Some("x")))
+                        .tooltip(components::tooltip(
+                            t,
+                            "Show the hidden note",
+                            Some(&cx.note_keys.hide),
+                        ))
                         .child(components::icon(
                             Icon::MessageSquare,
                             11.,
@@ -693,31 +719,30 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
 }
 
 /// The agent's note under its line (C.4, v1-06): name, tag, "Only you see
-/// this", the text (two lines, or all of it when expanded), "Comment with
-/// this", "Hide", "Show more" and "Hide notes".
-fn note_row(
-    t: &Theme,
-    cx: &Ctx,
-    idx: usize,
-    tag: &str,
-    text: &str,
-    lines: u8,
-    long: bool,
-) -> gpui::Div {
+/// this", the text as markdown (two lines, or all of it when expanded),
+/// "Hide" and "Show more", and "Hide all" in the header.
+fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str, shape: NoteShape) -> gpui::Div {
+    let NoteShape {
+        lines,
+        long,
+        narrow,
+    } = shape;
     let tag_color = match tag {
         "Risk" => t.colors.deletion,
         "Question" => t.colors.note_fg,
         _ => t.colors.success,
     };
+    // No room: the buttons lose their key hints rather than leave the card.
+    let hints = !cx.typing && !narrow;
     let action = |id: &'static str, label: &str, key: Option<&str>, icon: Option<Icon>, act| {
         let on = cx.on_note.clone();
         components::button(
             t,
             (id, idx),
-            components::ButtonKind::Secondary,
+            components::ButtonKind::Card,
             icon,
             label,
-            key.filter(|_| !cx.typing),
+            key.filter(|_| hints),
         )
         .h(px(24.))
         .on_click(move |_, _, app| {
@@ -754,6 +779,8 @@ fn note_row(
                         .child(components::agent_icon(t, cx.agent, 16.))
                         .child(
                             div()
+                                .id(("note-by", idx))
+                                .tooltip(components::tooltip(t, "Only you see this", None))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(cx.agent.to_string()),
                         )
@@ -767,11 +794,18 @@ fn note_row(
                                 .child(tag.to_string()),
                         )
                         .child(div().flex_1())
+                        // Hides every note for now, not just this one (⇧N).
                         .child(
-                            div()
-                                .text_size(components::fs(13.))
-                                .text_color(rgb(t.colors.faint))
-                                .child("Only you see this"),
+                            components::button(
+                                t,
+                                ("note-hide-all", idx),
+                                components::ButtonKind::Card,
+                                None,
+                                "Hide all",
+                                hints.then_some(cx.note_keys.hide_all.as_str()),
+                            )
+                            .h(px(24.))
+                            .on_click(|_, w, app| w.dispatch_action(Box::new(HideNotes), app)),
                         ),
                 )
                 .child(
@@ -784,45 +818,35 @@ fn note_row(
                         .text_size(components::fs(15.))
                         .line_height(px(crate::rows::NOTE_LINE_H))
                         .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
-                        .child(text.to_string()),
+                        .child(match cx.note_body {
+                            Some(body) => body(text, expanded),
+                            None => text.to_string().into_any_element(),
+                        }),
                 )
                 .child(
                     div()
                         .flex_none()
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(action(
-                            "note-comment",
-                            "Comment with this",
-                            Some("⇧M"),
-                            Some(Icon::MessageSquare),
-                            NoteAct::Comment,
+                            "note-hide",
+                            "Hide",
+                            Some(&cx.note_keys.hide),
+                            None,
+                            NoteAct::Hide,
                         ))
-                        .child(action("note-hide", "Hide", Some("X"), None, NoteAct::Hide))
                         .when(long, |d| {
                             d.child(action(
                                 "note-expand",
                                 if expanded { "Show less" } else { "Show more" },
-                                None,
+                                Some(&cx.note_keys.expand),
                                 Some(Icon::ChevronsUpDown),
                                 NoteAct::Expand,
                             ))
-                        })
-                        .child(div().flex_1())
-                        // Hides every note for now, not just this one (⇧N).
-                        .child(
-                            components::button(
-                                t,
-                                ("note-hide-all", idx),
-                                components::ButtonKind::Secondary,
-                                None,
-                                "Hide notes",
-                                (!cx.typing).then_some("⇧N"),
-                            )
-                            .h(px(24.))
-                            .on_click(|_, w, app| w.dispatch_action(Box::new(HideNotes), app)),
-                        ),
+                        }),
                 ),
         )
 }
@@ -1169,8 +1193,16 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                     text,
                     lines,
                     long,
+                    narrow,
                     ..
-                } => note_row(t, cx, *idx, tag, text, *lines, *long).into_any_element(),
+                } => {
+                    let shape = NoteShape {
+                        lines: *lines,
+                        long: *long,
+                        narrow: *narrow,
+                    };
+                    note_row(t, cx, *idx, tag, text, shape).into_any_element()
+                }
             })
         })
         .when(after > 0., |d| d.child(div().flex_none().h(px(after))));

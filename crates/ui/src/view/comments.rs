@@ -505,9 +505,21 @@ impl AppView {
                                         }),
                                 ),
                         )
-                        // T-116: the lines the thread is about, from the
-                        // PR's head, the commented one marked.
-                        .children(line.and_then(|l| self.thread_snippet(path, l)))
+                        // The end of the diff the thread is on, coloured as the
+                        // diff is (as GitHub shows it); without it (an older
+                        // cache) the lines from the PR's head, the commented
+                        // one marked (T-116).
+                        .children(
+                            entries
+                                .first()
+                                .and_then(|e| match &e.kind {
+                                    git::EntryKind::Inline {
+                                        diff_hunk: Some(h), ..
+                                    } => self.thread_hunk(h),
+                                    _ => None,
+                                })
+                                .or_else(|| line.and_then(|l| self.thread_snippet(path, l))),
+                        )
                         .children(entries.iter().enumerate().map(|(i, e)| {
                             div()
                                 .px(px(14.))
@@ -536,6 +548,70 @@ impl AppView {
                 )
             }
         }
+    }
+
+    /// The last four lines of the diff hunk a thread is on, numbered and
+    /// coloured like the diff: added green, removed red.
+    pub(super) fn thread_hunk(&self, hunk: &str) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let lines = crate::timeline::hunk_tail(hunk, 4).filter(|l| !l.is_empty())?;
+        let num = |n: Option<u32>| {
+            div()
+                .w(px(40.))
+                .flex_none()
+                .pr(px(8.))
+                .text_right()
+                .text_color(rgb(t.diff.faint))
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
+        Some(
+            div()
+                .bg(rgb(t.colors.sunken))
+                .border_b_1()
+                .border_color(rgba(t.colors.hairline))
+                .font_family(diffview::mono())
+                .text_size(diffview::code_px())
+                .line_height(crate::components::fs(20.))
+                .children(lines.into_iter().map(|l| {
+                    let (bg, rail) = match l.sign {
+                        '+' => (Some(t.diff.add_bg), t.diff.add_rail),
+                        '-' => (Some(t.diff.del_bg), t.diff.del_rail),
+                        _ => (None, 0),
+                    };
+                    div()
+                        .flex()
+                        .when_some(bg, |d, bg| d.bg(rgb(bg)))
+                        .child(num(l.old))
+                        .child(num(l.new))
+                        .child(
+                            div()
+                                .w(px(3.))
+                                .flex_none()
+                                .when(bg.is_some(), |d| d.bg(rgb(rail))),
+                        )
+                        .child(
+                            div()
+                                .w(px(20.))
+                                .flex_none()
+                                .text_center()
+                                .text_color(rgb(t.diff.muted))
+                                .child(if l.sign == ' ' {
+                                    String::new()
+                                } else {
+                                    l.sign.to_string()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(rgb(t.diff.text))
+                                .child(l.text.replace('\t', "    ")),
+                        )
+                })),
+        )
     }
 
     /// Up to three lines of `path` ending at `line`, for a comment thread.

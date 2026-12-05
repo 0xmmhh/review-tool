@@ -134,6 +134,20 @@ impl AppView {
             self.open_settings(cx);
             return cx.notify();
         }
+        if action == KeyAction::StopAsk {
+            if self.ask_running() {
+                self.stop_ask();
+            } else {
+                self.show_toast("The agent is not answering".into(), cx);
+            }
+            return cx.notify();
+        }
+        if action == KeyAction::OpenLocal {
+            if matches!(self.nav.screen, Screen::Queue) && !self.overlay_open() {
+                self.pick_local_repository(cx);
+            }
+            return cx.notify();
+        }
         if action == KeyAction::RetryAgent {
             self.retry_agent(cx);
             return cx.notify();
@@ -452,7 +466,7 @@ impl AppView {
         let here = (self.nav.step, self.hunk_cur, self.line_cur);
         match a {
             KeyAction::ToggleNotes => self.toggle_notes(cx),
-            KeyAction::NoteComment | KeyAction::NoteDismiss if self.notes_hidden => {
+            KeyAction::NoteDismiss | KeyAction::ToggleNoteText if self.notes_hidden => {
                 self.show_toast(
                     format!(
                         "AI notes are hidden, {} shows them",
@@ -481,25 +495,27 @@ impl AppView {
                 };
                 self.jump_to_note(step, h, line);
             }
-            KeyAction::NoteComment | KeyAction::NoteDismiss => {
+            KeyAction::ToggleNoteText => {
+                match (self.notes_in_order().into_iter()).find(|n| (n.1, n.2, n.3) == here) {
+                    Some((i, ..)) => self.note_action(i, diffview::NoteAct::Expand, cx),
+                    None => self.show_toast(
+                        "No agent note on this line, ]n jumps to the next one".into(),
+                        cx,
+                    ),
+                }
+            }
+            KeyAction::NoteDismiss => {
                 let at = self
                     .notes_in_order()
                     .into_iter()
                     .find(|n| (n.1, n.2, n.3) == here);
                 // `x` on the line of a hidden note shows it again.
-                let hidden = (a == KeyAction::NoteDismiss)
-                    .then(|| self.hidden_notes_in_order())
-                    .and_then(|v| v.into_iter().find(|n| (n.1, n.2, n.3) == here));
+                let hidden = self
+                    .hidden_notes_in_order()
+                    .into_iter()
+                    .find(|n| (n.1, n.2, n.3) == here);
                 match (at, hidden) {
-                    (Some((i, ..)), _) => self.note_action(
-                        i,
-                        if a == KeyAction::NoteComment {
-                            diffview::NoteAct::Comment
-                        } else {
-                            diffview::NoteAct::Hide
-                        },
-                        cx,
-                    ),
+                    (Some((i, ..)), _) => self.note_action(i, diffview::NoteAct::Hide, cx),
                     (None, Some((i, ..))) => self.note_action(i, diffview::NoteAct::Show, cx),
                     (None, None) => self.show_toast(
                         "No agent note on this line, ]n jumps to the next one".into(),

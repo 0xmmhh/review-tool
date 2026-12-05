@@ -497,7 +497,7 @@ impl AppView {
                                             ButtonKind::Secondary,
                                             Some(Icon::X),
                                             "Stop",
-                                            None,
+                                            Some(&self.kl(KeyAction::StopAsk)),
                                         )
                                         .on_click(|_, w, cx| w.dispatch_action(Box::new(StopAsk), cx))
                                     } else {

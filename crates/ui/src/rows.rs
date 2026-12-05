@@ -17,6 +17,10 @@ pub const COMPOSER_H: f32 = 150.;
 pub const DRAFT_H: f32 = 90.;
 /// An agent note card under its line (C.4, v1-06).
 pub const NOTE_H: f32 = 140.;
+/// Width of a character of a note's 15 px text, px. The font is monospaced
+/// at about 0.55 em; a little over, so a card is never short.
+const BODY_EM: f32 = 8.5;
+
 /// One text line of a note card.
 pub const NOTE_LINE_H: f32 = 21.;
 
@@ -25,15 +29,53 @@ pub fn note_height(lines: u8) -> f32 {
     NOTE_H + NOTE_LINE_H * (f32::from(lines.max(2)) - 2.)
 }
 
-/// About how many lines `text` wraps to in a note card of a diff column
-/// `width` px wide (proportional 15 px text, ~0.5 em a character; rounded
-/// up so the card is never short).
-pub fn note_lines(text: &str, width: f32) -> usize {
-    let room = (width - 70.).max(100.);
-    let cols = (room / 8.).floor().max(10.) as usize;
-    text.lines()
-        .map(|l| l.chars().count().div_ceil(cols).max(1))
-        .sum()
+/// About how many `NOTE_LINE_H` lines the markdown `text` fills in a note
+/// card of a diff column `width` px wide, drawn in full (proportional 15 px
+/// text, ~0.5 em a character; rounded up so the card is never short). The
+/// block heights follow `AppView::render_markdown_with`.
+pub fn note_md_lines(text: &str, width: f32) -> usize {
+    use crate::markdown::{Block, parse, plain};
+    // The renderer's measure is at most 720 px.
+    let room = (width - 70.).clamp(100., 720.);
+    let wrap = |s: &str, room: f32, em: f32| -> f32 {
+        let cols = (room / em).floor().max(10.) as usize;
+        s.lines()
+            .map(|l| l.chars().count().div_ceil(cols).max(1))
+            .sum::<usize>()
+            .max(1) as f32
+    };
+    let mut height = 0.;
+    let mut groups = 0;
+    let mut in_list = false;
+    for b in parse(text) {
+        let item = matches!(b, Block::Item { .. });
+        if item && in_list {
+            height += 4.;
+        } else {
+            height += if groups > 0 { 12. } else { 0. };
+            groups += 1;
+        }
+        in_list = item;
+        height += match &b {
+            Block::Paragraph(r) => wrap(&plain(r), room, BODY_EM) * NOTE_LINE_H,
+            Block::Quote(r) => wrap(&plain(r), room - 16., BODY_EM) * NOTE_LINE_H,
+            Block::Item { depth, runs, .. } => {
+                let indent = 6. + *depth as f32 * 22. + 24.;
+                wrap(&plain(runs), room - indent, BODY_EM) * NOTE_LINE_H
+            }
+            // 21/18/16 px headings on 27/23/21 px lines, with space above
+            // and, for the first two levels, a rule below.
+            Block::Heading { level, runs } => match level {
+                1 => wrap(&plain(runs), room, 12.) * 27. + 19.,
+                2 => wrap(&plain(runs), room, 10.) * 23. + 19.,
+                _ => wrap(&plain(runs), room, 9.5) * 21. + 6.,
+            },
+            Block::Code(code) => wrap(code.trim_end(), room - 30., 8.5) * 20. + 22.,
+            Block::Rule => 9.,
+            Block::Table { rows, .. } => (rows.len() + 1) as f32 * 36. + 2.,
+        };
+    }
+    ((height / NOTE_LINE_H).ceil() as usize).max(1)
 }
 
 /// One hunk of the step with everything the layout needs.
@@ -119,6 +161,8 @@ pub enum Row {
         lines: u8,
         /// The text needs more than two lines, so it can be expanded.
         long: bool,
+        /// Too narrow for the buttons' key hints.
+        narrow: bool,
     },
     /// A comment held for the review (store draft `id`), under its line.
     Draft {
@@ -948,10 +992,17 @@ mod tests {
         assert_eq!(note_height(2), NOTE_H);
         assert_eq!(note_height(0), NOTE_H);
         assert_eq!(note_height(5), NOTE_H + 3. * NOTE_LINE_H);
-        // 800 px wide: (800 - 70) / 8 = 91 characters a line.
-        assert_eq!(note_lines("short", 800.), 1);
-        assert_eq!(note_lines(&"x".repeat(200), 800.), 3);
-        assert_eq!(note_lines("one\ntwo\nthree", 800.), 3);
+        // 800 px wide: the measure caps at 720 px, 84 characters a line.
+        assert_eq!(note_md_lines("short", 800.), 1);
+        assert_eq!(note_md_lines(&"x".repeat(200), 800.), 3);
+        // 600 px wide: 62 characters a line, so 66 wrap to two.
+        assert_eq!(note_md_lines(&"x".repeat(66), 600.), 2);
+        // Two paragraphs: two lines and the 12 px between them.
+        assert_eq!(note_md_lines("one\n\ntwo", 800.), 3);
+        // A list is tight, a code block adds its lines and padding.
+        assert_eq!(note_md_lines("- a\n- b\n- c", 800.), 4);
+        assert_eq!(note_md_lines("```\nlet a = 1;\nlet b = 2;\n```", 800.), 3);
+        assert!(note_md_lines("# Title\n\ntext", 800.) >= 4);
     }
 
     #[test]

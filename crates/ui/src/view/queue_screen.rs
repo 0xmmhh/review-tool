@@ -371,7 +371,7 @@ impl AppView {
                                     ButtonKind::Secondary,
                                     None,
                                     "Open local repository…",
-                                    None,
+                                    Some(&self.kl(KeyAction::OpenLocal)),
                                 )
                                 .on_click(pick_local),
                             )
@@ -383,7 +383,7 @@ impl AppView {
                                         ButtonKind::Secondary,
                                         None,
                                         "Open PR from link…",
-                                        None,
+                                        Some(&self.kl(KeyAction::Filter)),
                                     )
                                     .on_click(open_pr_link),
                                 )

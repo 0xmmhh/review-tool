@@ -163,6 +163,66 @@ impl AppView {
         cx.notify();
     }
 
+    /// An agent note's text. In full: the markdown blocks. Folded: one
+    /// paragraph of styled text (bold, italic, code, links) that the caller
+    /// clamps to two lines.
+    pub(super) fn note_markdown(&self, text: &str, full: bool) -> gpui::AnyElement {
+        use markdown::{Block, Run, Style};
+        let blocks = markdown::parse(text);
+        let ink = self.theme.colors.ink;
+        if full {
+            return self
+                .render_markdown_with(&blocks, ink, |_| 1.)
+                .into_any_element();
+        }
+        let plain = |s: String| Run {
+            text: s,
+            style: Style::default(),
+        };
+        let mut runs: Vec<Run> = Vec::new();
+        for b in &blocks {
+            if !runs.is_empty() {
+                runs.push(plain(" ".into()));
+            }
+            match b {
+                Block::Paragraph(r) | Block::Quote(r) => runs.extend(r.iter().cloned()),
+                Block::Heading { runs: r, .. } => runs.extend(r.iter().cloned().map(|mut x| {
+                    x.style.bold = true;
+                    x
+                })),
+                Block::Item {
+                    ordinal, runs: r, ..
+                } => {
+                    runs.push(plain(
+                        ordinal.map_or("• ".to_string(), |n| format!("{n}. ")),
+                    ));
+                    runs.extend(r.iter().cloned());
+                }
+                Block::Code(code) => runs.push(Run {
+                    text: code.split_whitespace().collect::<Vec<_>>().join(" "),
+                    style: Style {
+                        code: true,
+                        ..Style::default()
+                    },
+                }),
+                Block::Table { header, rows } => {
+                    let cells = std::iter::once(header).chain(rows).flatten();
+                    runs.push(plain(
+                        cells
+                            .map(|c| markdown::plain(c))
+                            .collect::<Vec<_>>()
+                            .join(" | "),
+                    ));
+                }
+                Block::Rule => {
+                    runs.pop();
+                }
+            }
+        }
+        self.render_markdown_with(&[Block::Paragraph(runs)], ink, |_| 1.)
+            .into_any_element()
+    }
+
     pub(super) fn render_markdown(&self, blocks: &[markdown::Block]) -> gpui::Div {
         self.render_markdown_with(blocks, self.theme.colors.muted, |_| 1.)
     }

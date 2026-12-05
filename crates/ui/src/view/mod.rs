@@ -306,6 +306,8 @@ pub struct AppView {
     reviewing: Option<Target>,
     /// The sidebar's step list, kept on the current step (T-061).
     steps_scroll: ScrollHandle,
+    /// The AI summary's body in the sidebar.
+    summary_scroll: ScrollHandle,
     /// The PR's conversation (T-023/T-062): cached, then fresh.
     conversation: Option<(PrRef, Vec<git::Entry>)>,
     conversation_error: Option<String>,
@@ -384,7 +386,7 @@ pub struct AppView {
     ask_scroll: ScrollHandle,
     /// The PR description page (j/k scroll it).
     desc_scroll: ScrollHandle,
-    /// Clicks on note cards ("Comment with this", "Dismiss"), set at start.
+    /// Clicks on note cards ("Hide", "Show more"), set at start.
     note_handler: Option<diffview::NoteHandler>,
     row_handler: Option<diffview::RowHandler>,
     /// The session being planned by the agent (its key) and since when;
@@ -916,6 +918,7 @@ impl AppView {
             toast: None,
             toast_error: false,
             steps_scroll: ScrollHandle::new(),
+            summary_scroll: ScrollHandle::new(),
             conversation: None,
             conversation_error: None,
             conv_scroll: ScrollHandle::new(),

@@ -48,8 +48,8 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
 | `m` | comment on the line (`⌘↵` adds it to the review) |
 | `V` then `y` | select lines, copy |
-| `a` | ask the agent about the cursor line |
-| `]n` / `[n` | next / previous agent note (`⇧M` turns it into a comment, `x` hides it) |
+| `a` | ask the agent about the cursor line (`⌘.` stops its answer) |
+| `]n` / `[n` | next / previous agent note (`x` hides it or shows it again, `e` shows more or less of it, `N` hides all) |
 | `]t` / `[t` | next / previous comment thread |
 | `s` | unified or split |
 | `tab` | switch between the Code and Conversation folder tabs on GitHub PRs |
@@ -90,7 +90,9 @@ Windows 10 or 11 (x64) puts `review.exe` in `%LOCALAPPDATA%\Programs\Review`, wi
 irm https://github.com/0xmmhh/review-tool/releases/download/TAG/install.ps1 | iex
 ```
 
-Both need Git and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). The builds are not signed yet:
+The installer first checks for Git and the [GitHub CLI](https://cli.github.com) without a sound. If one is missing it finds your package manager (Homebrew or MacPorts on macOS; winget, Scoop or Chocolatey on Windows), **shows the exact command it would run and asks before running it**, then offers `gh auth login`. Nothing changes before you answer `y`. To skip the questions pass `--yes` (macOS: `... | sh -s -- --yes`) or set `$env:REVIEW_YES = '1'` (Windows). To see every screen, error and choice without installing anything: `sh scripts/install-demo.sh` or `.\scripts\install-demo.ps1`.
+
+Every release file carries a build attestation: `gh attestation verify Review-arm64.zip --repo 0xmmhh/review-tool` proves it was built by this repository's workflow from the tagged commit. The builds are not code-signed yet:
 
 - **macOS:** the script needs no extra step. A zip opened from the browser says the app "is damaged"; run `xattr -dr com.apple.quarantine Review.app` once.
 - **Windows:** SmartScreen may warn on first start; choose **More info**, then **Run anyway**.

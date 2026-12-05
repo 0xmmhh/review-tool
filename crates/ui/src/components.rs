@@ -12,6 +12,31 @@ use shell::theme::{Theme, scale};
 
 use crate::assets::Icon;
 
+/// A slim scroll indicator for the right edge of a scrolled area (put it in
+/// a `relative` box around the area): a rounded bar as long as the visible
+/// share of the content, at the place the content is scrolled to, in the
+/// theme's muted colour. `None` while everything fits or before the first
+/// layout.
+pub fn scroll_thumb(t: &Theme, handle: &gpui::ScrollHandle) -> Option<Div> {
+    let view = f32::from(handle.bounds().size.height);
+    let max = f32::from(handle.max_offset().y);
+    if view <= 0. || max <= 0.5 {
+        return None;
+    }
+    let bar = (view * view / (view + max)).clamp(18., view);
+    let top = (-f32::from(handle.offset().y)).clamp(0., max) / max * (view - bar);
+    Some(
+        div()
+            .absolute()
+            .top(px(top))
+            .right(px(0.))
+            .w(px(3.))
+            .h(px(bar))
+            .rounded_full()
+            .bg(rgba(with_alpha(t.colors.muted, 0x70))),
+    )
+}
+
 /// An outline icon tinted with `color` (`0xRRGGBB`).
 pub fn icon(icon: Icon, size: f32, color: u32) -> Svg {
     svg()
@@ -30,6 +55,12 @@ pub fn fs(v: f32) -> gpui::Pixels {
 /// A small key chip: `esc`, `⌘B`, `L`. 1git style: sm text, 4px radius,
 /// strong hairline border, `sunken2` fill, faint text.
 pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
+    // muted, not faint: a key hint is read at a glance (T-136)
+    keycap_in(t, label, t.colors.muted)
+}
+
+/// A keycap whose letter is drawn in `color`.
+pub fn keycap_in(t: &Theme, label: impl Into<SharedString>, color: u32) -> Div {
     div()
         .flex_none()
         .h(px(KEYCAP_HEIGHT))
@@ -45,8 +76,7 @@ pub fn keycap(t: &Theme, label: impl Into<SharedString>) -> Div {
         .text_size(fs(scale::text("sm").0))
         .line_height(px(KEYCAP_HEIGHT - 2.))
         .font_weight(FontWeight::MEDIUM)
-        // muted, not faint: a key hint is read at a glance (T-136)
-        .text_color(rgb(t.colors.muted))
+        .text_color(rgb(color))
         .child(SharedString::from(shell::platform::key_text(&label.into())))
 }
 
@@ -107,6 +137,10 @@ pub enum ButtonKind {
     /// Grey fill with the deletion colour for its text: a verdict that blocks
     /// the merge ("Request changes").
     Danger,
+    /// `Secondary` on a card that is itself grey (an agent note): filled as
+    /// `Secondary` is on hover, the label and the key hint a little brighter,
+    /// so they don't sink into the card.
+    Card,
 }
 
 /// A 28px button: optional leading icon, label, optional trailing keycap.
@@ -129,6 +163,13 @@ pub fn button(
         ButtonKind::Secondary => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.ink, None),
         ButtonKind::Ghost => (None, rgba(c.glass_hover), c.muted, None),
         ButtonKind::Danger => (Some(rgb(c.sunken2)), rgba(c.glass_hover), c.deletion, None),
+        // Filled as a hovered `Secondary` is, so it shows on a grey card.
+        ButtonKind::Card => (
+            Some(rgba(c.glass_hover)),
+            rgba(c.glass_hover),
+            crisp(t, c.ink),
+            None,
+        ),
     };
     div()
         .id(id)
@@ -148,7 +189,23 @@ pub fn button(
         .hover(move |s| s.bg(hover))
         .when_some(leading, |d, i| d.child(icon(i, scale::ICON_SM, fg)))
         .child(label.to_string())
-        .when_some(key, |d, k| d.child(keycap(t, k.to_string())))
+        .when_some(key, |d, k| match kind {
+            ButtonKind::Card => d.child(keycap_in(t, k.to_string(), fg)),
+            _ => d.child(keycap(t, k.to_string())),
+        })
+}
+
+/// `color` pushed 40% towards the extreme (white or black) that stands out
+/// most from a grey fill: the same hue, a little more contrast.
+fn crisp(t: &Theme, color: u32) -> u32 {
+    let fill = t.colors.sunken2;
+    let extreme =
+        if shell::theme::contrast(0xffffff, fill) >= shell::theme::contrast(0x000000, fill) {
+            0xffffff
+        } else {
+            0x000000
+        };
+    shell::theme::mix(color, extreme, 0.4)
 }
 
 /// A bare outline icon button (refresh, search, sliders).
