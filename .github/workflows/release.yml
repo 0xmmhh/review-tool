@@ -82,6 +82,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the attestation below: GitHub signs a statement that these files
+      # were built by this workflow from this commit.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -93,18 +97,32 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum Review-*.zip > SHA256SUMS && cat SHA256SUMS
 
-      # A draft: nothing is public until someone checks the assets and
-      # presses Publish. A tag with a dash (v0.1.0-beta.1) is a prerelease.
       # GitHub's /latest skips prereleases, so the attached install scripts
-      # download this tag's files.
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # carry this tag and download this tag's files.
+      - name: Install scripts for this tag
         run: |
           sed "s/\${REVIEW_VERSION:-latest}/\${REVIEW_VERSION:-$GITHUB_REF_NAME}/" scripts/install.sh > dist/install.sh
           sed "s/else { 'latest' }/else { '$GITHUB_REF_NAME' }/" scripts/install.ps1 > dist/install.ps1
           grep -q "$GITHUB_REF_NAME" dist/install.sh
           grep -q "$GITHUB_REF_NAME" dist/install.ps1
+
+      # Anyone can check a download with:
+      #   gh attestation verify Review-arm64.zip --repo 0xmmhh/review-tool
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/Review-*.zip
+            dist/SHA256SUMS
+            dist/install.sh
+            dist/install.ps1
+
+      # A draft: nothing is public until someone checks the assets and
+      # presses Publish. A tag with a dash (v0.1.0-beta.1) is a prerelease.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           pre=
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" --draft $pre --verify-tag --generate-notes \
