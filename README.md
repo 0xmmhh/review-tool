@@ -150,8 +150,6 @@ Rust and [GPUI](https://www.gpui.rs) (the UI framework of Zed), tree-sitter, SQL
 | `store` | SQLite: approvals, seen lines, drafts, plan cache |
 | `ui` | the `review` app |
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (parts are out of date) and [docs/DECISIONS.md](docs/DECISIONS.md).
-
 ## Development
 
 ```sh
@@ -160,9 +158,9 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (parts are out of date) and
 ./scripts/shot.sh out.png [theme] [repo] # screenshot of the app's own window
 ```
 
-Work is tracked in `tasks/` (one card per task, see [tasks/INDEX.md](tasks/INDEX.md)) and lands on `main` as one squashed commit per task, only when `check.sh` passes. [docs/HANDOFF.md](docs/HANDOFF.md) holds the current state and conventions.
+Work lands on `main` as one squashed commit per task, only when `check.sh` passes.
 
-**UI and shortcuts:** When changing a button, label, or keyboard action, update its on-screen hint, the in-app `?` sheet ([keymap](crates/shell/src/keymap.rs)), and the relevant Keys/workflow entries in this README and [the public release README](release/README.public.md) in the same change. Put deferred UX work in [the handoff backlog](docs/HANDOFF.md#next-steps-after-the-desktop-tab-redesign), not in the current shortcut reference.
+**UI and shortcuts:** When changing a button, label, or keyboard action, update its on-screen hint, the in-app `?` sheet ([keymap](crates/shell/src/keymap.rs)), and the relevant Keys/workflow entries in this README and [the public release README](release/README.public.md) in the same change.
 
 ## License
 
