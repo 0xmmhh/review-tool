@@ -611,7 +611,10 @@ gpui::actions!(
         ReadDescriptionAct,
         AskBackAct,
         VisualYankAct,
-        VisualEscAct
+        VisualEscAct,
+        ConfirmAct,
+        CancelAct,
+        NextThreadAct
     ]
 );
 gpui::actions!(

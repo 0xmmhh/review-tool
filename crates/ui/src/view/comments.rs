@@ -807,7 +807,13 @@ impl AppView {
                                         None => "comment on GitHub".to_string(),
                                     };
                                     if self.composing == Some(Field::Reply) {
-                                        d.child(self.hint("esc", "cancel writing")).child(
+                                        d.child(self.act_btn(
+                                            "reply-cancel",
+                                            "esc",
+                                            "cancel writing",
+                                            || Box::new(CancelAct),
+                                        ))
+                                        .child(
                                             components::button(
                                                 t,
                                                 "reply-send",
@@ -823,20 +829,29 @@ impl AppView {
                                             ),
                                         )
                                     } else {
-                                        d.child(self.hint(
+                                        d.child(self.act_btn(
+                                            "reply-start",
                                             "↵",
                                             if place.is_some() {
                                                 "reply in thread"
                                             } else {
                                                 "reply"
                                             },
+                                            || Box::new(ConfirmAct),
                                         ))
-                                        .child(self.hint(
+                                        .child(self.act_btn(
+                                            "next-thread",
                                             &self.kl2(KeyAction::NextThread, KeyAction::PrevThread),
                                             "threads",
+                                            || Box::new(NextThreadAct),
                                         ))
                                         .when(place.is_some(), |d| {
-                                            d.child(self.hint("esc", "whole conversation"))
+                                            d.child(self.act_btn(
+                                                "whole-conversation",
+                                                "esc",
+                                                "whole conversation",
+                                                || Box::new(CancelAct),
+                                            ))
                                         })
                                         .child(self.hint(
                                             &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),

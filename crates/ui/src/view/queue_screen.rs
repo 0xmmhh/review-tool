@@ -476,7 +476,9 @@ impl AppView {
                                             self.filter_field.as_ref().map(Textarea::new),
                                         ),
                                     )
-                                    .child(self.hint("esc", "clear")),
+                                    .child(self.act_btn("filter-clear", "esc", "clear", || {
+                                        Box::new(CancelAct)
+                                    })),
                             )
                         },
                     )

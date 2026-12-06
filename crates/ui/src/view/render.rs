@@ -194,6 +194,20 @@ impl AppView {
             .on_action(cx.listener(|this, action: &OpenAiNote, _, cx| {
                 this.open_ai_note(action.0, cx);
             }))
+            // Buttons that do what ↵, esc and ]t do (T-216: whatever has a
+            // key can be clicked).
+            .on_action(cx.listener(|this, _: &ConfirmAct, _w, cx| {
+                this.dispatch(KeyAction::Confirm, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &CancelAct, _w, cx| {
+                this.dispatch(KeyAction::Cancel, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NextThreadAct, _w, cx| {
+                this.dispatch(KeyAction::NextThread, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &RetryAct, _w, cx| {
                 this.retry_agent(cx);
                 cx.notify();

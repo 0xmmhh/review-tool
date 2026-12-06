@@ -318,7 +318,9 @@ impl AppView {
                                 .px(px(18.))
                                 .rounded(px(crate::settings::pill()))
                                 .text_size(crate::components::fs(16.))
-                                .shadow_lg(),
+                                .shadow_lg()
+                                // A click does what ↵ does (T-216).
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(ConfirmAct), cx)),
                             ),
                     ),
             )
@@ -865,6 +867,8 @@ impl AppView {
                             .rounded(px(crate::settings::pill()))
                             .text_size(crate::components::fs(16.))
                             .shadow_lg()
+                            // A click does what ↵ does (T-216: it did nothing).
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ConfirmAct), cx))
                         };
                         // Wraps instead of overlapping when the window is narrow.
                         let bar = div()

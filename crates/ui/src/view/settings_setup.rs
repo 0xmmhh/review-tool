@@ -353,6 +353,29 @@ impl AppView {
         groups
     }
 
+    /// A key hint in the key sheet that a click presses (T-216).
+    fn help_btn(
+        &self,
+        id: &'static str,
+        cap: &str,
+        label: &'static str,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .id(id)
+            .cursor_pointer()
+            .rounded(px(crate::settings::rr(6.)))
+            .hover(|d| d.bg(rgba(t.colors.glass_hover)))
+            .child(components::hint(t, cap, label))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let ch = (key.chars().count() == 1).then_some(key);
+                this.help_press(key, ch, (false, false, false, false), cx);
+                cx.notify();
+            }))
+    }
+
     /// `?`: every key by group, what it does, and how to change it (T-133).
     pub(super) fn render_help(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
@@ -472,7 +495,7 @@ impl AppView {
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .child("Keyboard"),
                             )
-                            .child(self.hint("esc", "close")),
+                            .child(self.help_btn("help-close", "esc", "close", "escape", cx)),
                     )
                     .child(
                         div()
@@ -541,8 +564,8 @@ impl AppView {
                                     .flex()
                                     .gap(px(14.))
                                     .child(self.hint("j k", "pick"))
-                                    .child(self.hint("↵", "change"))
-                                    .child(self.hint("r", "reset")),
+                                    .child(self.help_btn("help-change", "↵", "change", "enter", cx))
+                                    .child(self.help_btn("help-reset", "r", "reset", "r", cx)),
                             ),
                     ),
             )
