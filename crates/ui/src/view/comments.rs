@@ -750,11 +750,12 @@ impl AppView {
                     .collect()
             }
         };
-        self.card()
+        // No box of its own and no "Conversation" heading: the tab's box
+        // holds the timeline, the open tab names it (T-209).
+        div()
             .size_full()
             .flex()
             .flex_col()
-            // No "Conversation" heading: the open tab already says it (T-209).
             .child(
                 div()
                     .id("conversation")
