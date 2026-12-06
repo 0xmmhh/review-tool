@@ -754,22 +754,7 @@ impl AppView {
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(px(20.))
-                    .py(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .border_b_1()
-                    .border_color(rgba(t.colors.hairline))
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(19.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("Conversation"),
-                    ),
-            )
+            // No "Conversation" heading: the open tab already says it (T-209).
             .child(
                 div()
                     .id("conversation")
