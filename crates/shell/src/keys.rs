@@ -145,7 +145,7 @@ impl KeyAction {
             KeyAction::Yank => "y",
             KeyAction::NextStep => "⌘J",
             KeyAction::PrevStep => "⌘K",
-            KeyAction::AskAgent => "a",
+            KeyAction::AskAgent => "A",
             KeyAction::ReadDescription => "d",
             KeyAction::ConversationTab => "c",
             KeyAction::VerdictTab => "v",

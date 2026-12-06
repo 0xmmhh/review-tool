@@ -272,7 +272,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
-    (Mode::Normal, &["a"], KeyAction::AskAgent),
+    (Mode::Normal, &["shift-a"], KeyAction::AskAgent),
     (Mode::Normal, &["d"], KeyAction::ReadDescription),
     (Mode::Normal, &["c"], KeyAction::ConversationTab),
     (Mode::Normal, &["v"], KeyAction::VerdictTab),
@@ -300,7 +300,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::VisualLine, &["ctrl-u"], KeyAction::HalfPageUp),
     (Mode::VisualLine, &["y"], KeyAction::Yank),
     (Mode::VisualLine, &["escape"], KeyAction::Cancel),
-    (Mode::VisualLine, &["a"], KeyAction::AskAgent),
+    (Mode::VisualLine, &["shift-a"], KeyAction::AskAgent),
     // Insert mode: the focused text field owns everything except escape.
     (Mode::Insert, &["escape"], KeyAction::Cancel),
     // The Ask field has the focus while an answer runs: Stop works there too.
@@ -369,7 +369,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
     (
         "Panels",
         &[
-            (KeyAction::AskAgent, "Ask the agent"),
+            (KeyAction::AskAgent, "Open or close Ask"),
             (KeyAction::StopAsk, "Stop the agent's answer"),
             (KeyAction::ReadDescription, "Sidebar with the description"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
@@ -1159,7 +1159,7 @@ mod tests {
             acts(&[KeyAction::MoveDown])
         );
         assert_eq!(
-            press(&mut km, Mode::VisualLine, "a", 0),
+            press(&mut km, Mode::VisualLine, "shift-a", 0),
             acts(&[KeyAction::AskAgent])
         );
         assert_eq!(
@@ -1275,7 +1275,7 @@ mod tests {
             (
                 "Panels",
                 &[
-                    ("a", "Ask the agent"),
+                    ("A", "Open or close Ask"),
                     ("⌘.", "Stop the agent's answer"),
                     ("d", "Sidebar with the description"),
                     ("gd", "Draft your PR's description"),
