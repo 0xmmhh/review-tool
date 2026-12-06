@@ -29,6 +29,8 @@ pub fn ensure(dir: &Path, reset: bool) -> Result<PathBuf, String> {
         ));
     }
     if reset && exists {
+        // Its progress lives in the app database, keyed by this folder.
+        crate::session::forget_local(dir);
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
     }
     if !dir.join(MARKER).exists() {

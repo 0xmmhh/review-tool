@@ -147,11 +147,12 @@ impl Session {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let hunks = diff::parse_unified_diff(&raw);
-        let git_dir = git(&repo, &["rev-parse", "--absolute-git-dir"])
-            .map(|s| PathBuf::from(s.trim()))
-            .ok();
-        let store = git_dir.and_then(|d| store::Store::open(d.join("review.sqlite")).ok());
-        let key = store::pr_key("local", &repo_name, 0) + &format!("@{scope}");
+        // Progress lives in the app's own database, keyed by the repository's
+        // full path (review 2026-12-06, SEC-12): a database inside the
+        // reviewed repository's `.git` could have been written by someone
+        // else, and two repositories with the same name kept apart.
+        let store = app_store();
+        let key = local_key(&repo, &scope);
         Ok(Self {
             base: Some(base.trim().into()),
             ..Self::from_hunks(repo, repo_name, branch, target, hunks, store, key)
@@ -162,10 +163,7 @@ impl Session {
     /// `git diff base...head`. Progress lives in the app database under the
     /// PR's key, so it survives re-cloning.
     pub fn from_pr(worktree: PathBuf, detail: &git::PrDetail, hunks: Vec<Hunk>) -> Self {
-        let store = app_support_dir().and_then(|d| {
-            std::fs::create_dir_all(&d).ok()?;
-            store::Store::open(d.join("review.db")).ok()
-        });
+        let store = app_store();
         let key = store::pr_key(&detail.pr.owner, &detail.pr.repo, detail.pr.number);
         let base = git(
             &worktree,
@@ -744,11 +742,50 @@ fn read_inside(repo: &Path, path: &str) -> Option<String> {
     std::fs::read_to_string(full).ok()
 }
 
+/// The app's database of review progress (`review.db` in the app folder).
+fn app_store() -> Option<store::Store> {
+    let d = app_support_dir()?;
+    std::fs::create_dir_all(&d).ok()?;
+    store::Store::open(d.join("review.db")).ok()
+}
+
+/// Forget the saved progress of every local review of `repo` (the sandbox's
+/// reset).
+pub fn forget_local(repo: &Path) {
+    if let Some(s) = app_store() {
+        let prefix = local_key(repo, "");
+        if let Err(e) = s.forget(&prefix) {
+            eprintln!(
+                "review: could not forget the progress of {}: {e}",
+                repo.display()
+            );
+        }
+    }
+}
+
+/// A local review's key: `local/<full path>#0@<scope>`. The `local/` prefix
+/// marks it as the local review (`open.rs` keeps it aside while a PR is open).
+fn local_key(repo: &Path, scope: &str) -> String {
+    let full = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    store::pr_key("local", &full.to_string_lossy(), 0) + &format!("@{scope}")
+}
+
 /// The app's folder (`shell::platform::data_dir`; `$REVIEW_HOME` overrides it).
 pub fn app_support_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("REVIEW_HOME") {
         return Some(PathBuf::from(dir));
     }
+    // Tests never touch the user's real files.
+    #[cfg(test)]
+    {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        Some(
+            DIR.get_or_init(|| tempfile::tempdir().unwrap())
+                .path()
+                .into(),
+        )
+    }
+    #[cfg(not(test))]
     shell::platform::data_dir()
 }
 
@@ -779,6 +816,21 @@ mod tests {
             assert!(read_inside(repo.path(), "b.rs").is_some());
         }
         assert_eq!(read_inside(repo.path(), "src"), None);
+    }
+
+    #[test]
+    fn local_reviews_of_same_named_repos_have_their_own_keys() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let (ra, rb) = (a.path().join("app"), b.path().join("app"));
+        std::fs::create_dir_all(&ra).unwrap();
+        std::fs::create_dir_all(&rb).unwrap();
+        let (ka, kb) = (local_key(&ra, "uncommitted"), local_key(&rb, "uncommitted"));
+        assert_ne!(ka, kb);
+        assert!(
+            ka.starts_with("local/") && ka.ends_with("#0@uncommitted"),
+            "{ka}"
+        );
     }
 
     #[test]
@@ -972,9 +1024,7 @@ mod tests {
 
     #[test]
     fn pr_session_keys_progress_by_pr_and_reads_the_worktree() {
-        let home = tempfile::tempdir().unwrap();
-        // SAFETY: only this test reads REVIEW_HOME.
-        unsafe { std::env::set_var("REVIEW_HOME", home.path()) };
+        // The app folder is a per-run temp dir in tests (app_support_dir).
         let wt = repo();
         std::fs::write(wt.path().join("b.rs"), "fn b() { 9 }\n").unwrap();
         let hunks = Session::load(wt.path(), None).unwrap().hunks;
@@ -1004,7 +1054,7 @@ mod tests {
         assert_eq!(s.steps.len(), 1);
         assert_eq!(s.file("b.rs").as_slice(), ["fn b() { 9 }"]);
         s.set_approved(&s.hunks[0].id, true);
-        assert!(home.path().join("review.db").exists());
+        assert!(app_support_dir().unwrap().join("review.db").exists());
 
         // Re-opening the PR (e.g. after a restart) restores the approval.
         let again = Session::from_pr(wt.path().to_path_buf(), &detail, hunks);
