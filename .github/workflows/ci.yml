@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -29,6 +32,20 @@ jobs:
       # Live tests (network / gh auth) are #[ignore]d and stay skipped.
       - name: Run scripts/check.sh
         run: ./scripts/check.sh
+
+  # Known security advisories (RustSec) for every crate in Cargo.lock. Reads
+  # the lock file only, so it runs on Linux in seconds.
+  audit:
+    name: dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: cargo deny check advisories
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
 
   bundle:
     name: release bundle (Review.app)
