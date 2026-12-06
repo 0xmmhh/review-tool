@@ -309,15 +309,19 @@ fn command(
 ) -> gpui::Div {
     let on = on.clone();
     let text = cmd.to_string();
+    // One line at any width: a command too long for it ends in "…" (Copy
+    // still copies all of it), so every row of the list looks the same.
     div()
+        .flex_1()
+        .min_w_0()
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_x(px(8.))
-        .gap_y(px(4.))
         .child(
             div()
-                .flex_none()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(crate::settings::rr(6.)))
@@ -597,10 +601,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             .children(INSTALL.iter().enumerate().map(|(i, (name, cmd))| {
                                 div()
                                     .flex()
-                                    .flex_wrap()
                                     .items_center()
                                     .gap_x(px(10.))
-                                    .gap_y(px(2.))
                                     .child(
                                         div()
                                             .w(px(104.))

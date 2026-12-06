@@ -515,66 +515,76 @@ impl AppView {
                     }),
             )
             .child(
-                div().absolute().left(px(10.)).bottom(px(10.)).child(
-                    components::glass_bar(t)
-                        .gap(px(16.))
-                        // Moving, opening and filtering need rows (T-189).
-                        .when(self.queue_has_rows(), |d| {
-                            d.child(
-                                self.hint(
+                // Never wider than the window: in a narrow one the hints
+                // wrap onto a second line instead of running off the edge.
+                div()
+                    .absolute()
+                    .left(px(10.))
+                    .right(px(10.))
+                    .bottom(px(10.))
+                    .flex()
+                    .child(
+                        components::glass_bar(t)
+                            .flex_wrap()
+                            .gap_y(px(6.))
+                            .gap(px(16.))
+                            // Moving, opening and filtering need rows (T-189).
+                            .when(self.queue_has_rows(), |d| {
+                                d.child(self.hint(
                                     &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
                                     "move",
-                                ),
-                            )
-                            .child(self.key_btn(
-                                "queue-open",
-                                &self.kl(KeyAction::Confirm),
-                                "review",
-                                KeyAction::Confirm,
-                                cx,
-                            ))
-                            .child(self.key_btn(
-                                "queue-filter",
-                                &self.kl(KeyAction::Filter),
-                                "filter",
-                                KeyAction::Filter,
-                                cx,
-                            ))
-                        })
-                        .when(self.github, |d| {
-                            d.child(
+                                ))
+                                .child(self.key_btn(
+                                    "queue-open",
+                                    &self.kl(KeyAction::Confirm),
+                                    "review",
+                                    KeyAction::Confirm,
+                                    cx,
+                                ))
+                                .child(self.key_btn(
+                                    "queue-filter",
+                                    &self.kl(KeyAction::Filter),
+                                    "filter",
+                                    KeyAction::Filter,
+                                    cx,
+                                ))
+                            })
+                            .when(self.github, |d| {
+                                d.child(
+                                    div()
+                                        .id("queue-refresh")
+                                        .cursor_pointer()
+                                        .child(self.hint(&self.kl(KeyAction::Refresh), "refresh"))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.refresh_queue(cx)),
+                                        ),
+                                )
+                            })
+                            .child(
                                 div()
-                                    .id("queue-refresh")
+                                    .id("queue-settings")
                                     .cursor_pointer()
-                                    .child(self.hint(&self.kl(KeyAction::Refresh), "refresh"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.refresh_queue(cx))),
+                                    .child(self.hint(&self.kl(KeyAction::Settings), "settings"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_settings(cx);
+                                        cx.notify();
+                                    })),
                             )
-                        })
-                        .child(
-                            div()
-                                .id("queue-settings")
-                                .cursor_pointer()
-                                .child(self.hint(&self.kl(KeyAction::Settings), "settings"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.open_settings(cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(self.key_btn(
-                            "queue-keys",
-                            &self.kl(KeyAction::Help),
-                            "all keys",
-                            KeyAction::Help,
-                            cx,
-                        ))
-                        .child(self.key_btn(
-                            "queue-quit",
-                            &self.kl(KeyAction::BackToQueue),
-                            "quit",
-                            KeyAction::BackToQueue,
-                            cx,
-                        )),
-                ),
+                            .child(self.key_btn(
+                                "queue-keys",
+                                &self.kl(KeyAction::Help),
+                                "all keys",
+                                KeyAction::Help,
+                                cx,
+                            ))
+                            .child(self.key_btn(
+                                "queue-quit",
+                                &self.kl(KeyAction::BackToQueue),
+                                "quit",
+                                KeyAction::BackToQueue,
+                                cx,
+                            )),
+                    ),
             )
     }
 
