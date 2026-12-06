@@ -89,6 +89,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The tag must name the version the app was built with (Cargo.toml),
+      # or Settings and the bundle would show another version than the release.
+      - name: Tag matches the version
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version"-*) echo "tag $GITHUB_REF_NAME, version $version" ;;
+            *) echo "::error::tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"; exit 1 ;;
+          esac
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -109,7 +119,8 @@ jobs:
       # Anyone can check a download with:
       #   gh attestation verify Review-arm64.zip --repo 0xmmhh/review-tool
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        # Pinned to a commit (v4.2.2): it signs our release files, so a moved tag must not change it.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/Review-*.zip
