@@ -842,9 +842,11 @@ impl AppView {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .rounded(px(crate::settings::pill()))
-                                .bg(rgba(t.colors.glass_strong))
+                                // Opaque: the description scrolls under it and
+                                // showed through the glass (user, 2026-12-06).
+                                .bg(rgb(t.colors.surface))
                                 .border_1()
-                                .border_color(rgba(t.colors.glass_border))
+                                .border_color(rgba(t.colors.hairline_strong))
                                 .shadow_lg()
                                 .text_size(crate::components::fs(15.))
                                 .text_color(rgb(color))
@@ -884,33 +886,42 @@ impl AppView {
                                 .when(
                                     self.plan_error.is_some() && !session.planned_by_agent,
                                     |bar| {
+                                        // The message and its Retry in one pill.
                                         bar.child(
                                             caption(t.colors.deletion)
+                                                .pr(px(6.))
                                                 .child(components::icon(
                                                     Icon::X,
                                                     16.,
                                                     t.colors.deletion,
                                                 ))
-                                                .child(self.plan_status(session)),
-                                        )
-                                        .child(
-                                            components::button(
-                                                t,
-                                                "retry-plan",
-                                                ButtonKind::Secondary,
-                                                None,
-                                                if self.agent_available() {
-                                                    "Retry"
-                                                } else {
-                                                    "Set up agent"
-                                                },
-                                                Some(&self.kl(KeyAction::RetryAgent)),
-                                            )
-                                            .on_click(
-                                                |_, w, cx| {
-                                                    w.dispatch_action(Box::new(RetryAct), cx)
-                                                },
-                                            ),
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .max_w(px(520.))
+                                                        .overflow_hidden()
+                                                        .text_ellipsis()
+                                                        .child(self.plan_status(session)),
+                                                )
+                                                .child(
+                                                    components::button(
+                                                        t,
+                                                        "retry-plan",
+                                                        ButtonKind::Card,
+                                                        None,
+                                                        if self.agent_available() {
+                                                            "Retry"
+                                                        } else {
+                                                            "Set up agent"
+                                                        },
+                                                        Some(&self.kl(KeyAction::RetryAgent)),
+                                                    )
+                                                    .flex_none()
+                                                    .h(px(30.))
+                                                    .on_click(|_, w, cx| {
+                                                        w.dispatch_action(Box::new(RetryAct), cx)
+                                                    }),
+                                                ),
                                         )
                                     },
                                 )
