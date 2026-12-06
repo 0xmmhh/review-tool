@@ -58,6 +58,12 @@ pub(super) struct StepMark {
 }
 
 impl AppView {
+    /// Whether the key bar under the diff shows: as Help / `⇧H` left it, or,
+    /// before that, when the window is wide enough for it.
+    pub(super) fn key_bar_shown(&self) -> bool {
+        self.key_bar.unwrap_or(self.win_w >= 1100.)
+    }
+
     /// What a step holds besides code: agent notes by kind, then your held
     /// comments. Drawn as dots with counts so more kinds fit on one line.
     pub(super) fn step_marks(&self, step: usize) -> Vec<StepMark> {
@@ -1047,7 +1053,6 @@ impl AppView {
             note_body: Some(&|text, full| self.note_markdown(text, full)),
             note_keys: diffview::NoteKeys {
                 hide: self.kl(KeyAction::NoteDismiss),
-                hide_all: self.kl(KeyAction::ToggleNotes),
                 expand: self.kl(KeyAction::ToggleNoteText),
             },
             // Closing plays the opening backwards (T-116: `1 - eased`
@@ -1390,7 +1395,7 @@ impl AppView {
                             ),
                     )
                     // The keys the diff answers to, as they are bound now (T-136).
-                    .when(self.win_w >= 1100. && self.visual.is_none(), |d| {
+                    .when(self.key_bar_shown() && self.visual.is_none(), |d| {
                         let k = |a: KeyAction| self.keymap.label(a);
                         d.child(
                             div().absolute().bottom(px(16.)).left(px(16.)).child(

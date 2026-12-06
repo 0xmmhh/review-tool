@@ -286,6 +286,9 @@ pub struct AppView {
     center_note: u8,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
+    /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
+    /// `None` until then: shown when the window is wide enough.
+    key_bar: Option<bool>,
     pill_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
@@ -896,6 +899,7 @@ impl AppView {
             side_title_spot: Default::default(),
             root_spot: Default::default(),
             ws_spot: Default::default(),
+            key_bar: None,
             last_tab: None,
             last_side: None,
             side_overlay: false,
