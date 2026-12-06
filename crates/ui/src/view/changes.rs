@@ -1393,70 +1393,81 @@ impl AppView {
                     .when(self.win_w >= 1100. && self.visual.is_none(), |d| {
                         let k = |a: KeyAction| self.keymap.label(a);
                         d.child(
-                            div().absolute().bottom(px(16.)).left(px(16.)).child(
-                                components::glass_bar(t)
-                                    .gap(px(14.))
-                                    .py(px(6.))
-                                    .text_size(crate::components::fs(14.))
-                                    .child(self.hint(
-                                        &format!(
-                                            "{} {}",
-                                            k(KeyAction::MoveDown),
-                                            k(KeyAction::MoveUp)
-                                        ),
-                                        "move",
-                                    ))
-                                    .child(self.key_btn(
-                                        "bar-approve",
-                                        &k(KeyAction::Approve),
-                                        "reviewed",
-                                        KeyAction::Approve,
-                                        cx,
-                                    ))
-                                    .child(self.key_btn(
-                                        "bar-comment",
-                                        &k(KeyAction::Comment),
-                                        "comment",
-                                        KeyAction::Comment,
-                                        cx,
-                                    ))
-                                    .when(self.step_has_notes(), |d| {
-                                        d.child(self.key_btn(
-                                            "bar-notes",
-                                            &k(KeyAction::ToggleNotes),
-                                            if self.notes_hidden {
-                                                "show notes"
-                                            } else {
-                                                "hide notes"
-                                            },
-                                            KeyAction::ToggleNotes,
+                            // Kept inside the diff's column: with the Ask
+                            // panel open the column narrows and the keys wrap
+                            // instead of running under the panel.
+                            div()
+                                .absolute()
+                                .bottom(px(16.))
+                                .left(px(16.))
+                                .right(px(16.))
+                                .flex()
+                                .child(
+                                    components::glass_bar(t)
+                                        .flex_wrap()
+                                        .gap(px(14.))
+                                        .gap_y(px(6.))
+                                        .py(px(6.))
+                                        .text_size(crate::components::fs(14.))
+                                        .child(self.hint(
+                                            &format!(
+                                                "{} {}",
+                                                k(KeyAction::MoveDown),
+                                                k(KeyAction::MoveUp)
+                                            ),
+                                            "move",
+                                        ))
+                                        .child(self.key_btn(
+                                            "bar-approve",
+                                            &k(KeyAction::Approve),
+                                            "reviewed",
+                                            KeyAction::Approve,
                                             cx,
                                         ))
-                                    })
-                                    .when(self.agent_available(), |d| {
-                                        d.child(self.key_btn(
-                                            "bar-ask",
-                                            &k(KeyAction::AskAgent),
-                                            "ask",
-                                            KeyAction::AskAgent,
+                                        .child(self.key_btn(
+                                            "bar-comment",
+                                            &k(KeyAction::Comment),
+                                            "comment",
+                                            KeyAction::Comment,
                                             cx,
                                         ))
-                                    })
-                                    .child(self.key_btn(
-                                        "bar-next-step",
-                                        &k(KeyAction::NextStep),
-                                        "next step",
-                                        KeyAction::NextStep,
-                                        cx,
-                                    ))
-                                    .child(self.key_btn(
-                                        "bar-keys",
-                                        &k(KeyAction::Help),
-                                        "all keys",
-                                        KeyAction::Help,
-                                        cx,
-                                    )),
-                            ),
+                                        .when(self.step_has_notes(), |d| {
+                                            d.child(self.key_btn(
+                                                "bar-notes",
+                                                &k(KeyAction::ToggleNotes),
+                                                if self.notes_hidden {
+                                                    "show notes"
+                                                } else {
+                                                    "hide notes"
+                                                },
+                                                KeyAction::ToggleNotes,
+                                                cx,
+                                            ))
+                                        })
+                                        .when(self.agent_available(), |d| {
+                                            d.child(self.key_btn(
+                                                "bar-ask",
+                                                &k(KeyAction::AskAgent),
+                                                "ask",
+                                                KeyAction::AskAgent,
+                                                cx,
+                                            ))
+                                        })
+                                        .child(self.key_btn(
+                                            "bar-next-step",
+                                            &k(KeyAction::NextStep),
+                                            "next step",
+                                            KeyAction::NextStep,
+                                            cx,
+                                        ))
+                                        .child(self.key_btn(
+                                            "bar-keys",
+                                            &k(KeyAction::Help),
+                                            "all keys",
+                                            KeyAction::Help,
+                                            cx,
+                                        )),
+                                ),
                         )
                     })
                     .when(

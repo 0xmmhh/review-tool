@@ -286,6 +286,8 @@ pub struct AppView {
     center_note: u8,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
+    /// The folder tabs' box, measured: the Ask panel starts below it.
+    tabs_spot: crate::transitions::Spot,
     pill_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
@@ -896,6 +898,7 @@ impl AppView {
             side_title_spot: Default::default(),
             root_spot: Default::default(),
             ws_spot: Default::default(),
+            tabs_spot: Default::default(),
             last_tab: None,
             last_side: None,
             side_overlay: false,
