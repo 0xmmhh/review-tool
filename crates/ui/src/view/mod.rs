@@ -284,6 +284,8 @@ pub struct AppView {
     center_note: u8,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
+    /// The description's floating start bar, measured (T-217).
+    desc_bar_spot: crate::transitions::Spot,
     /// The folder tabs' box, measured: the Ask panel starts below it.
     tabs_spot: crate::transitions::Spot,
     /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
@@ -902,6 +904,7 @@ impl AppView {
             side_title_spot: Default::default(),
             root_spot: Default::default(),
             ws_spot: Default::default(),
+            desc_bar_spot: Default::default(),
             tabs_spot: Default::default(),
             key_bar: None,
             last_tab: None,
