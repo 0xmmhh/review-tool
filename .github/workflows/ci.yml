@@ -20,7 +20,7 @@ jobs:
     # GPUI is macOS-first; the ui crate needs Metal, so run on a macOS runner.
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: cargo deny check advisories
         uses: EmbarkStudios/cargo-deny-action@v2
@@ -51,7 +51,7 @@ jobs:
     name: release bundle (Review.app)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -64,7 +64,7 @@ jobs:
         run: ./scripts/bundle.sh
 
       - name: Upload Review.app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Review.app
           path: target/Review.app
@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install GPUI system libraries
         run: |
@@ -102,7 +102,7 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The Windows installer, played against a pretend system in both
       # PowerShells (5.1 is what `irm | iex` runs in on a fresh Windows).
@@ -169,7 +169,7 @@ jobs:
 
       - name: Upload smoke run
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-smoke
           path: ${{ runner.temp }}/review-smoke/*.*
