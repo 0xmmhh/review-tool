@@ -471,6 +471,8 @@ impl AppView {
         if matches!(self.nav.screen, Screen::Workspace { .. }) {
             let now = Instant::now();
             self.side_title_spot.set(None);
+            // Off unless "Animate the title" is on (user, 2026-12-06).
+            let from = from.filter(|_| crate::settings::title_motion());
             self.fx.hero = from.map(|from| crate::transitions::Hero {
                 text: title,
                 from,

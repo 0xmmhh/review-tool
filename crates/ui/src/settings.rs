@@ -25,6 +25,11 @@ pub struct Settings {
     /// Animate what a key press does (default off: keys act instantly,
     /// T-154). Mouse-driven motion is not affected.
     pub key_motion: Option<bool>,
+    /// The PR title flying from the description into the sidebar when a
+    /// review starts (default off, user 2026-12-06).
+    pub title_motion: Option<bool>,
+    /// The tab content sliding in on a tab change (default off).
+    pub tab_motion: Option<bool>,
     /// Where PR repositories are cloned (`REVIEW_WORKSPACE`).
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
@@ -78,6 +83,8 @@ impl Settings {
             backdrop: Some("solid".into()),
             reduced_motion: None,
             key_motion: Some(false),
+            title_motion: Some(false),
+            tab_motion: Some(false),
             workspace: None,
             ui_font: None,
             palette: None,
@@ -257,6 +264,16 @@ pub fn key_motion() -> bool {
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .or(get().key_motion)
         .unwrap_or(false)
+}
+
+/// Whether the PR title flies into the sidebar when a review starts.
+pub fn title_motion() -> bool {
+    get().title_motion.unwrap_or(false)
+}
+
+/// Whether a tab change slides the new tab in.
+pub fn tab_motion() -> bool {
+    get().tab_motion.unwrap_or(false)
 }
 
 pub fn ui_font() -> Option<String> {
