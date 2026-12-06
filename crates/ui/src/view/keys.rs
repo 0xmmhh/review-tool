@@ -148,6 +148,12 @@ impl AppView {
             }
             return cx.notify();
         }
+        if action == KeyAction::OpenPrLink {
+            if matches!(self.nav.screen, Screen::Queue) && !self.overlay_open() && self.github {
+                self.open_pr_link(cx);
+            }
+            return cx.notify();
+        }
         if action == KeyAction::RetryAgent {
             self.retry_agent(cx);
             return cx.notify();
@@ -194,6 +200,9 @@ impl AppView {
                 KeyAction::Confirm => {
                     if let Some(target) = self.queue.target() {
                         self.open_target(target, cx);
+                    } else if self.queue_needs_setup() {
+                        // The empty queue's "Sign in with GitHub" (↵).
+                        self.open_setup(cx);
                     }
                 }
                 KeyAction::ReviewFirst => {

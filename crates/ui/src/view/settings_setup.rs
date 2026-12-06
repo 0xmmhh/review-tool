@@ -149,11 +149,36 @@ impl AppView {
                 if let Some(st) = view.setup.as_mut() {
                     st.testing_since = None;
                     st.test = match res {
-                        Ok(name) => crate::setup::Test::Ok(name),
+                        Ok(name) => {
+                            crate::setup::mark_agent_tested();
+                            crate::setup::Test::Ok(name)
+                        }
                         Err(e) => crate::setup::Test::Failed(e),
                     };
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The launch check's quiet connection test: nothing on screen while it
+    /// runs or when it passes; when it fails, Setup opens with the error.
+    fn launch_agent_test(&mut self, check: crate::setup::Check, cx: &mut Context<Self>) {
+        let job = cx
+            .background_executor()
+            .spawn(async move { crate::setup::test_agent() });
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |view, cx| match res {
+                Ok(_) => crate::setup::mark_agent_tested(),
+                Err(e) => {
+                    eprintln!("review: the agent did not start: {e}");
+                    let st = view.setup.get_or_insert_with(Default::default);
+                    st.check = Some(check);
+                    st.test = crate::setup::Test::Failed(e);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -178,6 +203,16 @@ impl AppView {
                 view.agent_ok = Some(check.agent_ok);
                 if auto && !check.all_good() {
                     view.setup = Some(crate::setup::State::default());
+                }
+                // Everything is installed: on the first launch with this
+                // agent, also check that it starts (T-189). A dev override
+                // (`REVIEW_AGENT_CMD`, e.g. `false` in shot.sh) skips it.
+                if auto
+                    && check.all_good()
+                    && std::env::var_os("REVIEW_AGENT_CMD").is_none()
+                    && !crate::setup::agent_tested()
+                {
+                    view.launch_agent_test(check.clone(), cx);
                 }
                 if let Some(st) = view.setup.as_mut() {
                     st.check = Some(check);

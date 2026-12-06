@@ -83,9 +83,29 @@ impl AppView {
         .detach();
     }
 
+    /// "Open PR from link…": the filter field, empty, ready for a paste (it
+    /// opens a GitHub PR link as soon as one is in it).
+    pub(super) fn open_pr_link(&mut self, cx: &mut Context<Self>) {
+        self.drop_filter();
+        self.dispatch(KeyAction::Filter, cx);
+    }
+
+    /// The queue is empty because GitHub is not set up here (no `gh` or not
+    /// signed in): the empty queue offers Setup instead of a retry.
+    pub(super) fn queue_needs_setup(&self) -> bool {
+        self.github
+            && self.queue.count() == 0
+            && matches!(&self.queue.status, QueueStatus::Failed(e) if queue::needs_setup(e))
+    }
+
+    /// Whether the queue has any row to move to or open.
+    fn queue_has_rows(&self) -> bool {
+        self.queue.count() > 0 || self.queue.has_local
+    }
+
     /// What the queue body says when it has no rows (T-091): loading,
     /// the error with what to do, or that nothing is waiting.
-    pub(super) fn queue_placeholder(&self) -> Option<gpui::Div> {
+    pub(super) fn queue_placeholder(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         if self.queue.count() > 0 || (!self.github && self.queue.has_local) {
             return None;
         }
@@ -102,6 +122,11 @@ impl AppView {
             QueueStatus::Loading => (
                 format!("{} Loading pull requests…", components::spinner()),
                 "Asking GitHub for your PRs and the ones waiting for your review.".to_string(),
+            ),
+            QueueStatus::Failed(_) if self.queue_needs_setup() => (
+                "Sign in to GitHub".to_string(),
+                "Review lists your pull requests and posts your reviews through GitHub."
+                    .to_string(),
             ),
             QueueStatus::Failed(e) => (
                 "Could not load the queue".to_string(),
@@ -129,7 +154,22 @@ impl AppView {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(div().text_color(rgb(t.colors.muted)).child(detail)),
+                .child(div().text_color(rgb(t.colors.muted)).child(detail))
+                .when(self.queue_needs_setup(), |d| {
+                    d.child(
+                        div().pt(px(10.)).child(
+                            components::button(
+                                t,
+                                "queue-sign-in",
+                                ButtonKind::Primary,
+                                None,
+                                "Sign in with GitHub",
+                                Some(&self.kl(KeyAction::Confirm)),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx))),
+                        ),
+                    )
+                }),
         )
     }
 
@@ -156,9 +196,16 @@ impl AppView {
             QueueStatus::Fresh | QueueStatus::Offline => (String::new(), t.colors.faint),
             QueueStatus::Failed(e) => (queue::friendly_error(e), t.colors.deletion),
         };
-        let subtitle = match self.queue.status {
-            QueueStatus::Offline => "local review".to_string(),
-            _ => format!("{} open pull requests", self.queue.count()),
+        // With no rows yet the body says what is going on (loading, the
+        // error and its fix); the header would only repeat it, or claim
+        // "0 open pull requests" before GitHub has answered.
+        let body_explains = self.github && self.queue.count() == 0;
+        let (status, subtitle) = match self.queue.status {
+            QueueStatus::Loading | QueueStatus::Failed(_) if body_explains => {
+                (String::new(), String::new())
+            }
+            QueueStatus::Offline => (status, "local review".to_string()),
+            _ => (status, format!("{} open pull requests", self.queue.count())),
         };
         let waiting = self
             .queue
@@ -217,18 +264,24 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(16.))
-                    .when(self.refreshing.is_some() && !self.quiet_refresh, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_size(crate::components::fs(14.))
-                                .text_color(rgb(t.colors.muted))
-                                .child(components::spinner())
-                                .child("Refreshing…"),
-                        )
-                    })
+                    // The first load has its own message in the body.
+                    .when(
+                        self.refreshing.is_some()
+                            && !self.quiet_refresh
+                            && !matches!(self.queue.status, QueueStatus::Loading),
+                        |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .text_size(crate::components::fs(14.))
+                                    .text_color(rgb(t.colors.muted))
+                                    .child(components::spinner())
+                                    .child("Refreshing…"),
+                            )
+                        },
+                    )
                     .when(waiting > 0, |d| {
                         d.child(
                             div()
@@ -242,7 +295,7 @@ impl AppView {
                                 .child(format!("{waiting} waiting for you")),
                         )
                     })
-                    .when(waiting == 0, |d| {
+                    .when(waiting == 0 && self.queue_has_rows(), |d| {
                         d.child(self.key_btn(
                             "queue-filter-top",
                             &self.kl(KeyAction::Filter),
@@ -253,10 +306,8 @@ impl AppView {
                     }),
             );
         let pick_local = cx.listener(|this, _, _, cx| this.pick_local_repository(cx));
-        let open_pr_link = cx.listener(|this, _, _, cx| {
-            this.drop_filter();
-            this.dispatch(KeyAction::Filter, cx);
-        });
+        let open_pr_link = cx.listener(|this, _, _, cx| this.open_pr_link(cx));
+        let placeholder = self.queue_placeholder(cx);
         let rows = self.queue.rows().into_iter().map(|row| match &row {
             QueueRow::Section { section, count } => div()
                 .flex()
@@ -404,7 +455,7 @@ impl AppView {
                                         ButtonKind::Secondary,
                                         None,
                                         "Open PR from link…",
-                                        Some(&self.kl(KeyAction::Filter)),
+                                        Some(&self.kl(KeyAction::OpenPrLink)),
                                     )
                                     .on_click(open_pr_link),
                                 )
@@ -429,7 +480,7 @@ impl AppView {
                             )
                         },
                     )
-                    .when_some(self.queue_placeholder(), |d, p| d.child(p))
+                    .when_some(placeholder, |d, p| d.child(p))
                     // T-119: the rows sit on the same dark glass as the
                     // header, so they read on any wallpaper.
                     // The local review has its row even when GitHub has no PRs.
@@ -467,15 +518,29 @@ impl AppView {
                 div().absolute().left(px(10.)).bottom(px(10.)).child(
                     components::glass_bar(t)
                         .gap(px(16.))
-                        .child(self.hint(&self.kl2(KeyAction::MoveDown, KeyAction::MoveUp), "move"))
-                        .child(self.key_btn("queue-open", "↵", "review", KeyAction::Confirm, cx))
-                        .child(self.key_btn(
-                            "queue-filter",
-                            &self.kl(KeyAction::Filter),
-                            "filter",
-                            KeyAction::Filter,
-                            cx,
-                        ))
+                        // Moving, opening and filtering need rows (T-189).
+                        .when(self.queue_has_rows(), |d| {
+                            d.child(
+                                self.hint(
+                                    &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),
+                                    "move",
+                                ),
+                            )
+                            .child(self.key_btn(
+                                "queue-open",
+                                &self.kl(KeyAction::Confirm),
+                                "review",
+                                KeyAction::Confirm,
+                                cx,
+                            ))
+                            .child(self.key_btn(
+                                "queue-filter",
+                                &self.kl(KeyAction::Filter),
+                                "filter",
+                                KeyAction::Filter,
+                                cx,
+                            ))
+                        })
                         .when(self.github, |d| {
                             d.child(
                                 div()

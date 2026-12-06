@@ -506,6 +506,17 @@ mod tests {
     }
 }
 
+/// Whether `err` means GitHub is not set up here (no `gh`, or not signed
+/// in): the Setup checklist fixes it, retrying does not.
+pub fn needs_setup(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    ((e.contains("no such file") || e.contains("not found")) && e.contains("gh"))
+        || e.contains("gh auth login")
+        || e.contains("not logged")
+        || e.contains("authentication")
+        || e.contains("401")
+}
+
 /// A GitHub/gh failure in words a user can act on (T-091): missing CLI,
 /// not logged in, offline; anything else is its first line.
 pub fn friendly_error(err: &str) -> String {
@@ -520,7 +531,7 @@ pub fn friendly_error(err: &str) -> String {
         || e.contains("authentication")
         || e.contains("401")
     {
-        "Not logged in to GitHub: run gh auth login".into()
+        "Not signed in to GitHub".into()
     } else if e.contains("could not resolve")
         || e.contains("network")
         || e.contains("timed out")
@@ -546,10 +557,13 @@ mod friendly_tests {
             friendly_error("gh: No such file or directory (os error 2)")
                 .contains(shell::platform::INSTALL_GH)
         );
-        assert!(
-            friendly_error("To get started with GitHub CLI, please run:  gh auth login")
-                .contains("gh auth login")
-        );
+        let login = "To get started with GitHub CLI, please run:  gh auth login";
+        assert_eq!(friendly_error(login), "Not signed in to GitHub");
+        assert!(super::needs_setup(login));
+        assert!(super::needs_setup(
+            "gh: No such file or directory (os error 2)"
+        ));
+        assert!(!super::needs_setup("error connecting to api.github.com"));
         assert!(
             friendly_error("error connecting to api.github.com\ncould not resolve host")
                 .contains("unreachable")

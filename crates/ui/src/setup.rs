@@ -214,6 +214,27 @@ const INSTALL: &[(&str, &str)] = &[
 /// Start the configured agent and complete the ACP handshake: the proof that
 /// it runs, not just that its program is on the PATH. Returns what the agent
 /// calls itself ("omp 19.4.4"). Blocking: run it in the background.
+/// The file that remembers which agent command last passed the test.
+fn tested_file() -> Option<std::path::PathBuf> {
+    Some(crate::session::app_support_dir()?.join("agent-tested"))
+}
+
+/// Whether the configured agent command already passed a connection test
+/// here, so the launch check does not start the agent every time (T-189).
+pub fn agent_tested() -> bool {
+    let cmd = crate::settings::agent_cmd();
+    tested_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .is_some_and(|saved| saved.trim() == cmd.trim())
+}
+
+/// Remember that the configured agent command passed the test.
+pub fn mark_agent_tested() {
+    if let Some(f) = tested_file() {
+        let _ = std::fs::write(f, crate::settings::agent_cmd());
+    }
+}
+
 pub fn test_agent() -> Result<String, String> {
     let cmd = crate::settings::agent_cmd();
     let cwd = std::env::temp_dir();
@@ -432,7 +453,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             .child(button(
                                 t,
                                 "device-page",
-                                ButtonKind::Secondary,
+                                ButtonKind::Card,
                                 "Open GitHub",
                                 "↵",
                                 Event::OpenDevicePage,
@@ -487,7 +508,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         .child(button(
                             t,
                             "test-agent",
-                            ButtonKind::Secondary,
+                            ButtonKind::Card,
                             if st.test == Test::Running {
                                 "Testing…"
                             } else {
@@ -544,7 +565,7 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                             components::button(
                                                 t,
                                                 ("use-agent", i),
-                                                ButtonKind::Secondary,
+                                                ButtonKind::Card,
                                                 None,
                                                 &format!("Use {name}"),
                                                 Some(&key),
@@ -600,7 +621,9 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
             )
         }
     };
-    let ready = st.check.as_ref().is_some_and(Check::all_good);
+    // An agent that is installed but failed its test is not ready either.
+    let ready =
+        st.check.as_ref().is_some_and(Check::all_good) && !matches!(st.test, Test::Failed(_));
     div()
         .absolute()
         .top_0()

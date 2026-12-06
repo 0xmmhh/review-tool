@@ -106,6 +106,8 @@ pub enum KeyAction {
     StopAsk,
     /// `⇧O` open a local repository (the queue's button).
     OpenLocal,
+    /// `⌘L` open a pull request from a pasted link (the queue's button).
+    OpenPrLink,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
     /// `⇧R` run the agent's last failed job again: the plan, or the last question (T-136).
@@ -176,6 +178,7 @@ impl KeyAction {
             KeyAction::ToggleNoteText => "e",
             KeyAction::StopAsk => "⌘.",
             KeyAction::OpenLocal => "O",
+            KeyAction::OpenPrLink => "⌘L",
             KeyAction::DraftDescription => "gd",
             KeyAction::RetryAgent => "R",
             KeyAction::OtherSide => "← →",
@@ -205,6 +208,7 @@ pub fn parse_key(raw: &str) -> Option<KeyAction> {
         "cmdb" | "⌘b" => return Some(KeyAction::ToggleSidebar),
         "cmd," | "⌘," => return Some(KeyAction::Settings),
         "cmd." | "⌘." => return Some(KeyAction::StopAsk),
+        "cmdl" | "⌘l" => return Some(KeyAction::OpenPrLink),
         "tab" | "⇥" => return Some(KeyAction::NextTab),
         "shift-tab" | "⇧⇥" => return Some(KeyAction::PrevTab),
         "cmdj" | "⌘j" => return Some(KeyAction::NextStep),
