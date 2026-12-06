@@ -6805,8 +6805,6 @@ dependencies = [
  "shell",
  "store",
  "tempfile",
- "tree-sitter",
- "tree-sitter-rust",
  "winresource",
 ]
 

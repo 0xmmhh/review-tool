@@ -1,8 +1,8 @@
 //! M-git: local checkout management, hunk stability, CI checks, review submission.
 //!
 //! Seams (CONTRACT.md): `ensure_pr(detail) -> path`, `pr_diff(base, head)`,
-//! `file_at(sha, path)` + [`FileCache`], `hunks(pr, sha)` (raw patch fetch +
-//! approvals follow hunks via `diff::rematch`; Hunk parsing itself lives in M-diff),
+//! `file_at(sha, path)` + [`FileCache`] (approvals follow hunks via
+//! `diff::rematch`; Hunk parsing itself lives in M-diff),
 //! `submit_review(pr, verdict, held)`, `checks(pr)`.
 //!
 //! Adapters: [`LocalGit`] shells out to the `git` CLI, [`GithubRest`] shells
@@ -419,22 +419,6 @@ impl<R: Runner> LocalGit<R> {
             }
             Err(err) => Err(err),
         }
-    }
-
-    /// Raw unified patch of the PR head vs its merge base (feeds M-diff).
-    pub fn fetch_patch(&self, repo_dir: &Path, base: &str, head: &str) -> Result<String, GitError> {
-        self.git(
-            &[
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--unified=3",
-                base,
-                head,
-                "--",
-            ],
-            Some(repo_dir),
-        )
     }
 }
 
