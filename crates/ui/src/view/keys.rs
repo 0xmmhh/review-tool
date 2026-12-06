@@ -148,6 +148,11 @@ impl AppView {
             }
             return cx.notify();
         }
+        // "Help" in the sidebar: the key bar under the diff, at once.
+        if action == KeyAction::ToggleKeyBar {
+            self.key_bar = Some(!self.key_bar_shown());
+            return cx.notify();
+        }
         if action == KeyAction::OpenPrLink {
             if matches!(self.nav.screen, Screen::Queue) && !self.overlay_open() && self.github {
                 self.open_pr_link(cx);

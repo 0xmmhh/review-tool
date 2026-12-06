@@ -288,6 +288,9 @@ pub struct AppView {
     ws_spot: crate::transitions::Spot,
     /// The folder tabs' box, measured: the Ask panel starts below it.
     tabs_spot: crate::transitions::Spot,
+    /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
+    /// `None` until then: shown when the window is wide enough.
+    key_bar: Option<bool>,
     pill_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
@@ -899,6 +902,7 @@ impl AppView {
             root_spot: Default::default(),
             ws_spot: Default::default(),
             tabs_spot: Default::default(),
+            key_bar: None,
             last_tab: None,
             last_side: None,
             side_overlay: false,

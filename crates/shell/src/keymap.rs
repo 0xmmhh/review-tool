@@ -244,6 +244,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["cmd-."], KeyAction::StopAsk),
     (Mode::Normal, &["shift-o"], KeyAction::OpenLocal),
     (Mode::Normal, &["cmd-l"], KeyAction::OpenPrLink),
+    (Mode::Normal, &["shift-h"], KeyAction::ToggleKeyBar),
     (Mode::Normal, &["g", "g"], KeyAction::GoTop),
     (Mode::Normal, &["g", "d"], KeyAction::DraftDescription),
     (Mode::Normal, &["shift-r"], KeyAction::RetryAgent),
@@ -394,6 +395,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::Cancel, "Close / back"),
             (KeyAction::Help, "All keys"),
+            (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
             (KeyAction::BackToQueue, "Back to queue / quit"),
             (
                 KeyAction::ReviewFirst,
@@ -1301,6 +1303,7 @@ mod tests {
                 &[
                     ("esc", "Close / back"),
                     ("?", "All keys"),
+                    ("H", "Show or hide the key bar"),
                     ("q", "Back to queue / quit"),
                     ("p", "Start with the first PR waiting for you"),
                     ("r", "Refresh from GitHub"),

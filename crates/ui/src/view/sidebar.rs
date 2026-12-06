@@ -387,8 +387,8 @@ impl AppView {
                                     .text_color(rgb(t.colors.muted))
                                     .child(prog.counter()),
                             )
-                            // The way to every key (T-115: a bare "?" read as
-                            // a riddle).
+                            // Shows or hides the key bar under the diff, at
+                            // once (user, 2026-12-06; was "Keys ?", the sheet).
                             .child(
                                 div()
                                     .id("keys-help")
@@ -400,11 +400,10 @@ impl AppView {
                                     .text_size(crate::components::fs(13.))
                                     .text_color(rgb(t.colors.faint))
                                     .hover(|d| d.text_color(rgb(t.colors.muted)))
-                                    .child("Keys")
-                                    .child(self.keycap("?"))
+                                    .child("Help")
+                                    .child(self.keycap(&self.kl(KeyAction::ToggleKeyBar)))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.help = true;
-                                        cx.notify();
+                                        this.dispatch(KeyAction::ToggleKeyBar, cx);
                                     })),
                             ),
                     )
