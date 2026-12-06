@@ -927,26 +927,11 @@ impl AppView {
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
-            // `d` is the sidebar's key (T-210, ⌘B is gone): it shows the
-            // sidebar with its text open (the AI summary, or the PR's own
-            // description, T-207), and when both are already showing it
-            // folds the text and hides the sidebar again.
+            // `d` is the sidebar's key (T-210, ⌘B is gone): it shows or
+            // hides the sidebar, whose card scrolls through the AI summary
+            // or the PR's description (T-212: nothing to unfold first).
             KeyAction::ReadDescription => {
-                let shown = self.sidebar_shown() || self.side_overlay;
-                let text = self.sidebar_has_text();
-                let open = if self.s.summary.is_empty() {
-                    self.desc_open
-                } else {
-                    self.summary_open
-                };
-                let show = !(shown && (open || !text));
-                if text {
-                    if self.s.summary.is_empty() {
-                        self.desc_open = show;
-                    } else {
-                        self.summary_open = show;
-                    }
-                }
+                let show = !(self.sidebar_shown() || self.side_overlay);
                 if self.sidebar_room() {
                     self.sidebar = show;
                 } else {

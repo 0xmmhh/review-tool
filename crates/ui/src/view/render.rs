@@ -71,16 +71,10 @@ impl AppView {
             window.request_animation_frame();
         }
         self.last_overlay = overlay;
-        // T-124: the sidebar folds into the rail (and back) over a moment.
-        let side =
+        // The sidebar shows and hides at once (user, 2026-12-06: the slide
+        // of T-124 is gone, `d` just switches it).
+        self.last_side =
             matches!(self.nav.screen, Screen::Workspace { .. }).then(|| self.sidebar_shown());
-        if let (Some(prev), Some(now_shown)) = (self.last_side, side)
-            && prev != now_shown
-        {
-            self.fx.side_slide = Some(now);
-            window.request_animation_frame();
-        }
-        self.last_side = side;
         // M3: the hero takes off once its landing spot has been laid out.
         // With no sidebar to land in (collapsed), or no spot after a moment,
         // there is no flight.
@@ -216,16 +210,10 @@ impl AppView {
                 this.dispatch(KeyAction::Cancel, cx);
                 cx.notify();
             }))
-            // The sidebar card's link: opens or folds the text in place,
-            // or, with no text to show, goes to the description (T-210).
+            // The sidebar card's link goes to the description page; the
+            // card itself already scrolls through the text (T-212).
             .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
-                if !this.sidebar_has_text() {
-                    this.nav.read_description();
-                } else if this.s.summary.is_empty() {
-                    this.desc_open = !this.desc_open;
-                } else {
-                    this.summary_open = !this.summary_open;
-                }
+                this.nav.read_description();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {

@@ -610,15 +610,16 @@ impl AppView {
                         .child(components::agent_icon(t, &agent_name(), 12.))
                         .child("AI summary"),
                 )
-                .child(self.sidebar_text(&self.s.summary, self.summary_open, true)),
+                .child(self.sidebar_text(&self.s.summary, true)),
         )
     }
 
     /// Markdown in the sidebar card that `d` opens in place (T-114) and
     /// folds again: the AI summary, or the PR's own description when the
     /// agent wrote none (T-207). Open, it scrolls with a slim thumb.
-    fn sidebar_text(&self, md: &str, open: bool, notes: bool) -> gpui::Div {
+    fn sidebar_text(&self, md: &str, notes: bool) -> gpui::Div {
         let t = &self.theme;
+        // Always scrolls (T-212: there was a folded state that `d` opened).
         // The thumb sits over the body's right edge; the body keeps a
         // little room so text never runs under it.
         div()
@@ -627,36 +628,14 @@ impl AppView {
                 div()
                     .id("sidebar-summary-body")
                     .line_height(crate::components::fs(21.))
-                    .max_h(px(if open {
-                        (self.win_h * 0.22).min(176.)
-                    } else {
-                        (self.win_h * 0.12).min(84.)
-                    }))
-                    .when(open, |d| {
-                        d.track_scroll(&self.summary_scroll)
-                            .overflow_y_scroll()
-                            .pr(px(8.))
-                    })
-                    .when(!open, |d| d.overflow_hidden())
+                    .max_h(px((self.win_h * 0.22).min(176.)))
+                    .track_scroll(&self.summary_scroll)
+                    .overflow_y_scroll()
+                    .pr(px(8.))
                     .child(self.render_markdown(&markdown::parse(md)))
-                    .when(open && notes, |d| {
-                        d.children(self.render_note_overview(&self.s))
-                    }),
+                    .when(notes, |d| d.children(self.render_note_overview(&self.s))),
             )
-            .when(open, |d| {
-                d.children(components::scroll_thumb(t, &self.summary_scroll))
-            })
-    }
-
-    /// Whether `d` opens text in the sidebar card rather than going back to
-    /// the description page: there is an AI summary or a PR description.
-    pub(super) fn sidebar_has_text(&self) -> bool {
-        !self.s.summary.is_empty()
-            || self
-                .s
-                .pr
-                .as_ref()
-                .is_some_and(|d| !markdown::excerpt(&d.body).is_empty())
+            .children(components::scroll_thumb(t, &self.summary_scroll))
     }
 
     /// Top of the sidebar (v1-03): PR meta, title and description excerpt;
@@ -703,30 +682,11 @@ impl AppView {
                                 .flex()
                                 .justify_between()
                                 .items_center()
-                                .child(div().text_color(rgb(t.colors.brand)).child(
-                                    if self.desc_open && self.s.summary.is_empty() {
-                                        "Show less"
-                                    } else {
-                                        "Read the description"
-                                    },
-                                ))
-                                // A key that reads as a button: brand outline and tint,
-                                // visible on every theme's card colour. Shown only
-                                // where `d` does the same as the link (T-210).
-                                .when(self.sidebar_has_text() && !self.desc_open, |d| {
-                                    d.child(
-                                        components::keycap(
-                                            &self.theme,
-                                            self.kl(KeyAction::ReadDescription),
-                                        )
-                                        .border_color(rgba(components::with_alpha(
-                                            t.colors.brand,
-                                            0xb0,
-                                        )))
-                                        .bg(rgba(components::with_alpha(t.colors.brand, 0x26)))
-                                        .text_color(rgb(t.colors.brand)),
-                                    )
-                                }),
+                                .child(
+                                    div()
+                                        .text_color(rgb(t.colors.brand))
+                                        .child("Read the description"),
+                                ),
                         )
                     }),
             )
@@ -761,18 +721,9 @@ impl AppView {
                                 .child("No description provided."),
                             true,
                         ),
-                        // `d` opens the PR's own description here (T-207).
-                        None if self.desc_open => {
-                            card(self.sidebar_text(&d.body, true, false), true)
-                        }
-                        None => card(
-                            div()
-                                .line_height(crate::components::fs(21.))
-                                .line_clamp(2)
-                                .text_ellipsis()
-                                .child(excerpt),
-                            true,
-                        ),
+                        // The PR's own description, scrolling in the card
+                        // like the summary (T-207, T-212).
+                        None => card(self.sidebar_text(&d.body, false), true),
                     },
                 ]
             }
