@@ -11,6 +11,29 @@ const HUNK_LINES: usize = 80;
 /// Rough budget for all hunk diffs together (characters).
 const DIFF_BUDGET: usize = 60_000;
 
+// Bounds on what the agent sends back (review 2026-12-06, SEC-8): a buggy or
+// misled agent must not be able to freeze or flood the app.
+/// The longest answer read; the rest is dropped.
+const MAX_ANSWER: usize = 1 << 20;
+/// How many `{` are tried as the start of the plan's JSON.
+const MAX_STARTS: usize = 64;
+/// Steps kept; hunks of the steps past it go to the last step.
+const MAX_STEPS: usize = 40;
+/// Notes kept (the prompt asks for at most 5).
+const MAX_NOTES: usize = 20;
+/// Characters kept of a title, and of an instruction, note or summary.
+const MAX_TITLE: usize = 200;
+const MAX_TEXT: usize = 4_000;
+
+/// `s` trimmed and cut to `max` characters.
+fn clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    match s.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", s[..at].trim_end()),
+        None => s.to_string(),
+    }
+}
+
 /// The hunks of `req` as diff blocks with their ids, within the budget.
 pub fn hunks_section(req: &PlanRequest) -> String {
     let mut hunks = String::new();
@@ -94,11 +117,12 @@ pub fn extract_json(answer: &str) -> Option<&str> {
 pub fn repair(mut plan: Plan, req: &PlanRequest) -> Plan {
     let known: HashSet<&str> = req.hunks.iter().map(|h| h.id.as_str()).collect();
     let mut seen: HashSet<String> = HashSet::new();
+    plan.steps.truncate(MAX_STEPS);
     for step in &mut plan.steps {
         step.hunks
             .retain(|h| known.contains(h.id.as_str()) && seen.insert(h.id.clone()));
-        step.title = step.title.trim().to_string();
-        step.instruction = step.instruction.trim().to_string();
+        step.title = clip(&step.title, MAX_TITLE);
+        step.instruction = clip(&step.instruction, MAX_TEXT);
     }
     plan.steps.retain(|s| !s.hunks.is_empty());
     if plan.steps.is_empty() {
@@ -122,16 +146,25 @@ pub fn repair(mut plan: Plan, req: &PlanRequest) -> Plan {
         });
     }
     plan.notes.retain(|n| known.contains(n.hunk_id.as_str()));
-    plan.summary = plan.summary.trim().to_string();
+    plan.notes.truncate(MAX_NOTES);
+    for note in &mut plan.notes {
+        note.tag = clip(&note.tag, MAX_TITLE);
+        note.title = clip(&note.title, MAX_TITLE);
+        note.text = clip(&note.text, MAX_TEXT);
+    }
+    plan.summary = clip(&plan.summary, MAX_TEXT);
     plan
 }
 
 /// Turn the agent's answer into a valid plan. Prose before the JSON may
 /// hold braces of its own, so every `{` is tried as the start in turn.
 pub fn parse_plan(answer: &str, req: &PlanRequest) -> Result<Plan, String> {
+    if answer.len() > MAX_ANSWER {
+        return Err("the agent's answer is too long to be a plan".into());
+    }
     let json = extract_json(answer).ok_or("the agent's answer has no JSON object")?;
     let mut first_err = None;
-    for (start, _) in json.match_indices('{') {
+    for (start, _) in json.match_indices('{').take(MAX_STARTS) {
         match serde_json::from_str::<Plan>(&json[start..]) {
             Ok(plan) => return Ok(repair(plan, req)),
             Err(e) => {
@@ -159,7 +192,10 @@ pub fn run(
     let mut answer = String::new();
     client
         .prompt(&session, &plan_prompt(req), |u| {
-            if let Update::Text(t) = u {
+            // Past the limit the rest is dropped; parse_plan then refuses it.
+            if let Update::Text(t) = u
+                && answer.len() <= MAX_ANSWER
+            {
                 answer.push_str(&t);
             }
         })
@@ -261,6 +297,56 @@ mod tests {
         .unwrap();
         assert_eq!(p.steps.len(), 2);
         assert!(parse_plan("I could not do it.", &r).is_err());
+    }
+
+    #[test]
+    fn an_oversized_plan_is_cut_down_and_keeps_every_hunk() {
+        let ids: Vec<(String, String)> =
+            (0..60).map(|i| (format!("h{i}"), "a.rs".into())).collect();
+        let pairs: Vec<(&str, &str)> = ids.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let r = req(&pairs);
+        let plan = Plan {
+            steps: (0..60)
+                .map(|i| Step {
+                    title: "t".repeat(1000),
+                    instruction: "i".repeat(10_000),
+                    hunks: vec![PlannedHunk {
+                        id: format!("h{i}"),
+                        category: None,
+                        collapsed: false,
+                    }],
+                })
+                .collect(),
+            notes: (0..100)
+                .map(|_| crate::Note {
+                    hunk_id: "h0".into(),
+                    line: crate::NoteLine {
+                        side: "new".into(),
+                        number: 1,
+                    },
+                    tag: "Risk".into(),
+                    title: "x".into(),
+                    text: "n".repeat(10_000),
+                    hidden: false,
+                })
+                .collect(),
+            summary: "s".repeat(10_000),
+        };
+        let p = repair(plan, &r);
+        // 40 steps plus the step with the hunks of the dropped ones.
+        assert_eq!(p.steps.len(), MAX_STEPS + 1);
+        assert_eq!(p.hunk_ids().len(), 60);
+        assert_eq!(p.notes.len(), MAX_NOTES);
+        assert!(p.steps[0].title.chars().count() <= MAX_TITLE + 1);
+        assert!(p.notes[0].text.chars().count() <= MAX_TEXT + 1);
+        assert!(p.summary.chars().count() <= MAX_TEXT + 1);
+        assert!(parse_plan(&"{".repeat(MAX_ANSWER + 1), &r).is_err());
+    }
+
+    #[test]
+    fn clip_cuts_on_a_character_boundary() {
+        assert_eq!(clip("  żółw  ", 10), "żółw");
+        assert_eq!(clip("żółwie", 3), "żół…");
     }
 
     #[test]
