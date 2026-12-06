@@ -144,6 +144,38 @@ enum Event {
 }
 
 type Pending = Arc<Mutex<HashMap<u64, Sender<Event>>>>;
+/// Where each session's `session/update` notifications go while one of its
+/// prompts runs (review 2026-12-06, CQ-5: one slot for all sessions mixed
+/// two answers that ran at once).
+type Updates = Arc<Mutex<HashMap<String, Sender<Event>>>>;
+
+/// The longest line read from the agent; a longer one is skipped whole.
+const MAX_LINE: u64 = 16 << 20;
+
+/// The next line of `r` without its newline: `None` at the end, an empty
+/// line for one longer than `MAX_LINE` (it is read past, not kept).
+fn next_line<R: BufRead>(r: &mut R) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    let n = std::io::Read::take(&mut *r, MAX_LINE)
+        .read_until(b'\n', &mut buf)
+        .ok()?;
+    if n == 0 {
+        return None;
+    }
+    if buf.last() != Some(&b'\n') && n as u64 == MAX_LINE {
+        // Too long: drop the rest of it in pieces.
+        loop {
+            let mut rest = Vec::new();
+            match std::io::Read::take(&mut *r, MAX_LINE).read_until(b'\n', &mut rest) {
+                Ok(0) => return None,
+                Ok(_) if rest.last() == Some(&b'\n') => return Some(Vec::new()),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(buf)
+}
 
 /// A running agent and its stdio.
 pub struct AcpClient {
@@ -152,7 +184,7 @@ pub struct AcpClient {
     next_id: AtomicU64,
     pending: Pending,
     /// Where `session/update` notifications go while a prompt runs.
-    updates: Arc<Mutex<Option<Sender<Event>>>>,
+    updates: Updates,
 }
 
 fn send_line(stdin: &Mutex<ChildStdin>, msg: &Value) -> Result<(), AgentError> {
@@ -195,13 +227,13 @@ impl AcpClient {
         let stdin = Arc::new(Mutex::new(child.stdin.take().expect("piped stdin")));
         let stdout = child.stdout.take().expect("piped stdout");
         let pending: Pending = Arc::default();
-        let updates: Arc<Mutex<Option<Sender<Event>>>> = Arc::default();
+        let updates: Updates = Arc::default();
         {
             let (pending, updates, stdin) = (pending.clone(), updates.clone(), stdin.clone());
             std::thread::spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                let mut reader = BufReader::new(stdout);
+                while let Some(line) = next_line(&mut reader) {
+                    let Ok(msg) = serde_json::from_slice::<Value>(&line) else {
                         continue;
                     };
                     route(&msg, &pending, &updates, &stdin);
@@ -273,8 +305,11 @@ impl AcpClient {
     ) -> Result<Value, AgentError> {
         let (tx, rx) = mpsc::channel();
         self.send_request(method, params, tx)?;
+        // One deadline for the whole request: updates do not extend it.
+        let deadline = std::time::Instant::now() + timeout;
         loop {
-            match rx.recv_timeout(timeout) {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
                 Ok(Event::Response(r)) => return r.map_err(AgentError),
                 Ok(Event::Update(_)) => {}
                 Err(_) => return Err(AgentError(format!("`{method}` timed out"))),
@@ -304,10 +339,10 @@ impl AcpClient {
         mut on: impl FnMut(Update),
     ) -> Result<String, AgentError> {
         let (tx, rx): (Sender<Event>, Receiver<Event>) = mpsc::channel();
-        *self
-            .updates
+        self.updates
             .lock()
-            .map_err(|_| AgentError("updates poisoned".into()))? = Some(tx.clone());
+            .map_err(|_| AgentError("updates poisoned".into()))?
+            .insert(session.to_string(), tx.clone());
         self.send_request(
             "session/prompt",
             json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }),
@@ -321,7 +356,7 @@ impl AcpClient {
             }
         };
         if let Ok(mut u) = self.updates.lock() {
-            *u = None;
+            u.remove(session);
         }
         let r = result?;
         Ok(r.get("stopReason")
@@ -375,7 +410,7 @@ impl Drop for AcpClient {
 fn route(
     msg: &Value,
     pending: &Pending,
-    updates: &Mutex<Option<Sender<Event>>>,
+    updates: &Mutex<HashMap<String, Sender<Event>>>,
     stdin: &Mutex<ChildStdin>,
 ) {
     let id = msg.get("id");
@@ -400,8 +435,13 @@ fn route(
         }
         // A notification.
         (None, Some("session/update")) => {
-            if let Some(u) = msg.get("params").and_then(parse_update)
-                && let Some(tx) = updates.lock().ok().and_then(|u| u.clone())
+            let params = msg.get("params");
+            let session = params
+                .and_then(|p| p.get("sessionId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(u) = params.and_then(parse_update)
+                && let Some(tx) = updates.lock().ok().and_then(|u| u.get(session).cloned())
             {
                 let _ = tx.send(Event::Update(u));
             }
@@ -479,6 +519,7 @@ read l; echo '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}'
 read l; echo '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}'
 read l
 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hel"}}}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"NOT MINE"}}}}'
 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t","title":"read: a.rs","kind":"read"}}}'
 echo '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"toolCall":{"kind":"edit"},"options":[{"optionId":"ok","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
 read answer
@@ -510,6 +551,17 @@ read l
                 Update::Text("lo refused".into()),
             ]
         );
+    }
+
+    #[test]
+    fn an_overlong_line_is_skipped_and_reading_goes_on() {
+        let long = "x".repeat(MAX_LINE as usize + 10);
+        let input = format!("first\n{long}\nlast\n");
+        let mut r = std::io::Cursor::new(input.into_bytes());
+        assert_eq!(next_line(&mut r).as_deref(), Some(&b"first\n"[..]));
+        assert_eq!(next_line(&mut r).as_deref(), Some(&b""[..]));
+        assert_eq!(next_line(&mut r).as_deref(), Some(&b"last\n"[..]));
+        assert_eq!(next_line(&mut r), None);
     }
 
     #[test]
