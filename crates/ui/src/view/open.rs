@@ -362,11 +362,7 @@ impl AppView {
             return format!("{} is not installed", agent_name());
         }
         match &self.plan_error {
-            Some(e) => format!(
-                "{} could not plan the review: {}",
-                agent_name(),
-                crate::ask::tidy_error(e.lines().next().unwrap_or("unknown error"))
-            ),
+            Some(e) => format!("No plan: {} {}", agent_name(), plan_failure(e)),
             None => format!("{} steps, one per file", s.steps.len()),
         }
     }
@@ -691,5 +687,66 @@ impl AppView {
         }
         self.load_pr_checks(pr.clone(), cx);
         self.load_detail(pr, cx);
+    }
+}
+
+/// Why the plan failed, in a few words after the agent's name (T-218: the
+/// whole error ran off the bar). The full text stays in the log.
+fn plan_failure(err: &str) -> String {
+    let e = err.to_ascii_lowercase();
+    let known = [
+        ("did not start", "did not start"),
+        ("timed out", "took too long"),
+        ("timeout", "took too long"),
+        ("429", "hit a rate limit"),
+        ("rate limit", "hit a rate limit"),
+        ("529", "is overloaded"),
+        ("overloaded", "is overloaded"),
+        ("401", "is not signed in"),
+        ("unauthorized", "is not signed in"),
+        ("api key", "is not signed in"),
+        ("no json", "sent no plan"),
+        ("not valid json", "sent no plan"),
+        ("too long to be a plan", "sent no plan"),
+        ("exited", "stopped"),
+    ];
+    if let Some((_, what)) = known.iter().find(|(k, _)| e.contains(k)) {
+        return (*what).to_string();
+    }
+    // Unknown: its first clause, short.
+    let first = err.lines().next().unwrap_or("failed");
+    let clause = first.split([':', '(', ';']).next().unwrap_or(first).trim();
+    let mut short: String = clause.chars().take(40).collect();
+    if short.len() < clause.len() {
+        short.push('…');
+    }
+    if short.is_empty() {
+        "failed".into()
+    } else {
+        format!("failed: {short}")
+    }
+}
+
+#[cfg(test)]
+mod plan_failure_tests {
+    use super::plan_failure;
+
+    #[test]
+    fn failures_read_in_a_few_words() {
+        let start = "`false` did not start as an ACP agent (the agent exited). Is it installed?";
+        assert_eq!(plan_failure(start), "did not start");
+        assert_eq!(
+            plan_failure("acp failed: provider returned 529 overloaded_error"),
+            "is overloaded"
+        );
+        assert_eq!(plan_failure("`session/prompt` timed out"), "took too long");
+        assert_eq!(
+            plan_failure("the plan is not valid JSON: expected value"),
+            "sent no plan"
+        );
+        assert_eq!(
+            plan_failure("weird thing happened: details"),
+            "failed: weird thing happened"
+        );
     }
 }
