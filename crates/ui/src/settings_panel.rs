@@ -93,6 +93,7 @@ pub const ITEMS: [Item; 19] = [
 
 /// Interface fonts offered when installed (`None` = the system font).
 const UI_FONTS: &[&str] = &[
+    "Ioskeley Mono",
     "JetBrainsMono Nerd Font",
     "GeistMono Nerd Font",
     "MonaspiceNe Nerd Font",
@@ -121,6 +122,7 @@ const UI_FONTS: &[&str] = &[
 
 /// Monospace fonts offered when installed.
 const CODE_FONTS: &[&str] = &[
+    "IoskeleyMonoTerm Nerd Font",
     "JetBrainsMono Nerd Font",
     "GeistMono Nerd Font",
     "MonaspiceNe Nerd Font",
@@ -192,8 +194,8 @@ impl Item {
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
-            Item::UiFont => "Everything except code",
-            Item::CodeFont => "Diff, code blocks, branch names",
+            Item::UiFont => "Everything except code. More: install any font, it shows up here",
+            Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
             Item::UiSize => "Text size of everything except code",
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
@@ -370,10 +372,21 @@ impl Panel {
                 let next = (cur as isize + d as isize).rem_euclid(all.len() as isize) as usize;
                 let id = all[next].id;
                 s.palette = Some(id.to_string());
-                // A theme brings its fonts; pick others afterwards.
+                // A theme brings its fonts when they are installed here (only
+                // Ioskeley ships with the app, T-200); otherwise the current
+                // fonts stay. Pick others afterwards.
                 let (code, ui) = shell::theme::fonts_of(id);
-                s.code_font = Some(code.unwrap_or(settings::CODE_FONT).to_string());
-                s.ui_font = ui.map(str::to_string);
+                let code = code.unwrap_or(settings::CODE_FONT);
+                if self.code_fonts.iter().any(|f| f == code) {
+                    s.code_font = Some(code.to_string());
+                }
+                match ui {
+                    Some(f) if self.ui_fonts.iter().any(|u| u.as_deref() == Some(f)) => {
+                        s.ui_font = Some(f.to_string());
+                    }
+                    Some(_) => {}
+                    None => s.ui_font = None,
+                }
                 true
             }
             Item::Glass => {
@@ -839,6 +852,38 @@ pub fn render(
 mod tests {
     use super::*;
 
+    /// The settings these tests were written against (system UI font,
+    /// Menlo 14, the default palette), whatever a new file starts with.
+    fn plain() -> Settings {
+        Settings {
+            palette: None,
+            ui_font: None,
+            code_font: Some("Menlo".into()),
+            code_size: Some(14),
+            ui_size: Some(14),
+            ..Settings::defaults()
+        }
+    }
+
+    #[test]
+    fn a_theme_font_that_is_not_installed_leaves_the_fonts_alone() {
+        let p = Panel::new(&[], Vec::new());
+        let mut s = Settings::defaults();
+        for _ in 0..shell::theme::catalog().len() {
+            p.change(&mut s, Item::Palette, 1);
+            assert_eq!(s.code_font.as_deref(), Some(settings::CODE_FONT));
+        }
+    }
+
+    #[test]
+    fn a_new_file_starts_with_cursor_dark_and_ioskeley() {
+        let s = Settings::defaults();
+        assert_eq!(value(&s, Item::Palette), "Cursor Dark");
+        assert_eq!(s.ui_font.as_deref(), Some("Ioskeley Mono"));
+        assert_eq!(s.code_font.as_deref(), Some("IoskeleyMonoTerm Nerd Font"));
+        assert_eq!((s.ui_size, s.code_size), (Some(13), Some(12)));
+    }
+
     fn panel() -> Panel {
         Panel::new(
             &["Menlo".into(), "JetBrains Mono".into(), "Geist".into()],
@@ -849,7 +894,7 @@ mod tests {
     #[test]
     fn the_search_finds_rows_by_name_hint_or_value() {
         let mut p = panel();
-        let s = Settings::defaults();
+        let s = plain();
         p.query = "mod".into();
         let names: Vec<_> = p.visible(&s).iter().map(|&i| ITEMS[i]).collect();
         assert!(names.contains(&Item::Model));
@@ -871,7 +916,7 @@ mod tests {
     #[test]
     fn the_palette_cycles_through_all_of_them() {
         let p = Panel::new(&[], vec![]);
-        let mut s = Settings::defaults();
+        let mut s = plain();
         assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark");
         let n = shell::theme::catalog().len();
         let mut seen = vec![value(&s, Item::Palette)];
@@ -893,14 +938,17 @@ mod tests {
         let p = panel();
         assert_eq!(p.ui_fonts, vec![None, Some("Geist".into())]);
         assert_eq!(p.code_fonts, vec!["Menlo", "JetBrains Mono"]);
-        // Nothing known installed: Menlo is still offered.
-        assert_eq!(Panel::new(&[], Vec::new()).code_fonts, vec!["Menlo"]);
+        // Nothing known installed: the bundled code font is still offered.
+        assert_eq!(
+            Panel::new(&[], Vec::new()).code_fonts,
+            vec![settings::CODE_FONT]
+        );
     }
 
     #[test]
     fn values_cycle_both_ways_and_wrap() {
         let p = panel();
-        let mut s = Settings::defaults();
+        let mut s = plain();
         assert!(p.change(&mut s, Item::CodeFont, 1));
         assert_eq!(s.code_font.as_deref(), Some("JetBrains Mono"));
         p.change(&mut s, Item::CodeFont, 1);

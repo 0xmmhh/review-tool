@@ -59,11 +59,17 @@ pub struct Settings {
     pub desc_instructions: Option<String>,
 }
 
+/// The look a new settings file starts with (the maintainer's own, T-200):
+/// Cursor Dark, Ioskeley Mono for the interface, its Nerd Font for code.
+pub const PALETTE: &str = "cursor-dark";
+pub const UI_FONT: &str = "Ioskeley Mono";
 /// The diff font and size when nothing is set.
-pub const CODE_FONT: &str = "Menlo";
-pub const CODE_SIZE: u8 = 14;
+pub const CODE_FONT: &str = "IoskeleyMonoTerm Nerd Font";
+pub const CODE_SIZE: u8 = 12;
 /// The interface text size the layout is drawn for, and the sizes offered.
 pub const UI_SIZE: u8 = 14;
+/// The interface text size a new settings file starts with.
+pub const DEFAULT_UI_SIZE: u8 = 13;
 pub const UI_SIZES: [u8; 5] = [12, 13, 14, 15, 16];
 
 /// Code sizes that fit the fixed 20 px rows.
@@ -79,12 +85,12 @@ impl Settings {
             reduced_motion: None,
             key_motion: Some(false),
             workspace: None,
-            ui_font: None,
-            palette: None,
+            ui_font: Some(UI_FONT.into()),
+            palette: Some(PALETTE.into()),
             keys: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
-            ui_size: Some(UI_SIZE),
+            ui_size: Some(DEFAULT_UI_SIZE),
             diff_view: Some("unified".into()),
             diff_wrap: Some(false),
             ai_notes: Some(true),

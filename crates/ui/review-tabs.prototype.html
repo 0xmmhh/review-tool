@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Throwaway mock: compare edge-mounted and folder tabs in the review workspace. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review — tab layout prototype</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui;--surface:#222427;--line:#393d43;--muted:#9fa5ae;--accent:#98baf5}*{box-sizing:border-box}body{margin:0;background:#151618;color:#eee}button{font:inherit;color:inherit;cursor:pointer}header{padding:15px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}small{color:var(--muted)}.layout{display:grid;grid-template-columns:minmax(170px,290px) minmax(0,1fr);min-height:calc(100vh - 55px)}aside{padding:16px;border-right:1px solid var(--line)}h2{font-size:18px;margin:12px 0}h3{font-size:13px;color:var(--muted);margin:18px 0 8px}.summary,.step{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:6px}.summary button{background:none;border:0;color:var(--accent);padding:0}.summary p{margin:8px 0 0;max-height:112px;overflow:auto}.step.current{border-color:var(--accent)}main{display:flex;min-width:0;padding:16px 16px 76px}.deck{display:flex;flex-direction:column;flex:1;min-width:0}nav{display:flex;gap:4px}nav button{background:#1a1c1f;color:var(--muted);border:1px solid var(--line);padding:8px 12px;border-radius:8px 8px 0 0}nav button[aria-selected=true]{background:var(--surface);color:#fff;border-bottom-color:var(--surface);position:relative;z-index:1}article{margin-top:-1px;padding:16px;border:1px solid var(--line);background:var(--surface);flex:1;overflow:auto}pre{font:14px/1.65 ui-monospace,monospace;white-space:pre-wrap;background:#17191c;padding:12px}.add{color:#a7dcb2}.del{color:#f1a6ac}.edge{flex-direction:row}.edge nav{flex-direction:column}.edge nav button{writing-mode:vertical-rl;border-radius:7px 0 0 7px;padding:12px 6px}.edge nav button[aria-selected=true]{border-bottom-color:var(--line);border-right-color:var(--surface)}.edge article{margin-top:0;margin-left:-1px}.right nav{order:1}.right nav button{border-radius:0 7px 7px 0}.right nav button[aria-selected=true]{border-right-color:var(--line);border-left-color:var(--surface)}.right article{margin-left:0;margin-right:-1px}.switch{position:fixed;z-index:2;bottom:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:#111;border:1px solid #626a77;border-radius:999px;padding:5px 10px;white-space:nowrap}.switch button{border:0;background:#34383e;border-radius:999px;padding:4px 10px}@media(max-width:600px){.layout{grid-template-columns:minmax(112px,34%) minmax(0,1fr)}aside,main,article{padding:8px}main{padding-bottom:64px}}
+</style>
+<header><strong>Review / calendar #42</strong><small>UI prototype · sample data</small></header>
+<div class="layout">
+<aside><h2>Confirm exceptional days</h2><section class="summary"><button aria-expanded="false" aria-controls="summary" id="expand">AI summary</button><p id="summary" hidden>Manual confirmation lets a day count toward the week. Check whether undo restores the previous count.</p></section><h3>Steps · 2 of 7 changes reviewed</h3><div class="step current">1. Check qualification rules</div><div class="step">2. Verify confirm and undo</div><div class="step">3. Check persistence</div></aside>
+<main><div id="deck" class="deck"><nav role="tablist" aria-label="Review views"><button id="code-tab" role="tab" aria-controls="code" aria-selected="true">Code</button><button id="conversation-tab" role="tab" aria-controls="conversation" aria-selected="false">Conversation</button></nav>
+<article id="code" role="tabpanel" aria-labelledby="code-tab"><small>STEP 1 OF 3</small><h2>Check qualification rules</h2><p>Verify that confirming a day only qualifies it when attendance exists.</p><pre>src/status.ts
+  14  function qualifies(day: Day) {
+<span class="del">− 15    return day.attendance >= minimum;</span>
+<span class="add">+ 15    return day.attendance >= minimum ||
++ 16      (day.attendance > 0 &amp;&amp; day.confirmed);</span>
+  17  }</pre></article>
+<article id="conversation" role="tabpanel" aria-labelledby="conversation-tab" hidden><h2>Conversation</h2><section class="summary"><strong>Alex</strong> <small>commented · 20h ago</small><p>Should confirmation still require attendance? There is a test for an empty day.</p></section><section class="summary"><strong>Sam</strong> <small>replied · 2h ago</small><p>Yes. The rule is covered in the first review step.</p></section></article></div></main></div>
+<div class="switch" aria-label="Prototype variants"><button id="prev" aria-label="Previous variant">←</button><strong id="variant" aria-live="polite"></strong><button id="next" aria-label="Next variant">→</button></div>
+<script>
+const variants = [['folders','A · Folder tabs'],['left','B · Left edge'],['right','C · Right edge']];
+const $ = id => document.getElementById(id);
+let i = Math.max(0, variants.findIndex(([key]) => key === new URL(location.href).searchParams.get('variant')));
+function render(){ const [key,label]=variants[i]; $('variant').textContent=label; $('deck').className=key==='folders'?'deck':'deck edge '+key; $('deck').querySelector('nav').setAttribute('aria-orientation',key==='folders'?'horizontal':'vertical'); }
+function cycle(delta){ i=(i+delta+variants.length)%variants.length; const url=new URL(location.href);url.searchParams.set('variant',variants[i][0]);history.replaceState(null,'',url);render(); }
+function select(view){for(const id of ['code','conversation']){$(id).hidden=id!==view;$(id+'-tab').setAttribute('aria-selected',id===view);}}
+for(const id of ['code','conversation']) $(id+'-tab').onclick=()=>select(id);
+$('expand').onclick=()=>{ $('summary').hidden=!$('summary').hidden; $('expand').setAttribute('aria-expanded',!$('summary').hidden); };
+$('prev').onclick=()=>cycle(-1); $('next').onclick=()=>cycle(1);
+addEventListener('keydown',e=>{if(!e.target.closest('input,textarea,[contenteditable]') && (e.key==='ArrowLeft'||e.key==='ArrowRight')){ e.preventDefault(); cycle(e.key==='ArrowLeft'?-1:1); }});
+render();
+</script>
+</html>
