@@ -36,6 +36,13 @@ fn path() -> String {
     agent::acp::login_path().unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
 }
 
+/// The program a command starts, without its folder or flags:
+/// `omp --mode acp` → `omp`, `/opt/x/bin/claude-code-acp` → `claude-code-acp`.
+fn program_name(cmd: &str) -> &str {
+    let prog = cmd.split_whitespace().next().unwrap_or(cmd);
+    prog.rsplit(['/', '\\']).next().unwrap_or(prog)
+}
+
 /// Whether the configured agent's program is installed (T-167).
 pub fn agent_installed() -> bool {
     program_found(&crate::settings::agent_cmd())
@@ -546,9 +553,11 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
+                    // The program's name only: the full command (model flags,
+                    // maybe a key) says nothing to someone who never set it.
                     .child(format!(
-                        "{cmd_now} was not found on this computer. Review looks in your login \
-                         shell's PATH and in the PATH it was started with."
+                        "{} is not installed on this computer.",
+                        program_name(&cmd_now)
                     ))
                     .when(installed, |d| {
                         d.child(
@@ -613,8 +622,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         div()
                             .text_size(crate::components::fs(13.))
                             .child(format!(
-                                "Installed somewhere else? Put the full command in Settings ({}) \
-                                 and test it here.",
+                                "Installed, but Review does not see it? Put its full path in \
+                                 Settings ({}) and test it here.",
                                 shell::platform::key_text("⌘,")
                             )),
                     ),
@@ -703,6 +712,14 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_message_names_the_program_not_the_command() {
+        assert_eq!(program_name("omp --mode acp --model x/y:free"), "omp");
+        assert_eq!(program_name("/opt/bin/claude-code-acp"), "claude-code-acp");
+        assert_eq!(program_name("C:\\tools\\agent.exe --acp"), "agent.exe");
+        assert_eq!(program_name("gemini"), "gemini");
+    }
 
     #[test]
     fn keys_do_the_next_thing() {
