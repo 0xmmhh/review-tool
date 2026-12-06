@@ -1,7 +1,7 @@
 use super::*;
 
 impl AppView {
-    /// `⇧A`: dock the Ask panel and put the cursor in its field.
+    /// `⌘I`: dock the Ask panel and put the cursor in its field.
     pub(super) fn open_ask(&mut self, cx: &mut Context<Self>) {
         if !self.agent_available() {
             let keys = shell::platform::key_text(&self.keymap.label(KeyAction::Settings));

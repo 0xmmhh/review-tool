@@ -272,7 +272,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-v"], KeyAction::VisualLine),
     (Mode::Normal, &["y"], KeyAction::Yank),
     (Mode::Normal, &["shift-y"], KeyAction::CopyForAgent),
-    (Mode::Normal, &["shift-a"], KeyAction::AskAgent),
+    (Mode::Normal, &["cmd-i"], KeyAction::AskAgent),
     (Mode::Normal, &["d"], KeyAction::ReadDescription),
     (Mode::Normal, &["c"], KeyAction::ConversationTab),
     (Mode::Normal, &["v"], KeyAction::VerdictTab),
@@ -300,11 +300,13 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::VisualLine, &["ctrl-u"], KeyAction::HalfPageUp),
     (Mode::VisualLine, &["y"], KeyAction::Yank),
     (Mode::VisualLine, &["escape"], KeyAction::Cancel),
-    (Mode::VisualLine, &["shift-a"], KeyAction::AskAgent),
+    (Mode::VisualLine, &["cmd-i"], KeyAction::AskAgent),
     // Insert mode: the focused text field owns everything except escape.
     (Mode::Insert, &["escape"], KeyAction::Cancel),
     // The Ask field has the focus while an answer runs: Stop works there too.
     (Mode::Insert, &["cmd-."], KeyAction::StopAsk),
+    // ⌘I closes Ask from inside its field too (and opens it from any field).
+    (Mode::Insert, &["cmd-i"], KeyAction::AskAgent),
     // Overlay mode.
     (Mode::Overlay, &["j"], KeyAction::MoveDown),
     (Mode::Overlay, &["down"], KeyAction::MoveDown),
@@ -1159,7 +1161,7 @@ mod tests {
             acts(&[KeyAction::MoveDown])
         );
         assert_eq!(
-            press(&mut km, Mode::VisualLine, "shift-a", 0),
+            press(&mut km, Mode::VisualLine, "cmd-i", 0),
             acts(&[KeyAction::AskAgent])
         );
         assert_eq!(
@@ -1275,7 +1277,7 @@ mod tests {
             (
                 "Panels",
                 &[
-                    ("A", "Open or close Ask"),
+                    ("⌘I", "Open or close Ask"),
                     ("⌘.", "Stop the agent's answer"),
                     ("d", "Sidebar with the description"),
                     ("gd", "Draft your PR's description"),
