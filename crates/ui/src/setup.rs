@@ -20,6 +20,9 @@ pub struct Check {
     pub gh: bool,
     /// The GitHub login `gh` is signed in as.
     pub user: Option<String>,
+    /// GitHub could not be reached, with `gh`'s message: the account is
+    /// unknown, not missing, so signing in again would not help.
+    pub offline: Option<String>,
     /// The configured agent's program is installed.
     pub agent_ok: bool,
     /// Installed agents to switch to: (name, command).
@@ -58,21 +61,28 @@ fn program_found(cmd: &str) -> bool {
 /// Run the checks (blocking: a few `gh` calls; run it in the background).
 pub fn run_checks() -> Check {
     let gh = program_found("gh");
-    let user = gh
+    let out = gh
         .then(|| {
             shell::platform::command("gh")
                 .args(["api", "user", "--jq", ".login"])
                 .env("PATH", path())
                 .stdin(Stdio::null())
-                .stderr(Stdio::null())
                 .output()
                 .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .filter(|u| !u.is_empty())
         })
         .flatten();
+    let user = out
+        .as_ref()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|u| !u.is_empty());
+    let offline = out
+        .as_ref()
+        .filter(|o| !o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
+        .filter(|e| crate::queue::is_network_error(e));
     Check {
+        offline,
         gh,
         user,
         agent_ok: program_found(&crate::settings::agent_cmd()),
@@ -268,6 +278,7 @@ pub fn key(st: &State, key: &str) -> Option<Event> {
         "t" if check.is_some_and(|c| c.agent_ok) => Some(Event::TestAgent),
         "enter" => Some(match (check, &st.login) {
             (Some(c), _) if !c.gh => Event::Copy(INSTALL_GH.into()),
+            (Some(c), _) if c.offline.is_some() => Event::Recheck,
             (Some(c), Login::Idle | Login::Failed(_)) if c.user.is_none() => Event::SignIn,
             (Some(c), Login::Code(_)) if c.user.is_none() => Event::OpenDevicePage,
             _ => Event::Close,
@@ -413,6 +424,25 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                     "Review talks to GitHub through the GitHub CLI. Install it, then check again:",
                 )
                 .child(command(t, ("copy-gh", 0), INSTALL_GH, Some("↵"), on)),
+        ),
+        Some(Check {
+            offline: Some(e), ..
+        }) => item(
+            t,
+            Some(false),
+            wait,
+            "GitHub",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child("GitHub is unreachable. Check the internet connection, then check again.")
+                .child(
+                    div()
+                        .text_size(crate::components::fs(12.))
+                        .text_color(rgb(t.colors.faint))
+                        .child(e.lines().next().unwrap_or_default().to_string()),
+                ),
         ),
         Some(Check { user: Some(u), .. }) => item(
             t,
@@ -716,6 +746,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unreachable_github_asks_to_check_again_not_to_sign_in() {
+        let st = State {
+            check: Some(Check {
+                gh: true,
+                offline: Some("dial tcp 140.82.121.4:443: i/o timeout".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(key(&st, "enter"), Some(Event::Recheck));
+    }
+
+    #[test]
     fn the_message_names_the_program_not_the_command() {
         assert_eq!(program_name("omp --mode acp --model x/y:free"), "omp");
         assert_eq!(program_name("/opt/bin/claude-code-acp"), "claude-code-acp");
@@ -729,6 +772,7 @@ mod tests {
             check: Some(Check {
                 gh: true,
                 user: None,
+                offline: None,
                 agent_ok: false,
                 agents: vec![("omp", "omp acp"), ("Claude Code", "claude-code-acp")],
             }),
@@ -754,6 +798,7 @@ mod tests {
             check: Some(Check {
                 gh: true,
                 user: Some("me".into()),
+                offline: None,
                 agent_ok: true,
                 agents: Vec::new(),
             }),
@@ -788,6 +833,7 @@ mod tests {
         let mut c = Check {
             gh: true,
             user: Some("me".into()),
+            offline: None,
             agent_ok: true,
             agents: Vec::new(),
         };

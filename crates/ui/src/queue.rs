@@ -506,6 +506,24 @@ mod tests {
     }
 }
 
+/// Whether `err` is GitHub being out of reach (no network, DNS, a timeout),
+/// not a problem with the account: `gh` says `dial tcp …: i/o timeout`.
+pub fn is_network_error(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    [
+        "could not resolve",
+        "no such host",
+        "network",
+        "timed out",
+        "timeout",
+        "dial tcp",
+        "connection",
+        "tls handshake",
+    ]
+    .iter()
+    .any(|p| e.contains(p))
+}
+
 /// Whether `err` means GitHub is not set up here (no `gh`, or not signed
 /// in): the Setup checklist fixes it, retrying does not.
 pub fn needs_setup(err: &str) -> bool {
@@ -532,11 +550,7 @@ pub fn friendly_error(err: &str) -> String {
         || e.contains("401")
     {
         "Not signed in to GitHub".into()
-    } else if e.contains("could not resolve")
-        || e.contains("network")
-        || e.contains("timed out")
-        || e.contains("connection")
-    {
+    } else if is_network_error(err) {
         "GitHub is unreachable: check the connection".into()
     } else {
         err.lines()
@@ -564,6 +578,12 @@ mod friendly_tests {
             "gh: No such file or directory (os error 2)"
         ));
         assert!(!super::needs_setup("error connecting to api.github.com"));
+        let dial = "gh failed: Post \"https://api.github.com/graphql\": dial tcp 140.82.121.4:443: i/o timeout";
+        assert_eq!(
+            friendly_error(dial),
+            "GitHub is unreachable: check the connection"
+        );
+        assert!(super::is_network_error(dial) && !super::needs_setup(dial));
         assert!(
             friendly_error("error connecting to api.github.com\ncould not resolve host")
                 .contains("unreachable")
