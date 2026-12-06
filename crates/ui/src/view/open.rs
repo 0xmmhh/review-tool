@@ -356,17 +356,16 @@ impl AppView {
                 if notes == 1 { "" } else { "s" }
             );
         }
+        // What went wrong, in a few words; the steps then follow the files
+        // (user, 2026-12-06: "using 4 steps, one per file" told nothing).
         if self.plan_error.is_some() && !self.agent_available() {
-            return format!(
-                "{} was not found, using {} steps, one per file",
-                agent_name(),
-                s.steps.len()
-            );
+            return format!("{} is not installed", agent_name());
         }
         match &self.plan_error {
-            Some(_) => format!(
-                "The plan failed, using {} steps, one per file",
-                s.steps.len()
+            Some(e) => format!(
+                "{} could not plan the review: {}",
+                agent_name(),
+                crate::ask::tidy_error(e.lines().next().unwrap_or("unknown error"))
             ),
             None => format!("{} steps, one per file", s.steps.len()),
         }
