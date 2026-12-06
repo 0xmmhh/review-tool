@@ -927,8 +927,14 @@ impl AppView {
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
-            KeyAction::ReadDescription if !self.s.summary.is_empty() => {
-                self.summary_open = !self.summary_open;
+            KeyAction::ReadDescription if self.sidebar_has_text() => {
+                // The AI summary opens and folds; without one, the PR's
+                // own description does, in the same card (T-207).
+                if self.s.summary.is_empty() {
+                    self.desc_open = !self.desc_open;
+                } else {
+                    self.summary_open = !self.summary_open;
+                }
                 if self.sidebar_room() {
                     self.sidebar = true;
                 } else {

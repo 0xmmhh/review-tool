@@ -277,6 +277,9 @@ pub struct AppView {
     last_overlay: bool,
     /// The agent summary shown whole, not in four lines (T-124).
     summary_open: bool,
+    /// The PR's own description open in the sidebar card (`d` when there
+    /// is no AI summary); folded at first.
+    desc_open: bool,
     /// `⇧N`: the agent notes are hidden from the diff for now. Not saved;
     /// Settings → AI notes turns them off for good.
     notes_hidden: bool,
@@ -908,6 +911,7 @@ impl AppView {
             side_overlay: false,
             last_overlay: false,
             summary_open: true,
+            desc_open: false,
             notes_hidden: false,
             expanded_notes: HashSet::new(),
             center_note: 0,
