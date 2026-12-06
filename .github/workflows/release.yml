@@ -22,7 +22,7 @@ jobs:
           - arch: x86_64
             target: x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -40,7 +40,7 @@ jobs:
       - name: Zip
         run: ditto -c -k --keepParent target/Review.app Review-${{ matrix.arch }}.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Review-${{ matrix.arch }}
           path: Review-${{ matrix.arch }}.zip
@@ -50,7 +50,7 @@ jobs:
     name: review.exe (Windows x64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -69,7 +69,7 @@ jobs:
           Copy-Item LICENSE dist\
           Compress-Archive -Path dist\* -DestinationPath Review-windows-x86_64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Review-windows-x86_64
           path: Review-windows-x86_64.zip
@@ -87,9 +87,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -109,7 +109,7 @@ jobs:
       # Anyone can check a download with:
       #   gh attestation verify Review-arm64.zip --repo 0xmmhh/review-tool
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/Review-*.zip

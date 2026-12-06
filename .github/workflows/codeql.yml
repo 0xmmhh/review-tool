@@ -27,15 +27,15 @@ jobs:
         # rust: the app; actions: the workflows themselves (injection, token scope).
         language: [rust, actions]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # No build: CodeQL reads the Rust sources directly, so the macOS-only
       # GPUI crates do not have to compile on this Linux runner.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
       - name: Analyze
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
