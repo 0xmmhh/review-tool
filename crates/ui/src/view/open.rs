@@ -221,10 +221,8 @@ impl AppView {
     /// Ask the agent for a plan in the background (T-071).
     pub(super) fn spawn_planning(&mut self, job: PlanJob, cx: &mut Context<Self>) {
         let PlanJob { key, cwd, req } = job;
-        eprintln!(
-            "review: planning {key} with `{}`",
-            crate::settings::agent_cmd()
-        );
+        // Only the program's name: the command line may carry an API key.
+        eprintln!("review: planning {key} with {}", super::agent_name());
         self.planning = Some((key.clone(), Instant::now()));
         let task = cx.background_executor().spawn(async move {
             agent::planning::run(&crate::settings::agent_cmd(), &cwd, login_path(), &req)

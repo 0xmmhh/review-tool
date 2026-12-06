@@ -52,6 +52,7 @@ const MIN_WINDOW_W: f32 = 560.;
 
 fn main() {
     use_login_path();
+    session::secure_app_dir();
     let app = Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(assets::Assets);
     app.run(|cx: &mut App| {

@@ -69,21 +69,20 @@ pub fn description_prompt(
         .map(|r| format!("- {r}\n"))
         .collect();
     format!(
-        r###"You are writing the description of a pull request for its author. You may read files in this repository to understand the change, but never modify, create or delete anything and never run commands that change state.
+        r###"You are writing the description of a pull request for its author. You may read files in this repository to understand the change, but never modify, create or delete anything and never run commands that change state. {rule}
 
-Title: {title}
+{data}
 
-The current description (keep every fact, link and issue reference it has):
-{current}
-
-The diff, as hunks:
-{hunks}
 Reply with ONLY the new description in GitHub markdown, no preamble and no code fence around it:
 {shape}
 - Plain, specific sentences. No marketing words, no emoji, nothing you cannot see in the change.
 {rules}"###,
-        title = req.pr_title,
-        hunks = hunks_section(req),
+        rule = crate::planning::DATA_RULE,
+        data = crate::planning::pr_data(&format!(
+            "Title: {}\n\nThe current description (keep every fact, link and issue reference it has):\n{current}\n\nThe diff, as hunks:\n{}",
+            req.pr_title,
+            hunks_section(req)
+        )),
         shape = style.shape(),
     )
 }

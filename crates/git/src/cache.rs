@@ -42,12 +42,15 @@ impl JsonCache {
         Self { dir: dir.into() }
     }
 
-    /// `$REVIEW_CACHE_DIR`, else the app folder's `cache` (`shell::platform::data_dir`).
+    /// `$REVIEW_CACHE_DIR`, else the app folder's `cache` (`$REVIEW_HOME`,
+    /// else `shell::platform::data_dir`), like every other file the app keeps.
     pub fn default_dir() -> PathBuf {
         if let Ok(dir) = std::env::var("REVIEW_CACHE_DIR") {
             return PathBuf::from(dir);
         }
-        shell::platform::data_dir()
+        std::env::var_os("REVIEW_HOME")
+            .map(PathBuf::from)
+            .or_else(shell::platform::data_dir)
             .unwrap_or_else(|| PathBuf::from("."))
             .join("cache")
     }

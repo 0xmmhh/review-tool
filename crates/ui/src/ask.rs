@@ -148,11 +148,13 @@ pub fn question_prompt(
     let mut p = String::new();
     if first {
         p.push_str(&format!(
-            "You are helping me review the pull request {pr}. The repository is checked out here; read any file you need, search the web if it helps, but never modify, create or delete anything and never run commands that change state. {rules} Refer to code as path:line.\n\n"
+            "You are helping me review the pull request {pr}. The repository is checked out here; read any file you need, search the web if it helps, but never modify, create or delete anything and never run commands that change state. {} {rules} Refer to code as path:line.\n\n",
+            agent::planning::DATA_RULE
         ));
     }
     p.push_str(&format!(
-        "I am looking at {anchor}:\n```\n{code}\n```\n\n{question}"
+        "I am looking at {anchor}:\n{}\n\n{question}",
+        agent::planning::pr_data(code)
     ));
     p
 }

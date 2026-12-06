@@ -702,6 +702,27 @@ pub fn draft_anchor(line: &Line) -> Option<(&'static str, u32)> {
     }
 }
 
+/// Create the app's folder readable by this user only (0700 off Windows):
+/// it holds drafts, chats with the agent, cached PRs and the agent command.
+/// Everything the app saves lives under it, so the folder's mode covers them.
+pub fn secure_app_dir() {
+    let Some(dir) = app_support_dir() else {
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("review: could not create {}: {e}", dir.display());
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let private = std::fs::Permissions::from_mode(0o700);
+        if let Err(e) = std::fs::set_permissions(&dir, private) {
+            eprintln!("review: could not make {} private: {e}", dir.display());
+        }
+    }
+}
+
 /// The app's folder (`shell::platform::data_dir`; `$REVIEW_HOME` overrides it).
 pub fn app_support_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("REVIEW_HOME") {

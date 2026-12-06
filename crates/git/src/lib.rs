@@ -44,6 +44,28 @@ pub struct PrRef {
     pub number: u64,
 }
 
+/// An owner or repo name made safe for one path segment. GitHub names use
+/// only letters, digits, `-`, `_` and `.`; anything else (a `/`, `..` from a
+/// pasted link or a hand-edited cache) becomes `_`, so the folder always
+/// stays inside the workspace.
+fn dir_part(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() || clean.starts_with('.') {
+        format!("_{clean}")
+    } else {
+        clean
+    }
+}
+
 impl PrRef {
     pub fn new(owner: &str, repo: &str, number: u64) -> Self {
         Self {
@@ -280,12 +302,17 @@ impl<R: Runner> LocalGit<R> {
 
     /// `<root>/<owner>-<repo>` — the shared clone.
     pub fn repo_dir(&self, workspace_root: &Path, pr: &PrRef) -> PathBuf {
-        workspace_root.join(format!("{}-{}", pr.owner, pr.repo))
+        workspace_root.join(format!("{}-{}", dir_part(&pr.owner), dir_part(&pr.repo)))
     }
 
     /// `<root>/<owner>-<repo>-pr<N>` — the detached worktree for this PR.
     pub fn worktree_dir(&self, workspace_root: &Path, pr: &PrRef) -> PathBuf {
-        workspace_root.join(format!("{}-{}-pr{}", pr.owner, pr.repo, pr.number))
+        workspace_root.join(format!(
+            "{}-{}-pr{}",
+            dir_part(&pr.owner),
+            dir_part(&pr.repo),
+            pr.number
+        ))
     }
 
     fn git(&self, args: &[&str], cwd: Option<&Path>) -> Result<String, GitError> {
@@ -396,7 +423,18 @@ impl<R: Runner> LocalGit<R> {
 
     /// Raw unified patch of the PR head vs its merge base (feeds M-diff).
     pub fn fetch_patch(&self, repo_dir: &Path, base: &str, head: &str) -> Result<String, GitError> {
-        self.git(&["diff", "--unified=3", base, head, "--"], Some(repo_dir))
+        self.git(
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--unified=3",
+                base,
+                head,
+                "--",
+            ],
+            Some(repo_dir),
+        )
     }
 }
 
@@ -899,6 +937,25 @@ mod tests {
 
     fn pr() -> PrRef {
         PrRef::new("octo", "hunk", 1013)
+    }
+
+    #[test]
+    fn workspace_dirs_stay_inside_the_root() {
+        let git = LocalGit::new(FakeRunner::new());
+        let root = Path::new("/tmp/ws");
+        let bad = PrRef::new("../../etc", "..", 7);
+        let repo = git.repo_dir(root, &bad);
+        let tree = git.worktree_dir(root, &bad);
+        for dir in [&repo, &tree] {
+            assert_eq!(dir.parent(), Some(root), "{dir:?}");
+            assert!(
+                !dir.components()
+                    .any(|c| c == std::path::Component::ParentDir)
+            );
+        }
+        assert_eq!(repo, Path::new("/tmp/ws/_.._.._etc-_.."));
+        assert_eq!(dir_part("Octo-Cat_1.x"), "Octo-Cat_1.x");
+        assert_eq!(dir_part(""), "_");
     }
 
     #[test]
