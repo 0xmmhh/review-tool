@@ -51,7 +51,10 @@ impl AppView {
         };
         if shown != self.last_tab {
             if let (Some(_), Some(tab)) = (self.last_tab, shown) {
-                self.fx.tab_change = Some(now);
+                // The slide is off unless "Animate tab changes" is on.
+                if crate::settings::tab_motion() {
+                    self.fx.tab_change = Some(now);
+                }
                 // Noticed after this frame's tick: ask for the next frames.
                 window.request_animation_frame();
                 if tab == Tab::Verdict {

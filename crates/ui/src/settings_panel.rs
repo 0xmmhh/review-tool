@@ -67,9 +67,11 @@ pub enum Item {
     Backdrop,
     Motion,
     KeyMotion,
+    TitleMotion,
+    TabMotion,
 }
 
-pub const ITEMS: [Item; 19] = [
+pub const ITEMS: [Item; 21] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -89,6 +91,8 @@ pub const ITEMS: [Item; 19] = [
     Item::Backdrop,
     Item::Motion,
     Item::KeyMotion,
+    Item::TitleMotion,
+    Item::TabMotion,
 ];
 
 /// Interface fonts offered when installed (`None` = the system font).
@@ -174,6 +178,8 @@ impl Item {
             Item::Backdrop => "Window style",
             Item::Motion => "Motion",
             Item::KeyMotion => "Animate key presses",
+            Item::TitleMotion => "Animate the title",
+            Item::TabMotion => "Animate tab changes",
         }
     }
 
@@ -205,6 +211,8 @@ impl Item {
             Item::KeyMotion => {
                 "Off: j, k, Ctrl+J and the other keys act instantly; the mouse still animates"
             }
+            Item::TitleMotion => "The PR title moves into the sidebar when a review starts",
+            Item::TabMotion => "The new tab slides in when you switch tabs",
         }
     }
 }
@@ -400,6 +408,14 @@ impl Panel {
                 s.key_motion = Some(!s.key_motion.unwrap_or(false));
                 true
             }
+            Item::TitleMotion => {
+                s.title_motion = Some(!s.title_motion.unwrap_or(false));
+                true
+            }
+            Item::TabMotion => {
+                s.tab_motion = Some(!s.tab_motion.unwrap_or(false));
+                true
+            }
         }
     }
 }
@@ -495,11 +511,9 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("glass") => "Glass".into(),
             _ => "Solid (VS Code)".into(),
         },
-        Item::KeyMotion => String::from(if s.key_motion.unwrap_or(false) {
-            "On"
-        } else {
-            "Off"
-        }),
+        Item::KeyMotion => on_off(s.key_motion),
+        Item::TitleMotion => on_off(s.title_motion),
+        Item::TabMotion => on_off(s.tab_motion),
         Item::Motion => match s.reduced_motion {
             None => "Follow system".into(),
             Some(true) => "Reduced".into(),
@@ -835,6 +849,11 @@ pub fn render(
         )
 }
 
+/// "On" / "Off" for a switch that is off when unset.
+fn on_off(v: Option<bool>) -> String {
+    String::from(if v.unwrap_or(false) { "On" } else { "Off" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,6 +943,12 @@ mod tests {
         assert_eq!(s.backdrop.as_deref(), Some("glass"));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
+        for item in [Item::TitleMotion, Item::TabMotion] {
+            assert_eq!(value(&s, item), "Off");
+            p.change(&mut s, item, 1);
+            assert_eq!(value(&s, item), "On");
+        }
+        assert_eq!((s.title_motion, s.tab_motion), (Some(true), Some(true)));
         p.change(&mut s, Item::KeyMotion, 1);
         assert_eq!(value(&s, Item::KeyMotion), "On");
         p.change(&mut s, Item::KeyMotion, 1);
