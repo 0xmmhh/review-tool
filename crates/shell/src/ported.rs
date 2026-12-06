@@ -6,8 +6,8 @@
 //! Sources (VS Code Marketplace): Fili.VSCode2026 Dark by FiliArrochada
 //! (MIT), Omarchy by just-a-man (MIT), Cursor Dark by evanlong (no licence
 //! stated), Cute Cupcake by jenna-studio (MIT). None of them sets a font; the
-//! `code_font` / `ui_font` of each are our picks from the bundled Nerd Fonts
-//! and the system fonts (T-154).
+//! `code_font` / `ui_font` of each are our picks (T-154); since T-200 only
+//! Ioskeley ships with the app, so a theme's font applies when installed.
 
 use crate::theme::{Appearance, Colors, DiffColors, Theme, mix};
 

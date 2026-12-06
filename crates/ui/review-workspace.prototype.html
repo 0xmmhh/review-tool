@@ -1,0 +1,238 @@
+<!doctype html>
+<!-- Throwaway desktop prototype: three workspace layouts, switchable with ?variant=A|B|C. Fictional data only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review — Desktop prototype</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #101010; --panel: #171717; --raised: #202020; --line: #303030;
+  --ink: #f1f0ed; --muted: #a2a19d; --soft: #80807c;
+  --green: #a2c6a5; --green-bg: #18241b; --red: #e4a4a0; --red-bg: #2c1e1e;
+  --mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  --ui: system-ui, 'Segoe UI', sans-serif;
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 var(--ui) }
+button, textarea { font: inherit; color: inherit }
+button { border: 1px solid var(--line); background: transparent; padding: 7px 11px; cursor: pointer }
+button:hover:not(:disabled) { background: #262626; border-color: #525252 }
+button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
+button:disabled { opacity: .45; cursor: not-allowed }
+a { color: var(--ink); text-underline-offset: 3px }
+.primary { background: var(--ink); border-color: var(--ink); color: #111; font-weight: 650 }
+.primary:hover:not(:disabled) { background: #fff; border-color: #fff }
+.quiet { color: var(--muted); border-color: transparent }
+.icon { width: 15px; height: 15px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+.icon-btn { width: 34px; padding-inline: 0 }
+.top { max-width: 1510px; margin: auto; min-height: 66px; padding: 12px 34px; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 1px solid var(--line) }
+.top-left, .top-right, .toolbar, .scope, .meta, .footer { display: flex; align-items: center; gap: 12px }
+.top-left { min-width: 0 }
+.brand { display: flex; align-items: center; gap: 10px; font: 600 19px var(--mono); letter-spacing: -.05em }
+.logo { display: grid; place-items: center; width: 23px; height: 23px; background: var(--ink); color: var(--bg) }
+.logo .icon { width: 17px; height: 17px }
+.crumb { border-left: 1px solid var(--line); padding-left: 12px; color: var(--muted); font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.seg { display: inline-flex; gap: 2px; align-items: center; border: 1px solid var(--line); padding: 2px }
+.seg button { font: 12px var(--mono); border: 0; padding: 6px 9px; color: var(--muted); white-space: nowrap }
+.seg button[aria-pressed=true] { background: var(--raised); color: var(--ink) }
+.frame { max-width: 1510px; margin: auto; min-height: calc(100dvh - 66px); padding: 40px 34px 84px; display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: clamp(34px, 5vw, 75px); align-items: start }
+.center, .rail { min-width: 0 }
+.rail { padding-top: 4px }
+.eyebrow { color: var(--soft); font: 12px/1.4 var(--mono); margin: 0 0 10px }
+.hero { border-bottom: 1px solid var(--line) }
+.scope,.meta { flex-wrap: wrap }
+.scope { gap: 14px; color: var(--muted); font: 12px var(--mono) }
+.scope .source { color: var(--ink) }
+.scope .ci { color: var(--green) }
+.hero h1 { max-width: 990px; font: 400 clamp(29px, 3.35vw, 51px)/1.12 var(--mono); letter-spacing: -.06em; margin: 16px 0 12px; text-wrap: balance }
+.meta { font-size: 13px; color: var(--muted); gap: 9px }
+.mono { font-family: var(--mono) }
+.signs { font: 12px var(--mono); white-space: nowrap }
+.add { color: var(--green) }
+.del { color: var(--red) }
+.tabs { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 20px }
+.tabs button { padding: 9px 0 10px; border: 0; border-bottom: 1px solid transparent; color: var(--muted); font: 13px var(--mono) }
+.tabs button[aria-pressed=true] { color: var(--ink); border-bottom-color: var(--ink) }
+.tabs button:hover:not(:disabled) { background: transparent; color: var(--ink) }
+.body { padding-top: 18px }
+.toolbar { justify-content: space-between; flex-wrap: wrap; gap: 9px; margin-bottom: 10px }
+.toolbar > div { display: flex; align-items: center; gap: 7px; flex-wrap: wrap }
+.toolbar > div > button { font-size: 12px; white-space: nowrap }
+.workspace-title { color: var(--muted); font: 12px var(--mono); margin-right: 5px }
+.navlist { display: grid; gap: 3px }
+.navitem { width: 100%; min-width: 0; display: flex; align-items: flex-start; gap: 8px; padding: 8px 7px; text-align: left; border-color: transparent; color: var(--muted); font: 12px/1.45 var(--mono) }
+.navitem[aria-current=true] { border-left-color: var(--ink); background: var(--panel); color: var(--ink) }
+.navitem .label { min-width: 0; flex: 1; overflow-wrap: anywhere }
+.navitem small { display: block; margin-top: 3px; color: var(--muted); font: 11px/1.4 var(--ui) }
+.stepno { min-width: 25px; flex: none; color: var(--soft) }
+.state { font-size: 12px; color: var(--muted) }
+.state.done { color: var(--green) }
+.rail-help { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 20px }
+.progress { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font: 12px var(--mono) }
+.progress strong { color: var(--ink); font-weight: 500 }
+progress { width: 100%; height: 3px; border: 0; margin: 9px 0 0; display: block; accent-color: var(--ink) }
+progress::-webkit-progress-bar { background: var(--line) }
+progress::-webkit-progress-value { background: var(--ink) }
+.card { border: 1px solid var(--line); background: var(--panel); overflow: hidden }
+.file-head { min-height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 12px }
+.file-path { min-width: 0; overflow-wrap: anywhere }
+.file-path span { color: var(--muted) }
+.file-path strong { font-weight: 500 }
+.diff { overflow: auto; background: #141414 }
+.diff-content { min-width: max-content }
+.row { display: grid; grid-template-columns: 38px 38px 25px minmax(0, 1fr); align-items: center; min-height: 23px; padding-right: 12px; font: 12px/1.55 var(--mono) }
+.row .num { color: var(--muted); text-align: right; padding-right: 8px; user-select: none }
+.row .mark { text-align: center; user-select: none }
+.row code { white-space: pre; color: #dfded9; font: inherit }
+.row.add { background: var(--green-bg) }
+.row.del { background: var(--red-bg) }
+.row.add .mark { border-left: 1px solid #779d7a }
+.row.del .mark { border-left: 1px solid #b27b77 }
+.hunk { padding: 5px 12px; font: 11px var(--mono); color: var(--muted); background: var(--raised) }
+.keyword { color: #c3bddb }
+.str { color: #cebd92 }
+.call { color: #a9c3d2 }
+.row mark { color: inherit; background: #354839 }
+.row.del mark { background: #583735 }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.split > div { overflow: auto }
+.split > div + div { border-left: 1px solid var(--line) }
+.split .row { grid-template-columns: 35px 20px minmax(0, 1fr); min-width: max-content }
+.row.void { background: #181818 }
+.file-foot { padding: 8px 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; font: 11px var(--mono) }
+.footkeys { display: flex; align-items: center; gap: 11px; flex-wrap: wrap }
+kbd { font: 11px var(--mono); padding: 1px 4px; border: 1px solid #464646; color: var(--ink); background: var(--raised) }
+.cue { margin: 0 0 14px; border-left: 1px solid #696969; padding-left: 10px; color: var(--muted); font-size: 13px }
+.cue b { color: var(--ink); margin-right: 7px; font-weight: 550 }
+.itemline { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 10px }
+.itemline .icon { color: var(--muted) }
+.note { border-left: 1px solid #777; padding: 5px 10px; margin-top: 7px; overflow-wrap: anywhere }
+.page { max-width: 680px }
+.page h2 { font: 400 22px var(--mono); letter-spacing: -.045em; margin: 5px 0 9px }
+.page p, .brief p { color: var(--muted); margin: 0 0 12px }
+.page .card { padding: 14px; margin-top: 11px }
+.page-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px }
+.routeB .frame { display: block; max-width: 1040px }
+.routeB .inline-context { display: grid; grid-template-columns: 1fr minmax(130px, 190px); align-items: start; gap: 16px; margin-top: 18px }
+.routeB .inline-context .cue { margin: 0 }
+.strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 13px }
+.strip .navitem { height: 100%; border-bottom-color: var(--line) }
+.routeC .frame { grid-template-columns: 300px minmax(0, 1fr); gap: clamp(22px, 4vw, 55px) }
+.routeC .rail { padding-right: 20px; border-right: 1px solid var(--line) }
+.routeC .rail h2 { margin: 0 0 8px; font: 400 21px var(--mono); letter-spacing: -.055em }
+.routeC .brief { margin: 18px 0; padding: 0 0 6px; border-bottom: 1px solid var(--line) }
+.footer { position: fixed; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); background: var(--panel); border: 1px solid #454545; padding: 3px 5px 3px 9px; white-space: nowrap; gap: 6px; font: 11px var(--mono) }
+.footer button { padding: 3px 8px; border-color: transparent }
+.footer .tag { color: var(--muted); border-right: 1px solid var(--line); padding-right: 8px }
+.footer .variant { min-width: 125px; text-align: center; font-weight: 500 }
+.dialog { width: min(480px, calc(100% - 24px)); border: 1px solid #555; background: var(--panel); color: var(--ink); padding: 20px }
+.dialog::backdrop { background: #000a }
+.dialog h2 { margin: 0 0 8px; font: 400 21px var(--mono) }
+.dialog p, .dialog li { color: var(--muted); margin: 8px 0 }
+.dialog textarea { width: 100%; min-height: 102px; padding: 9px; background: var(--bg); border: 1px solid var(--line); resize: vertical }
+.dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px }
+.toast { position: fixed; z-index: 3; right: 18px; bottom: 55px; margin: 0; background: var(--raised); border: 1px solid #555; padding: 8px 11px; font: 12px var(--mono) }
+.toast:empty { display: none }
+@media(max-width: 970px) {
+  .top, .frame { padding-inline: 20px }
+  .frame { grid-template-columns: 177px minmax(0, 1fr); gap: 23px }
+  .routeC .frame { grid-template-columns: 225px minmax(0, 1fr) }
+}
+@media(max-width: 640px) {
+  .top, .frame { padding-inline: 14px }
+  .top { gap: 7px }
+  .top-right { gap: 2px }
+  .crumb { display: none }
+  .frame, .routeC .frame { display: flex; flex-direction: column; padding-top: 25px }
+  .center, .rail { width: 100% }
+  .rail, .routeC .rail { order: 2; border: 0; border-top: 1px solid var(--line); padding: 12px 0 0 }
+  .tabs { gap: 12px }
+  .routeB .inline-context, .strip { grid-template-columns: 1fr }
+  .row { grid-template-columns: 29px 29px 19px minmax(0, 1fr) }
+}
+@media(max-width: 360px) { .top-right .icon-btn { display: none } }
+@media(prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }
+</style>
+</head>
+<body class="routeA">
+<div id="app"></div>
+<div class="footer" aria-label="Prototype layouts"><span class="tag">Prototype</span><button data-act="variant" data-value="-1" aria-label="Previous layout">←</button><b class="variant" id="variant-label"></b><button data-act="variant" data-value="1" aria-label="Next layout">→</button></div>
+<p class="toast" id="toast" role="status"></p>
+<dialog id="dialog" class="dialog"></dialog>
+<script>
+const icons={brand:'<path d="M3 5h11l-3 3m3-3-3-3M13 11H2l3-3m-3 3 3 3"/>',branch:'<circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="13" r="1.6"/><circle cx="12" cy="4" r="1.6"/><path d="M4 4.6v6.8M12 5.6C12 9 4 7 4 11"/>',check:'<path d="m3 8 3 3 7-7"/>',file:'<path d="M4 2h5l3 3v9H4zM9 2v4h3"/>',note:'<path d="M2 3h12v8H7l-3 3v-3H2z"/>',spark:'<path d="M8 1c0 5 2 7 7 7-5 0-7 2-7 7 0-5-2-7-7-7 5 0 7-2 7-7z"/>',arrow:'<path d="M2 8h11m-4-4 4 4-4 4"/>',help:'<circle cx="8" cy="8" r="6"/><path d="M6 6a2 2 0 1 1 2 2v1m0 2h.01"/>'};
+const ico=name=>`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">${icons[name]}</svg>`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const datasets={
+  github:{title:'Retry transient webhook deliveries',source:'GitHub PR #184',repo:'northstar / relay',ref:'retry-webhooks → main',sha:'9f2c6ab',author:'Maya Chen',age:'Updated 24 minutes ago',description:'Retry webhook deliveries when the receiver returns a transient error. Permanent failures still return immediately. Each retry uses the original delivery ID.',check:'3 checks passed',items:[
+    {title:'Separate transient failures',path:'src/webhooks/classify.ts',instruction:'Verify we retry temporary errors, not permanent failures.',start:34,lines:[[' ','export function shouldRetry(status: number) {'],['-','  return status >= 500;','status >= 500'],['+','  return status === 429 || status >= 500;','status === 429 || status >= 500'],[' ','}']]},
+    {title:'Bound the retry loop',path:'src/webhooks/deliver.ts',instruction:'Check the final attempt and confirm the delivery ID stays stable.',start:42,lines:[[' ','export async function deliver(job: DeliveryJob) {'],[' ','  const deliveryId = job.id;'],['-','  return send(job.url, job.payload, deliveryId);','return send'],['+','  for (let attempt = 1; attempt <= 3; attempt++) {','attempt <= 3'],['+','    const result = await send(job.url, job.payload, deliveryId);'],['+','    if (!shouldRetry(result.status) || attempt === 3) {','attempt === 3'],['+','      return result;'],['+','    }'],['+','    await sleep(250 * 2 ** (attempt - 1));','250 * 2 ** (attempt - 1)'],['+','  }'],['+','  throw new Error("unreachable retry state");'],[' ','}']]},
+    {title:'Cover the failure paths',path:'src/webhooks/deliver.test.ts',instruction:'Check that temporary and permanent responses take different paths.',start:71,lines:[[' ','describe("deliver", () => {'],['+','  it("preserves the delivery id across attempts", async () => {'],['+','    receiver.respondWith(503, 200);'],['+','    await deliver(job);'],['+','    expect(receiver.ids).toEqual([job.id, job.id]);'],['+','  });'],[' ','});']]}
+  ]},
+  local:{title:'Review working tree',source:'Local · Working tree',repo:'northstar / relay',ref:'chore/queue-labels',sha:'HEAD · 2b791df',author:'On this device',age:'Tracked changes · staged and unstaged',description:'Compare the staged and unstaged changes in this working tree with HEAD. Mark the changes you checked and keep notes for yourself. Nothing is sent to GitHub.',items:[
+    {path:'src/queue/labels.ts',start:18,lines:[[' ','export const deliveryStatus = {'],['-','  pending: "Pending",','"Pending"'],['+','  pending: "Waiting to send",','"Waiting to send"'],[' ','  sent: "Delivered",'],[' ','};']]},
+    {path:'src/queue/status.ts',start:27,lines:[[' ','export function statusLabel(job: Job) {'],['-','  return deliveryStatus[job.state];','deliveryStatus[job.state]'],['+','  if (job.nextAttemptAt) {','job.nextAttemptAt'],['+','    return "Scheduled retry";'],['+','  }'],['+','  return deliveryStatus[job.state];'],[' ','}']]},
+    {path:'src/queue/status.test.ts',start:54,lines:[[' ','describe("statusLabel", () => {'],['+','  it("labels a queued retry", () => {'],['+','    expect(statusLabel(retryingJob)).toBe("Scheduled retry");'],['+','  });'],[' ','});']]}
+  ]}
+};
+const work={github:{active:1,reviewed:new Set([0]),notes:[{file:1,text:'Should the receiver’s Retry-After header override the backoff for 429 responses?'}],finished:false},local:{active:0,reviewed:new Set(),notes:[],finished:false}};
+const variants={A:'Workbench',B:'Guided flow',C:'Review brief'};
+let variant=new URLSearchParams(location.search).get('variant'); if(!Object.hasOwn(variants,variant))variant='A';
+let mode='github',tab='code',split=false,timer;
+const app=document.querySelector('#app'),dialog=document.querySelector('#dialog'),status=document.querySelector('#toast');
+const data=()=>datasets[mode], state=()=>work[mode], isPr=()=>mode==='github';
+const counts=lines=>[lines.filter(row=>row[0]==='+').length,lines.filter(row=>row[0]==='-').length];
+const signs=lines=>{const [plus,minus]=counts(lines);return `<span class="signs"><span class="add" aria-label="${plus} additions">+${plus}</span> <span class="del" aria-label="${minus} deletions">−${minus}</span></span>`;};
+const btn=(label,action,cls='',extra='')=>`<button type="button" data-act="${action}" class="${cls}" ${extra}>${label}</button>`;
+function notify(text){clearTimeout(timer);status.textContent=text;timer=setTimeout(()=>status.textContent='',3100);}
+function header(){return `<header class="top"><div class="top-left"><div class="brand"><span class="logo">${ico('brand')}</span>review</div><div class="crumb">${data().repo}</div></div><div class="top-right"><div class="seg" aria-label="Review source">${['github','local'].map(k=>btn(k==='github'?'GitHub PR':'Local review','mode','',`data-value="${k}" aria-pressed="${mode===k}"`)).join('')}</div>${btn(ico('help'),'about','quiet icon-btn','aria-label="About this prototype"')}</div></header>`;}
+function hero(){const d=data();return `<header class="hero"><div class="scope"><span class="badge source">${ico('branch')} ${d.source}</span><span class="badge mono">${d.sha}</span>${d.check?`<span class="badge ci">${ico('check')} ${d.check}</span>`:''}</div><h1>${d.title}</h1><div class="meta"><span>${d.author}</span><span>·</span><span>${d.ref}</span><span>·</span>${signs(d.items.flatMap(x=>x.lines))}</div><nav class="tabs" aria-label="Review views">${[['code','Changes'],['description','Description'],['notes',`Notes${state().notes.length?' · '+state().notes.length:''}`],['finish',isPr()?'Submit review':'Finish locally']].map(([key,label])=>btn(label,'tab','',`data-value="${key}" aria-pressed="${tab===key}"`)).join('')}</nav></header>`;}
+function list(){return data().items.map((item,i)=>`<button class="navitem" data-act="change" data-value="${i}" aria-current="${i===state().active}"><span class="stepno">${isPr()?String(i+1).padStart(2,'0'):ico('file')}</span><span class="label">${item.title||item.path.split('/').pop()}<small>${item.title?item.path.split('/').pop():item.path.slice(0,item.path.lastIndexOf('/'))} · ${signs(item.lines)}</small></span><span class="state ${state().reviewed.has(i)?'done':''}" title="${state().reviewed.has(i)?'Reviewed':'Not yet reviewed'}">${state().reviewed.has(i)?ico('check'):'○'}</span></button>`).join('');}
+function progress(){return `<div class="progress"><strong>${state().reviewed.size} of ${data().items.length} reviewed</strong></div><progress max="${data().items.length}" value="${state().reviewed.size}" aria-label="Review progress"></progress>`;}
+function scope(){const d=data();return `<div class="itemline">${ico('branch')} <span>${d.ref}</span></div><div class="itemline">${ico('file')} <span class="mono">${d.sha}</span></div><div class="itemline">${ico('check')} <span>${isPr()?'Posting as alex.morgan':'Local only · nothing is posted'}</span></div>`;}
+function cue(){return isPr()?`<p class="cue"><b>${data().items[state().active].title}.</b>${data().items[state().active].instruction}</p>`:'';}
+function rail(){return `<aside class="rail" aria-label="Change navigator"><p class="eyebrow">${isPr()?'Review plan / AI':'Working tree / files'}</p><nav class="navlist" aria-label="${isPr()?'Review steps':'Files'}">${list()}</nav><div class="rail-help">${progress()}</div></aside>`;}
+function syntax(line,em){const pattern=/("[^"]*"|\b(?:export|async|function|const|return|for|let|if|await|throw|new)\b|\b(?:send|sleep|expect|describe|it|shouldRetry)\b)/g;const paint=s=>s.split(pattern).map((t,i)=>i%2?`<span class="${t.startsWith('"')?'str':/^(send|sleep|expect|describe|it|shouldRetry)$/.test(t)?'call':'keyword'}">${esc(t)}</span>`:esc(t)).join('');if(!em)return paint(line);const at=line.indexOf(em);return paint(line.slice(0,at))+`<mark>${paint(em)}</mark>`+paint(line.slice(at+em.length));}
+function diffView(){const item=data().items[state().active];let old=item.start,next=item.start;const rows=item.lines.map(([type,text,em])=>({type,code:syntax(text,em),old:type==='+'?'':old++,next:type==='-'?'':next++}));const kind=r=>r.type==='+'?'add':r.type==='-'?'del':'';const block=(r,left)=>r?`<div class="row ${kind(r)}"><span class="num">${left?r.old:r.next}</span><span class="mark">${r.type==='-'?'−':r.type}</span><code>${r.code}</code></div>`:'<div class="row void" aria-hidden="true"></div>';
+const code=split?(()=>{const groups=[];for(let i=0;i<rows.length;){if(rows[i].type===' '){groups.push([rows[i],rows[i]]);i++;continue;}const a=[],b=[];while(rows[i]&&rows[i].type!==' '){const r=rows[i++];(r.type==='-'?a:b).push(r);}for(let j=0;j<Math.max(a.length,b.length);j++)groups.push([a[j],b[j]]);}return `<div class="split diff"><div aria-label="Before">${groups.map(g=>block(g[0],true)).join('')}</div><div aria-label="After">${groups.map(g=>block(g[1],false)).join('')}</div></div>`;})():`<div class="diff"><div class="diff-content">${rows.map(r=>`<div class="row ${kind(r)}"><span class="num">${r.old}</span><span class="num">${r.next}</span><span class="mark">${r.type==='-'?'−':r.type}</span><code>${r.code}</code></div>`).join('')}</div></div>`;
+const reviewed=state().reviewed.has(state().active),slash=item.path.lastIndexOf('/')+1;
+return `<div class="toolbar"><div><span class="workspace-title">${isPr()?'Step':'File'} ${state().active+1} / ${data().items.length}</span><div class="seg">${btn('Unified','layout','',`data-value="unified" aria-pressed="${!split}"`)}${btn('Split','layout','',`data-value="split" aria-pressed="${split}"`)}</div></div><div>${btn(`${ico('note')} Add note`,'note')}${btn(`${ico('check')} ${reviewed?'Reviewed':'Mark reviewed'}`,'review',reviewed?'':'primary',`aria-pressed="${reviewed}"`)}${btn(`Next ${ico('arrow')}`,'next','',state().active+1===data().items.length?'disabled':'')}</div></div><article class="card" aria-label="File diff"><header class="file-head"><div class="file-path mono">${ico('file')} <span>${item.path.slice(0,slash)}</span><strong>${item.path.slice(slash)}</strong></div>${signs(item.lines)}</header><div class="hunk">@@ ${item.start} · ${item.path.endsWith('.test.ts')?'Test cases':'Function context'}</div>${code}<footer class="file-foot"><div class="footkeys"><span><kbd>j</kbd> <kbd>k</kbd> change</span><span><kbd>l</kbd> reviewed</span><span><kbd>m</kbd> note</span></div><span>${data().age}</span></footer></article>`;}
+function page(){if(tab==='code')return diffView();const d=data(),s=state();if(tab==='description')return `<section class="page"><h2>${isPr()?'Pull request description':'What you’re reviewing'}</h2><p>${d.description}</p>${isPr()?`<div class="card"><p class="eyebrow">${ico('spark')} AI-generated review plan</p>${list()}</div>`:''}</section>`;
+if(tab==='notes')return `<section class="page"><h2>${isPr()?'Draft review notes':'Local notes'}</h2><p>${isPr()?'These notes are drafts until you submit the review.':'Notes stay on this device unless you copy them.'}</p>${s.notes.map(n=>`<div class="card"><span class="mono">${d.items[n.file].path}</span><div class="note">${esc(n.text)}</div></div>`).join('')||'<p>No notes yet.</p>'}<div class="page-actions">${btn('Add note','note','primary')}</div></section>`;
+return `<section class="page"><h2>${s.finished?(isPr()?'Mock review submitted':'Local review finished'):(isPr()?'Submit review to GitHub':'Finish local review')}</h2><p>${isPr()?'Confirm the target and revision before you approve or request changes.':'Copy your notes for a follow-up, or mark this local review finished. Nothing will be posted.'}</p><div class="card">${progress()}${scope()}<div class="itemline">${ico('note')} ${s.notes.length} ${s.notes.length===1?'note':'notes'}</div></div>${s.finished?'':`<div class="page-actions">${isPr()?btn('Approve PR','submit','primary','data-value="Approve PR"')+btn('Request changes','submit','','data-value="Request changes"')+btn('Comment only','submit','','data-value="Comment only"'):btn('Copy notes','copy','',s.notes.length?'':'disabled')+btn('Finish locally','finish','primary')}</div>`}</section>`;}
+function render(){
+  document.body.className='route'+variant;
+  document.querySelector('#variant-label').textContent=`${variant} · ${variants[variant]}`;
+  const context=tab==='code'?cue():'';
+  const content=`<main class="center">${hero()}<div class="body">${context}${page()}</div></main>`;
+  let body;
+  if(variant==='A'){
+    body=rail()+content;
+  }else if(variant==='B'){
+    body=`<main class="center">${hero()}<div class="inline-context"><div>${context}</div><div>${progress()}</div></div><div class="body">${tab==='code'?`<nav class="strip" aria-label="Review sequence">${list()}</nav>`:''}${page()}</div></main>`;
+  }else{
+    body=`<aside class="rail" aria-label="Review brief"><p class="eyebrow">Review brief</p><h2>${data().repo}</h2>${progress()}<section class="brief"><p class="eyebrow">${isPr()?'Pull request':'Local scope'}</p><p>${data().description}</p></section><p class="eyebrow">${isPr()?'Review plan / AI':'Working tree / files'}</p><nav class="navlist" aria-label="Change navigator">${list()}</nav></aside>${content}`;
+  }
+  app.innerHTML=header()+`<div class="frame">${body}</div>`;
+}
+function select(i){state().active=Math.min(Math.max(i,0),data().items.length-1);tab='code';}
+function openDialog(html){dialog.innerHTML=html;dialog.showModal();}
+function change(action,value){const s=state();switch(action){case 'variant':{const keys=Object.keys(variants);variant=keys[(keys.indexOf(variant)+Number(value)+keys.length)%keys.length];const url=new URL(location.href);url.searchParams.set('variant',variant);try{history.replaceState(null,'',url);}catch{}break;}
+case 'mode':mode=value;tab='code';break;case 'tab':tab=value;break;case 'change':select(Number(value));break;case 'next':select(s.active+1);break;case 'prev':select(s.active-1);break;case 'layout':split=value==='split';break;
+case 'review':if(s.reviewed.has(s.active)){s.reviewed.delete(s.active);notify('Marked unreviewed.');}else{s.reviewed.add(s.active);notify('Marked reviewed. No PR verdict was sent.');}break;
+case 'note':openDialog(`<form id="note-form"><h2>Add a draft note</h2><p class="mono">${data().items[s.active].path}</p><textarea name="note" aria-label="Note text" placeholder="What should you follow up on?" required autofocus></textarea><footer>${btn('Cancel','close')}<button class="primary" type="submit">Save draft</button></footer></form>`);return;
+case 'submit':openDialog(`<h2>${esc(value)}?</h2><p>GitHub PR #184 · <code>${data().sha}</code> · alex.morgan</p><p>This is a prototype. Nothing will be posted.</p><footer>${btn('Cancel','close')}${btn('Confirm simulation','sent','primary')}</footer>`);return;
+case 'sent':dialog.close();s.finished=true;notify('Simulation complete. Nothing was posted.');break;
+case 'finish':s.finished=true;notify('Local review finished. Nothing was posted.');break;
+case 'copy':{const text=s.notes.map(n=>`${data().items[n.file].path}: ${n.text}`).join('\n');(async()=>{try{await navigator.clipboard.writeText(text);notify('Notes copied.');}catch{openDialog('<h2>Copy notes</h2><textarea aria-label="Notes" readonly>'+esc(text)+'</textarea><footer>'+btn('Close','close')+'</footer>');dialog.querySelector('textarea').select();}})();return;}
+case 'about':openDialog(`<h2>About this mock</h2><p>Three desktop layouts using the same fictional review. Nothing connects to GitHub, a repository, or an AI provider. State resets on reload.</p><p>The monochrome surfaces, numbered navigation and typography draw on <a href="https://opencode.ai/" target="_blank" rel="noopener">OpenCode</a>. The guided review draws on <a href="https://linear.app/changelog/2026-05-27-linear-diffs" target="_blank" rel="noopener">Linear Diffs</a>.</p><p><kbd>←</kbd> <kbd>→</kbd> switch layouts. Normal tab navigation works too.</p><footer>${btn('Close','close','primary')}</footer>`);return;
+case 'close':dialog.close();return;default:return;}render();}
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;const {act,value}=b.dataset;change(act,value);if(!dialog.open&&!b.isConnected){const equivalent=[...document.querySelectorAll('button[data-act]')].find(node=>node.dataset.act===act&&node.dataset.value===value&&!node.disabled);(equivalent||document.querySelector('.tabs [aria-pressed=true]'))?.focus({preventScroll:true});}});
+document.addEventListener('submit',e=>{if(e.target.id!=='note-form')return;e.preventDefault();const text=new FormData(e.target).get('note').trim();if(!text)return;state().notes.push({file:state().active,text});dialog.close();render();document.querySelector('.tabs [aria-pressed=true]').focus({preventScroll:true});notify('Draft note saved for this preview.');});
+document.addEventListener('keydown',e=>{if(dialog.open||e.target.closest('input,textarea,[contenteditable]')||e.altKey||e.ctrlKey||e.metaKey)return;const action={ArrowLeft:()=>change('variant','-1'),ArrowRight:()=>change('variant','1'),j:()=>change('next'),k:()=>change('prev'),l:()=>change('review'),m:()=>change('note')}[e.key];if(action&&((e.key==='ArrowLeft'||e.key==='ArrowRight')||tab==='code')){e.preventDefault();action();}});
+render();
+</script>
+</body>
+</html>

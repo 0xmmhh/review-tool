@@ -1,7 +1,8 @@
-//! Nerd Fonts shipped inside the app (T-145): patched monospace families with
-//! icon glyphs, SIL OFL licensed (licences in `assets/fonts/licenses`). Each
-//! comes as Regular and Bold; they register with GPUI at start, so they work
-//! on a Mac that has none of them installed.
+//! The fonts shipped inside the app: Ioskeley Mono (interface) and its
+//! IoskeleyMonoTerm Nerd Font (code), the default look (T-200), SIL OFL
+//! (`assets/fonts/licenses`). Regular and Bold register with GPUI at start,
+//! so they work where they are not installed. Other fonts are the user's to
+//! install; Settings offers the installed ones.
 
 use std::borrow::Cow;
 
@@ -16,18 +17,11 @@ macro_rules! font {
 /// Add every bundled face to the text system.
 pub fn register(cx: &mut App) {
     let faces: Vec<Cow<'static, [u8]>> = [
-        font!("JetBrainsMonoNerdFont-Regular.ttf"),
-        font!("JetBrainsMonoNerdFont-Bold.ttf"),
-        font!("GeistMonoNerdFont-Regular.otf"),
-        font!("GeistMonoNerdFont-Bold.otf"),
-        font!("MonaspiceNeNerdFont-Regular.otf"),
-        font!("MonaspiceNeNerdFont-Bold.otf"),
-        font!("CommitMonoNerdFont-Regular.otf"),
-        font!("CommitMonoNerdFont-Bold.otf"),
-        font!("0xProtoNerdFont-Regular.ttf"),
-        font!("0xProtoNerdFont-Bold.ttf"),
-        font!("VictorMonoNerdFont-Regular.ttf"),
-        font!("VictorMonoNerdFont-Bold.ttf"),
+        // The default interface and code fonts (OFL, T-200).
+        font!("IoskeleyMono-Regular.ttf"),
+        font!("IoskeleyMono-Bold.ttf"),
+        font!("IoskeleyMonoTermNerdFont-Regular.ttf"),
+        font!("IoskeleyMonoTermNerdFont-Bold.ttf"),
     ]
     .into_iter()
     .map(Cow::Borrowed)
