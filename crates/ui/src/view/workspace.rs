@@ -222,15 +222,16 @@ impl AppView {
                             .child(main),
                     ),
             )
-            // No room beside the diff: the sidebar opens over it, from the
-            // rail; a click outside, esc or picking a step closes it (T-134).
+            // No room beside the diff: the sidebar opens over it; a click
+            // outside, esc or picking a step closes it (T-134). It covers the
+            // rail too: beside it, the steps and buttons showed twice (T-208).
             .when(self.side_overlay && !self.sidebar_shown(), |d| {
                 d.child(
                     div()
                         .id("side-backdrop")
                         .absolute()
                         .top_0()
-                        .left(px(RAIL_W))
+                        .left_0()
                         .right_0()
                         .h_full()
                         .bg(rgba(components::with_alpha(self.theme.colors.sunken, 0x66)))
@@ -243,7 +244,7 @@ impl AppView {
                     div()
                         .absolute()
                         .top_0()
-                        .left(px(RAIL_W))
+                        .left_0()
                         .h_full()
                         .bg(rgb(self.theme.colors.surface))
                         .border_r_1()
