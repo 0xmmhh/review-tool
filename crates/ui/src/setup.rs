@@ -43,6 +43,18 @@ fn program_name(cmd: &str) -> &str {
     prog.rsplit(['/', '\\']).next().unwrap_or(prog)
 }
 
+/// The agent as a person reads it: the program and the model it runs,
+/// `omp with ernie-5.5-flash-preview:free`, not the command line (T-205).
+/// A provider prefix (`baidu/`) is left out; no `--model` reads as the
+/// agent's default model.
+fn agent_label(cmd: &str) -> String {
+    let prog = program_name(cmd);
+    match crate::settings::model_of(cmd) {
+        Some(m) => format!("{prog} with {}", m.rsplit('/').next().unwrap_or(&m)),
+        None => format!("{prog} with its default model"),
+    }
+}
+
 /// Whether the configured agent's program is installed (T-167).
 pub fn agent_installed() -> bool {
     program_found(&crate::settings::agent_cmd())
@@ -502,7 +514,9 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .flex_col()
                 .gap(px(8.))
                 .child(format!(
-                    "Using {cmd_now} for planning, notes and questions. Change it in Settings ({}).",
+                    "{} plans the review, writes notes and answers questions. Change it in \
+                     Settings ({}).",
+                    agent_label(&cmd_now),
                     shell::platform::key_text("⌘,")
                 ))
                 .child(
@@ -527,10 +541,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         ))
                         .child(match &st.test {
                             Test::Idle => div(),
-                            Test::Running => div().child(format!(
-                                "{} Starting the agent…",
-                                components::spinner()
-                            )),
+                            Test::Running => div()
+                                .child(format!("{} Starting the agent…", components::spinner())),
                             Test::Ok(name) => div()
                                 .text_color(rgb(t.colors.success))
                                 .child(format!("✓ Connected: {name}")),
@@ -566,23 +578,21 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                 .flex_col()
                                 .gap(px(6.))
                                 .child("Installed here, use one:")
-                                .child(
-                                    div().flex().flex_wrap().gap(px(8.)).children(
-                                        c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
-                                            let on = on.clone();
-                                            let key = (i + 1).to_string();
-                                            components::button(
-                                                t,
-                                                ("use-agent", i),
-                                                ButtonKind::Card,
-                                                None,
-                                                &format!("Use {name}"),
-                                                Some(&key),
-                                            )
-                                            .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
-                                        }),
-                                    ),
-                                ),
+                                .child(div().flex().flex_wrap().gap(px(8.)).children(
+                                    c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
+                                        let on = on.clone();
+                                        let key = (i + 1).to_string();
+                                        components::button(
+                                            t,
+                                            ("use-agent", i),
+                                            ButtonKind::Card,
+                                            None,
+                                            &format!("Use {name}"),
+                                            Some(&key),
+                                        )
+                                        .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
+                                    }),
+                                )),
                         )
                     })
                     .child(
@@ -618,15 +628,11 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                     ))
                             })),
                     )
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(13.))
-                            .child(format!(
-                                "Installed, but Review does not see it? Put its full path in \
+                    .child(div().text_size(crate::components::fs(13.)).child(format!(
+                        "Installed, but Review does not see it? Put its full path in \
                                  Settings ({}) and test it here.",
-                                shell::platform::key_text("⌘,")
-                            )),
-                    ),
+                        shell::platform::key_text("⌘,")
+                    ))),
             )
         }
     };
@@ -712,6 +718,19 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_reads_as_program_and_model() {
+        assert_eq!(
+            agent_label("omp --mode acp --model baidu/ernie-5.5-flash-preview:free"),
+            "omp with ernie-5.5-flash-preview:free"
+        );
+        assert_eq!(agent_label("omp --mode acp"), "omp with its default model");
+        assert_eq!(
+            agent_label("claude-code-acp --model=sonnet"),
+            "claude-code-acp with sonnet"
+        );
+    }
 
     #[test]
     fn the_message_names_the_program_not_the_command() {
