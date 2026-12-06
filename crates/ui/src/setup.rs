@@ -20,6 +20,9 @@ pub struct Check {
     pub gh: bool,
     /// The GitHub login `gh` is signed in as.
     pub user: Option<String>,
+    /// GitHub could not be reached, with `gh`'s message: the account is
+    /// unknown, not missing, so signing in again would not help.
+    pub offline: Option<String>,
     /// The configured agent's program is installed.
     pub agent_ok: bool,
     /// Installed agents to switch to: (name, command).
@@ -43,6 +46,18 @@ fn program_name(cmd: &str) -> &str {
     prog.rsplit(['/', '\\']).next().unwrap_or(prog)
 }
 
+/// The agent as a person reads it: the program and the model it runs,
+/// `omp with ernie-5.5-flash-preview:free`, not the command line (T-205).
+/// A provider prefix (`baidu/`) is left out; no `--model` reads as the
+/// agent's default model.
+fn agent_label(cmd: &str) -> String {
+    let prog = program_name(cmd);
+    match crate::settings::model_of(cmd) {
+        Some(m) => format!("{prog} with {}", m.rsplit('/').next().unwrap_or(&m)),
+        None => format!("{prog} with its default model"),
+    }
+}
+
 /// Whether the configured agent's program is installed (T-167).
 pub fn agent_installed() -> bool {
     program_found(&crate::settings::agent_cmd())
@@ -58,21 +73,28 @@ fn program_found(cmd: &str) -> bool {
 /// Run the checks (blocking: a few `gh` calls; run it in the background).
 pub fn run_checks() -> Check {
     let gh = program_found("gh");
-    let user = gh
+    let out = gh
         .then(|| {
             shell::platform::command("gh")
                 .args(["api", "user", "--jq", ".login"])
                 .env("PATH", path())
                 .stdin(Stdio::null())
-                .stderr(Stdio::null())
                 .output()
                 .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .filter(|u| !u.is_empty())
         })
         .flatten();
+    let user = out
+        .as_ref()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|u| !u.is_empty());
+    let offline = out
+        .as_ref()
+        .filter(|o| !o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
+        .filter(|e| crate::queue::is_network_error(e));
     Check {
+        offline,
         gh,
         user,
         agent_ok: program_found(&crate::settings::agent_cmd()),
@@ -268,6 +290,7 @@ pub fn key(st: &State, key: &str) -> Option<Event> {
         "t" if check.is_some_and(|c| c.agent_ok) => Some(Event::TestAgent),
         "enter" => Some(match (check, &st.login) {
             (Some(c), _) if !c.gh => Event::Copy(INSTALL_GH.into()),
+            (Some(c), _) if c.offline.is_some() => Event::Recheck,
             (Some(c), Login::Idle | Login::Failed(_)) if c.user.is_none() => Event::SignIn,
             (Some(c), Login::Code(_)) if c.user.is_none() => Event::OpenDevicePage,
             _ => Event::Close,
@@ -309,15 +332,19 @@ fn command(
 ) -> gpui::Div {
     let on = on.clone();
     let text = cmd.to_string();
+    // One line at any width: a command too long for it ends in "…" (Copy
+    // still copies all of it), so every row of the list looks the same.
     div()
+        .flex_1()
+        .min_w_0()
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_x(px(8.))
-        .gap_y(px(4.))
         .child(
             div()
-                .flex_none()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(crate::settings::rr(6.)))
@@ -409,6 +436,25 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                     "Review talks to GitHub through the GitHub CLI. Install it, then check again:",
                 )
                 .child(command(t, ("copy-gh", 0), INSTALL_GH, Some("↵"), on)),
+        ),
+        Some(Check {
+            offline: Some(e), ..
+        }) => item(
+            t,
+            Some(false),
+            wait,
+            "GitHub",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child("GitHub is unreachable. Check the internet connection, then check again.")
+                .child(
+                    div()
+                        .text_size(crate::components::fs(12.))
+                        .text_color(rgb(t.colors.faint))
+                        .child(e.lines().next().unwrap_or_default().to_string()),
+                ),
         ),
         Some(Check { user: Some(u), .. }) => item(
             t,
@@ -502,7 +548,9 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                 .flex_col()
                 .gap(px(8.))
                 .child(format!(
-                    "Using {cmd_now} for planning, notes and questions. Change it in Settings ({}).",
+                    "{} plans the review, writes notes and answers questions. Change it in \
+                     Settings ({}).",
+                    agent_label(&cmd_now),
                     shell::platform::key_text("⌘,")
                 ))
                 .child(
@@ -527,10 +575,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                         ))
                         .child(match &st.test {
                             Test::Idle => div(),
-                            Test::Running => div().child(format!(
-                                "{} Starting the agent…",
-                                components::spinner()
-                            )),
+                            Test::Running => div()
+                                .child(format!("{} Starting the agent…", components::spinner())),
                             Test::Ok(name) => div()
                                 .text_color(rgb(t.colors.success))
                                 .child(format!("✓ Connected: {name}")),
@@ -566,23 +612,21 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                 .flex_col()
                                 .gap(px(6.))
                                 .child("Installed here, use one:")
-                                .child(
-                                    div().flex().flex_wrap().gap(px(8.)).children(
-                                        c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
-                                            let on = on.clone();
-                                            let key = (i + 1).to_string();
-                                            components::button(
-                                                t,
-                                                ("use-agent", i),
-                                                ButtonKind::Card,
-                                                None,
-                                                &format!("Use {name}"),
-                                                Some(&key),
-                                            )
-                                            .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
-                                        }),
-                                    ),
-                                ),
+                                .child(div().flex().flex_wrap().gap(px(8.)).children(
+                                    c.agents.iter().enumerate().map(|(i, &(name, cmd))| {
+                                        let on = on.clone();
+                                        let key = (i + 1).to_string();
+                                        components::button(
+                                            t,
+                                            ("use-agent", i),
+                                            ButtonKind::Card,
+                                            None,
+                                            &format!("Use {name}"),
+                                            Some(&key),
+                                        )
+                                        .on_click(move |_, _, cx| on(Event::UseAgent(cmd), cx))
+                                    }),
+                                )),
                         )
                     })
                     .child(
@@ -597,10 +641,8 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                             .children(INSTALL.iter().enumerate().map(|(i, (name, cmd))| {
                                 div()
                                     .flex()
-                                    .flex_wrap()
                                     .items_center()
                                     .gap_x(px(10.))
-                                    .gap_y(px(2.))
                                     .child(
                                         div()
                                             .w(px(104.))
@@ -618,15 +660,11 @@ pub fn render(t: &Theme, st: &State, on: &Handler) -> gpui::Div {
                                     ))
                             })),
                     )
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(13.))
-                            .child(format!(
-                                "Installed, but Review does not see it? Put its full path in \
+                    .child(div().text_size(crate::components::fs(13.)).child(format!(
+                        "Installed, but Review does not see it? Put its full path in \
                                  Settings ({}) and test it here.",
-                                shell::platform::key_text("⌘,")
-                            )),
-                    ),
+                        shell::platform::key_text("⌘,")
+                    ))),
             )
         }
     };
@@ -714,6 +752,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unreachable_github_asks_to_check_again_not_to_sign_in() {
+        let st = State {
+            check: Some(Check {
+                gh: true,
+                offline: Some("dial tcp 140.82.121.4:443: i/o timeout".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(key(&st, "enter"), Some(Event::Recheck));
+    }
+
+    #[test]
+    fn the_agent_reads_as_program_and_model() {
+        assert_eq!(
+            agent_label("omp --mode acp --model baidu/ernie-5.5-flash-preview:free"),
+            "omp with ernie-5.5-flash-preview:free"
+        );
+        assert_eq!(agent_label("omp --mode acp"), "omp with its default model");
+        assert_eq!(
+            agent_label("claude-code-acp --model=sonnet"),
+            "claude-code-acp with sonnet"
+        );
+    }
+
+    #[test]
     fn the_message_names_the_program_not_the_command() {
         assert_eq!(program_name("omp --mode acp --model x/y:free"), "omp");
         assert_eq!(program_name("/opt/bin/claude-code-acp"), "claude-code-acp");
@@ -727,6 +791,7 @@ mod tests {
             check: Some(Check {
                 gh: true,
                 user: None,
+                offline: None,
                 agent_ok: false,
                 agents: vec![("omp", "omp acp"), ("Claude Code", "claude-code-acp")],
             }),
@@ -752,6 +817,7 @@ mod tests {
             check: Some(Check {
                 gh: true,
                 user: Some("me".into()),
+                offline: None,
                 agent_ok: true,
                 agents: Vec::new(),
             }),
@@ -786,6 +852,7 @@ mod tests {
         let mut c = Check {
             gh: true,
             user: Some("me".into()),
+            offline: None,
             agent_ok: true,
             agents: Vec::new(),
         };

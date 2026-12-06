@@ -515,7 +515,7 @@ impl AppView {
                                 .and_then(|e| match &e.kind {
                                     git::EntryKind::Inline {
                                         diff_hunk: Some(h), ..
-                                    } => self.thread_hunk(h),
+                                    } => self.thread_hunk(path, h),
                                     _ => None,
                                 })
                                 .or_else(|| line.and_then(|l| self.thread_snippet(path, l))),
@@ -551,10 +551,39 @@ impl AppView {
     }
 
     /// The last four lines of the diff hunk a thread is on, numbered and
-    /// coloured like the diff: added green, removed red.
-    pub(super) fn thread_hunk(&self, hunk: &str) -> Option<gpui::Div> {
+    /// coloured like the diff: added green, removed red, with the diff's
+    /// syntax colours (T-201).
+    pub(super) fn thread_hunk(&self, path: &str, hunk: &str) -> Option<gpui::Div> {
         let t = &self.theme;
         let lines = crate::timeline::hunk_tail(hunk, 4).filter(|l| !l.is_empty())?;
+        // Syntax: from the PR's files when the line is still there as is,
+        // else from the few lines on their own (an outdated thread).
+        let snippet = diff::Lang::from_path(path).and_then(|lang| {
+            let text: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+            diff::ParsedFile::parse(lang, &(text.join("\n") + "\n"))
+        });
+        let syntax = |i: usize, l: &crate::timeline::HunkLine| {
+            let line = diff::Line {
+                kind: match l.sign {
+                    '+' => diff::LineKind::Add,
+                    '-' => diff::LineKind::Del,
+                    _ => diff::LineKind::Context,
+                },
+                old_no: l.old,
+                new_no: l.new,
+                text: l.text.clone(),
+                dim: false,
+            };
+            let from_pr = self.s.line_syntax(path, &line);
+            if !from_pr.is_empty() {
+                return from_pr;
+            }
+            snippet
+                .as_ref()
+                .and_then(|f| f.highlights().get(i).cloned())
+                .map(|spans| spans.iter().map(|s| (s.start..s.end, s.role)).collect())
+                .unwrap_or_default()
+        };
         let num = |n: Option<u32>| {
             div()
                 .w(px(40.))
@@ -572,7 +601,24 @@ impl AppView {
                 .font_family(diffview::mono())
                 .text_size(diffview::code_px())
                 .line_height(crate::components::fs(20.))
-                .children(lines.into_iter().map(|l| {
+                .children(lines.iter().enumerate().map(|(i, l)| {
+                    let text = l.text.replace('\t', "    ");
+                    // Tabs became four spaces: shift the spans after them.
+                    let spans = if l.text.contains('\t') {
+                        Vec::new()
+                    } else {
+                        syntax(i, l)
+                    };
+                    let highlights: Vec<_> = rows::runs(&text, &spans, &[], None)
+                        .into_iter()
+                        .map(|r| {
+                            let style = gpui::HighlightStyle {
+                                color: r.role.map(|role| rgb(t.syntax(role)).into()),
+                                ..Default::default()
+                            };
+                            (r.range, style)
+                        })
+                        .collect();
                     let (bg, rail) = match l.sign {
                         '+' => (Some(t.diff.add_bg), t.diff.add_rail),
                         '-' => (Some(t.diff.del_bg), t.diff.del_rail),
@@ -608,7 +654,7 @@ impl AppView {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_color(rgb(t.diff.text))
-                                .child(l.text.replace('\t', "    ")),
+                                .child(gpui::StyledText::new(text).with_highlights(highlights)),
                         )
                 })),
         )
@@ -704,26 +750,12 @@ impl AppView {
                     .collect()
             }
         };
-        self.card()
+        // No box of its own and no "Conversation" heading: the tab's box
+        // holds the timeline, the open tab names it (T-209).
+        div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(px(20.))
-                    .py(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .border_b_1()
-                    .border_color(rgba(t.colors.hairline))
-                    .child(
-                        div()
-                            .text_size(crate::components::fs(19.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("Conversation"),
-                    ),
-            )
             .child(
                 div()
                     .id("conversation")
@@ -775,7 +807,13 @@ impl AppView {
                                         None => "comment on GitHub".to_string(),
                                     };
                                     if self.composing == Some(Field::Reply) {
-                                        d.child(self.hint("esc", "cancel writing")).child(
+                                        d.child(self.act_btn(
+                                            "reply-cancel",
+                                            "esc",
+                                            "cancel writing",
+                                            || Box::new(CancelAct),
+                                        ))
+                                        .child(
                                             components::button(
                                                 t,
                                                 "reply-send",
@@ -791,20 +829,29 @@ impl AppView {
                                             ),
                                         )
                                     } else {
-                                        d.child(self.hint(
+                                        d.child(self.act_btn(
+                                            "reply-start",
                                             "↵",
                                             if place.is_some() {
                                                 "reply in thread"
                                             } else {
                                                 "reply"
                                             },
+                                            || Box::new(ConfirmAct),
                                         ))
-                                        .child(self.hint(
+                                        .child(self.act_btn(
+                                            "next-thread",
                                             &self.kl2(KeyAction::NextThread, KeyAction::PrevThread),
                                             "threads",
+                                            || Box::new(NextThreadAct),
                                         ))
                                         .when(place.is_some(), |d| {
-                                            d.child(self.hint("esc", "whole conversation"))
+                                            d.child(self.act_btn(
+                                                "whole-conversation",
+                                                "esc",
+                                                "whole conversation",
+                                                || Box::new(CancelAct),
+                                            ))
                                         })
                                         .child(self.hint(
                                             &self.kl2(KeyAction::MoveDown, KeyAction::MoveUp),

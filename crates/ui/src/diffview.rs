@@ -44,10 +44,7 @@ pub fn code_px() -> gpui::Pixels {
 }
 
 // The comment composer's buttons (handled by the view, T-080).
-gpui::actions!(
-    composer,
-    [AddToReview, CommentNow, CancelComment, HideNotes]
-);
+gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 /// The slot left of the line numbers that holds the cursor arrow.
@@ -86,7 +83,6 @@ pub type NoteBody<'a> = &'a dyn Fn(&str, bool) -> gpui::AnyElement;
 #[derive(Debug, Clone, Default)]
 pub struct NoteKeys {
     pub hide: String,
-    pub hide_all: String,
     pub expand: String,
 }
 
@@ -793,20 +789,9 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str, shape: NoteS
                                 .text_size(components::fs(13.))
                                 .child(tag.to_string()),
                         )
-                        .child(div().flex_1())
-                        // Hides every note for now, not just this one (⇧N).
-                        .child(
-                            components::button(
-                                t,
-                                ("note-hide-all", idx),
-                                components::ButtonKind::Card,
-                                None,
-                                "Hide all",
-                                hints.then_some(cx.note_keys.hide_all.as_str()),
-                            )
-                            .h(px(24.))
-                            .on_click(|_, w, app| w.dispatch_action(Box::new(HideNotes), app)),
-                        ),
+                        // "Hide all" lives in the key bar under the diff
+                        // (⇧N), not on every note (user, 2026-12-06).
+                        .child(div().flex_1()),
                 )
                 .child(
                     // Fixed heights, so the two text lines never yield to

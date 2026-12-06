@@ -51,7 +51,10 @@ impl AppView {
         };
         if shown != self.last_tab {
             if let (Some(_), Some(tab)) = (self.last_tab, shown) {
-                self.fx.tab_change = Some(now);
+                // The slide is off unless "Animate tab changes" is on.
+                if crate::settings::tab_motion() {
+                    self.fx.tab_change = Some(now);
+                }
                 // Noticed after this frame's tick: ask for the next frames.
                 window.request_animation_frame();
                 if tab == Tab::Verdict {
@@ -68,16 +71,10 @@ impl AppView {
             window.request_animation_frame();
         }
         self.last_overlay = overlay;
-        // T-124: the sidebar folds into the rail (and back) over a moment.
-        let side =
+        // The sidebar shows and hides at once (user, 2026-12-06: the slide
+        // of T-124 is gone, `d` just switches it).
+        self.last_side =
             matches!(self.nav.screen, Screen::Workspace { .. }).then(|| self.sidebar_shown());
-        if let (Some(prev), Some(now_shown)) = (self.last_side, side)
-            && prev != now_shown
-        {
-            self.fx.side_slide = Some(now);
-            window.request_animation_frame();
-        }
-        self.last_side = side;
         // M3: the hero takes off once its landing spot has been laid out.
         // With no sidebar to land in (collapsed), or no spot after a moment,
         // there is no flight.
@@ -189,10 +186,6 @@ impl AppView {
             .on_action(
                 cx.listener(|this, _: &diffview::AddToReview, _w, cx| this.add_to_review(cx)),
             )
-            .on_action(cx.listener(|this, _: &diffview::HideNotes, _w, cx| {
-                this.toggle_notes(cx);
-                cx.notify();
-            }))
             .on_action(cx.listener(|this, _: &diffview::CommentNow, _w, cx| this.comment_now(cx)))
             .on_action(cx.listener(|this, _: &diffview::CancelComment, _w, cx| {
                 this.cancel_composer();
@@ -200,6 +193,20 @@ impl AppView {
             }))
             .on_action(cx.listener(|this, action: &OpenAiNote, _, cx| {
                 this.open_ai_note(action.0, cx);
+            }))
+            // Buttons that do what ↵, esc and ]t do (T-216: whatever has a
+            // key can be clicked).
+            .on_action(cx.listener(|this, _: &ConfirmAct, _w, cx| {
+                this.dispatch(KeyAction::Confirm, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &CancelAct, _w, cx| {
+                this.dispatch(KeyAction::Cancel, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NextThreadAct, _w, cx| {
+                this.dispatch(KeyAction::NextThread, cx);
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &RetryAct, _w, cx| {
                 this.retry_agent(cx);
@@ -217,8 +224,10 @@ impl AppView {
                 this.dispatch(KeyAction::Cancel, cx);
                 cx.notify();
             }))
+            // The sidebar card's link goes to the description page; the
+            // card itself already scrolls through the text (T-212).
             .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
-                this.dispatch(KeyAction::ReadDescription, cx);
+                this.nav.read_description();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {

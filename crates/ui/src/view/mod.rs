@@ -275,8 +275,6 @@ pub struct AppView {
     side_overlay: bool,
     /// Whether an overlay (settings, setup, keys) showed last frame (T-127).
     last_overlay: bool,
-    /// The agent summary shown whole, not in four lines (T-124).
-    summary_open: bool,
     /// `⇧N`: the agent notes are hidden from the diff for now. Not saved;
     /// Settings → AI notes turns them off for good.
     notes_hidden: bool,
@@ -286,6 +284,13 @@ pub struct AppView {
     center_note: u8,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
     ws_spot: crate::transitions::Spot,
+    /// The description's floating start bar, measured (T-217).
+    desc_bar_spot: crate::transitions::Spot,
+    /// The folder tabs' box, measured: the Ask panel starts below it.
+    tabs_spot: crate::transitions::Spot,
+    /// The key bar under the diff, shown (`true`) or hidden by Help / `⇧H`;
+    /// `None` until then: shown when the window is wide enough.
+    key_bar: Option<bool>,
     pill_spot: crate::transitions::Spot,
     /// The review queue (GitHub PRs + the local review).
     queue: QueueModel,
@@ -608,7 +613,10 @@ gpui::actions!(
         ReadDescriptionAct,
         AskBackAct,
         VisualYankAct,
-        VisualEscAct
+        VisualEscAct,
+        ConfirmAct,
+        CancelAct,
+        NextThreadAct
     ]
 );
 gpui::actions!(
@@ -896,11 +904,13 @@ impl AppView {
             side_title_spot: Default::default(),
             root_spot: Default::default(),
             ws_spot: Default::default(),
+            desc_bar_spot: Default::default(),
+            tabs_spot: Default::default(),
+            key_bar: None,
             last_tab: None,
             last_side: None,
             side_overlay: false,
             last_overlay: false,
-            summary_open: true,
             notes_hidden: false,
             expanded_notes: HashSet::new(),
             center_note: 0,

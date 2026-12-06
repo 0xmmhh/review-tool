@@ -25,6 +25,14 @@ pub struct Settings {
     /// Animate what a key press does (default off: keys act instantly,
     /// T-154). Mouse-driven motion is not affected.
     pub key_motion: Option<bool>,
+    /// The PR title flying from the description into the sidebar when a
+    /// review starts (default off, user 2026-12-06).
+    pub title_motion: Option<bool>,
+    /// The tab content sliding in on a tab change (default off).
+    pub tab_motion: Option<bool>,
+    /// Any motion at all (default off, user 2026-12-06): off, every change
+    /// shows at once; on, the switches above and Motion apply.
+    pub animations: Option<bool>,
     /// Where PR repositories are cloned (`REVIEW_WORKSPACE`).
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
@@ -55,15 +63,23 @@ pub struct Settings {
     pub instructions: Option<String>,
     /// PR descriptions the agent drafts (`gd`): short, standard, detailed.
     pub desc_style: Option<String>,
+    /// For whom the AI summary and steps are written: plain, junior, expert.
+    pub explain: Option<String>,
     /// Extra words for drafted descriptions, e.g. a team template.
     pub desc_instructions: Option<String>,
 }
 
+/// The look a new settings file starts with (the maintainer's own, T-200):
+/// Cursor Dark, OpenMono for the interface, OpenMono Nerd for code (T-214).
+pub const PALETTE: &str = "cursor-dark";
+pub const UI_FONT: &str = "OpenMono";
 /// The diff font and size when nothing is set.
-pub const CODE_FONT: &str = "Menlo";
-pub const CODE_SIZE: u8 = 14;
+pub const CODE_FONT: &str = "OpenMono Nerd";
+pub const CODE_SIZE: u8 = 12;
 /// The interface text size the layout is drawn for, and the sizes offered.
 pub const UI_SIZE: u8 = 14;
+/// The interface text size a new settings file starts with.
+pub const DEFAULT_UI_SIZE: u8 = 13;
 pub const UI_SIZES: [u8; 5] = [12, 13, 14, 15, 16];
 
 /// Code sizes that fit the fixed 20 px rows.
@@ -78,13 +94,16 @@ impl Settings {
             backdrop: Some("solid".into()),
             reduced_motion: None,
             key_motion: Some(false),
+            title_motion: Some(false),
+            tab_motion: Some(false),
+            animations: Some(false),
             workspace: None,
-            ui_font: None,
-            palette: None,
+            ui_font: Some(UI_FONT.into()),
+            palette: Some(PALETTE.into()),
             keys: None,
             code_font: Some(CODE_FONT.into()),
             code_size: Some(CODE_SIZE),
-            ui_size: Some(UI_SIZE),
+            ui_size: Some(DEFAULT_UI_SIZE),
             diff_view: Some("unified".into()),
             diff_wrap: Some(false),
             ai_notes: Some(true),
@@ -92,6 +111,7 @@ impl Settings {
             answer_style: Some("concise".into()),
             instructions: None,
             desc_style: Some("standard".into()),
+            explain: Some("junior".into()),
             desc_instructions: None,
         }
     }
@@ -259,6 +279,24 @@ pub fn key_motion() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether anything animates (`REVIEW_ANIMATIONS=1`); off by default.
+pub fn animations() -> bool {
+    env("REVIEW_ANIMATIONS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .or(get().animations)
+        .unwrap_or(false)
+}
+
+/// Whether the PR title flies into the sidebar when a review starts.
+pub fn title_motion() -> bool {
+    get().title_motion.unwrap_or(false)
+}
+
+/// Whether a tab change slides the new tab in.
+pub fn tab_motion() -> bool {
+    get().tab_motion.unwrap_or(false)
+}
+
 pub fn ui_font() -> Option<String> {
     // Inter is gone (T-145): a saved choice falls back to the system font.
     env("REVIEW_UI_FONT")
@@ -293,6 +331,11 @@ pub fn review_style() -> agent::style::ReviewStyle {
             .unwrap_or_default(),
         detailed: s.answer_style.as_deref() == Some("detailed"),
         instructions: s.instructions.unwrap_or_default(),
+        explain: s
+            .explain
+            .as_deref()
+            .and_then(agent::style::Explain::parse)
+            .unwrap_or_default(),
     }
 }
 

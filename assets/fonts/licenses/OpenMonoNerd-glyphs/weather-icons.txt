@@ -1,8 +1,35 @@
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+Weather Icons
+
+Code points: U+E300–E3E3
+License: OFL-1.1
+Copyright: No copyright line upstream. Designs by Lukas Bischoff; icon art from version 1.1 on by Erik Flowers (the README's credits)
+Upstream: https://github.com/erikflowers/weather-icons
+Ref: 2.0.10
+Commit: a85ba96d252d6729eb9a07aa2f0544049b291163
+License file: https://github.com/erikflowers/weather-icons/blob/a85ba96d252d6729eb9a07aa2f0544049b291163/README.md
+
+The repository has no license file. Its README (quoted below) says the icons are licensed under the
+SIL Open Font License 1.1 and that the designs are by Lukas Bischoff, with icon art from version 1.1
+on by Erik Flowers. The OFL 1.1 text follows the quotation.
+
+========================================================================
+
+From the README:
+
+## Credit
+The icon designs are originally by [Lukas Bischoff](http://www.twitter.com/artill). Icon art for v1.1 forward, HTML, Less, and CSS are by [me (Erik)](http://www.helloerik.com).
+
+## Licensing
+
+* Weather Icons licensed under [SIL OFL 1.1](http://scripts.sil.org/OFL)
+* Code licensed under [MIT License](http://opensource.org/licenses/mit-license.html)
+* Documentation licensed under [CC BY 3.0](http://creativecommons.org/licenses/by/3.0)
+
+------------------------------------------------------------------------
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-https://scripts.sil.org/OFL
+http://scripts.sil.org/OFL
 
 
 -----------------------------------------------------------

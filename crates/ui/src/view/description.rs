@@ -4,6 +4,19 @@ use super::*;
 const DESC_BAR_ROOM: f32 = 72.;
 
 impl AppView {
+    /// The band under the description card for the floating start bar: its
+    /// measured height (two rows when the plan failed and the window is
+    /// narrow) plus a gap, at least one row (T-217: the pill sat on the card).
+    fn desc_bar_room(&self) -> f32 {
+        let bar = self
+            .desc_bar_spot
+            .get()
+            .map_or(0., |b| f32::from(b.size.height));
+        DESC_BAR_ROOM.max(bar + 28.)
+    }
+}
+
+impl AppView {
     /// `gd`: the agent drafts the description of your own PR (T-114). The
     /// draft streams into an editor on the description page; ⌘↵ saves it.
     pub(super) fn draft_description(&mut self, cx: &mut Context<Self>) {
@@ -246,7 +259,7 @@ impl AppView {
             .flex_col()
             .items_center()
             .pt(px(42.))
-            .pb(px(DESC_BAR_ROOM))
+            .pb(px(self.desc_bar_room()))
             .child(
                 self.card()
                     .w_full()
@@ -287,6 +300,8 @@ impl AppView {
                     .opacity(self.bar_in(Instant::now()).0)
                     .left_0()
                     .w_full()
+                    // Measured: the card above keeps clear of it (T-217).
+                    .child(crate::transitions::probe(&self.desc_bar_spot))
                     .flex()
                     .justify_center()
                     // T-122: no pill inside a pill (see the PR description).
@@ -318,7 +333,9 @@ impl AppView {
                                 .px(px(18.))
                                 .rounded(px(crate::settings::pill()))
                                 .text_size(crate::components::fs(16.))
-                                .shadow_lg(),
+                                .shadow_lg()
+                                // A click does what ↵ does (T-216).
+                                .on_click(|_, w, cx| w.dispatch_action(Box::new(ConfirmAct), cx)),
                             ),
                     ),
             )
@@ -660,7 +677,7 @@ impl AppView {
             .items_center()
             .pt(px(42.))
             // The bar with Start the review floats in this band under the card (T-173).
-            .pb(px(DESC_BAR_ROOM))
+            .pb(px(self.desc_bar_room()))
             .child(
                 self.card()
                     .id("pr-description")
@@ -823,6 +840,8 @@ impl AppView {
                     .opacity(self.bar_in(Instant::now()).0)
                     .left_0()
                     .w_full()
+                    // Measured: the card above keeps clear of it (T-217).
+                    .child(crate::transitions::probe(&self.desc_bar_spot))
                     .flex()
                     .justify_center()
                     // T-122: the main action floats on its own (no pill
@@ -842,9 +861,11 @@ impl AppView {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .rounded(px(crate::settings::pill()))
-                                .bg(rgba(t.colors.glass_strong))
+                                // Opaque: the description scrolls under it and
+                                // showed through the glass (user, 2026-12-06).
+                                .bg(rgb(t.colors.surface))
                                 .border_1()
-                                .border_color(rgba(t.colors.glass_border))
+                                .border_color(rgba(t.colors.hairline_strong))
                                 .shadow_lg()
                                 .text_size(crate::components::fs(15.))
                                 .text_color(rgb(color))
@@ -863,9 +884,13 @@ impl AppView {
                             .rounded(px(crate::settings::pill()))
                             .text_size(crate::components::fs(16.))
                             .shadow_lg()
+                            // A click does what ↵ does (T-216: it did nothing).
+                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ConfirmAct), cx))
                         };
-                        // Wraps instead of overlapping when the window is narrow.
+                        // Wraps instead of overlapping when the window is narrow,
+                        // and never gets wider than the window (T-217).
                         let bar = div()
+                            .w_full()
                             .flex()
                             .flex_wrap()
                             .justify_center()
@@ -884,33 +909,42 @@ impl AppView {
                                 .when(
                                     self.plan_error.is_some() && !session.planned_by_agent,
                                     |bar| {
+                                        // The message and its Retry in one pill.
                                         bar.child(
                                             caption(t.colors.deletion)
+                                                .pr(px(6.))
                                                 .child(components::icon(
                                                     Icon::X,
                                                     16.,
                                                     t.colors.deletion,
                                                 ))
-                                                .child(self.plan_status(session)),
-                                        )
-                                        .child(
-                                            components::button(
-                                                t,
-                                                "retry-plan",
-                                                ButtonKind::Secondary,
-                                                None,
-                                                if self.agent_available() {
-                                                    "Retry"
-                                                } else {
-                                                    "Set up agent"
-                                                },
-                                                Some(&self.kl(KeyAction::RetryAgent)),
-                                            )
-                                            .on_click(
-                                                |_, w, cx| {
-                                                    w.dispatch_action(Box::new(RetryAct), cx)
-                                                },
-                                            ),
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .max_w(px(520.))
+                                                        .overflow_hidden()
+                                                        .text_ellipsis()
+                                                        .child(self.plan_status(session)),
+                                                )
+                                                .child(
+                                                    components::button(
+                                                        t,
+                                                        "retry-plan",
+                                                        ButtonKind::Card,
+                                                        None,
+                                                        if self.agent_available() {
+                                                            "Retry"
+                                                        } else {
+                                                            "Set up agent"
+                                                        },
+                                                        Some(&self.kl(KeyAction::RetryAgent)),
+                                                    )
+                                                    .flex_none()
+                                                    .h(px(30.))
+                                                    .on_click(|_, w, cx| {
+                                                        w.dispatch_action(Box::new(RetryAct), cx)
+                                                    }),
+                                                ),
                                         )
                                     },
                                 )

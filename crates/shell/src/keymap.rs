@@ -244,6 +244,7 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["cmd-."], KeyAction::StopAsk),
     (Mode::Normal, &["shift-o"], KeyAction::OpenLocal),
     (Mode::Normal, &["cmd-l"], KeyAction::OpenPrLink),
+    (Mode::Normal, &["shift-h"], KeyAction::ToggleKeyBar),
     (Mode::Normal, &["g", "g"], KeyAction::GoTop),
     (Mode::Normal, &["g", "d"], KeyAction::DraftDescription),
     (Mode::Normal, &["shift-r"], KeyAction::RetryAgent),
@@ -275,7 +276,6 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["d"], KeyAction::ReadDescription),
     (Mode::Normal, &["c"], KeyAction::ConversationTab),
     (Mode::Normal, &["v"], KeyAction::VerdictTab),
-    (Mode::Normal, &["cmd-b"], KeyAction::ToggleSidebar),
     (Mode::Normal, &["escape"], KeyAction::Cancel),
     (Mode::Normal, &["shift-/"], KeyAction::Help),
     (Mode::Normal, &["q"], KeyAction::BackToQueue),
@@ -371,7 +371,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::AskAgent, "Ask the agent"),
             (KeyAction::StopAsk, "Stop the agent's answer"),
-            (KeyAction::ReadDescription, "Read the description"),
+            (KeyAction::ReadDescription, "Sidebar with the description"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
             (KeyAction::ToggleSplit, "Unified / split view"),
             (KeyAction::ToggleWrap, "Wrap long lines / scroll sideways"),
@@ -386,7 +386,6 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::PrevTab, "Previous tab"),
             (KeyAction::ConversationTab, "Conversation"),
             (KeyAction::VerdictTab, "Finish review"),
-            (KeyAction::ToggleSidebar, "Toggle sidebar"),
         ],
     ),
     (
@@ -394,6 +393,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         &[
             (KeyAction::Cancel, "Close / back"),
             (KeyAction::Help, "All keys"),
+            (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
             (KeyAction::BackToQueue, "Back to queue / quit"),
             (
                 KeyAction::ReviewFirst,
@@ -768,10 +768,8 @@ mod tests {
         assert_eq!(l("ctrl-d"), "^D");
         assert_eq!(l("cmd-b"), "⌘B");
         let km = Keymap::default_bindings();
-        assert!(
-            km.ctrl_means_cmd(&key("ctrl-b")),
-            "^B is the sidebar off a Mac"
-        );
+        // ^B is vim's page up again: ⌘B is no longer bound (T-210).
+        assert!(!km.ctrl_means_cmd(&key("ctrl-b")));
         assert!(km.ctrl_means_cmd(&key("ctrl-j")));
         assert!(km.ctrl_means_cmd(&key("ctrl-enter")));
         assert!(!km.ctrl_means_cmd(&key("ctrl-d")), "vim ^D stays");
@@ -978,10 +976,8 @@ mod tests {
             press(&mut km, Mode::Normal, "shift-/", 0),
             acts(&[KeyAction::Help])
         );
-        assert_eq!(
-            press(&mut km, Mode::Normal, "cmd-b", 0),
-            acts(&[KeyAction::ToggleSidebar])
-        );
+        // The sidebar is `d` now (T-210).
+        assert_eq!(press(&mut km, Mode::Normal, "cmd-b", 0), Feed::Unbound);
         // macOS sends tab as key "tab" with the char "\t".
         let tab = Key::from_platform("tab", Some("\t"), false, false, false, false);
         assert_eq!(km.feed(Mode::Normal, &tab, 0), acts(&[KeyAction::NextTab]));
@@ -1281,7 +1277,7 @@ mod tests {
                 &[
                     ("a", "Ask the agent"),
                     ("⌘.", "Stop the agent's answer"),
-                    ("d", "Read the description"),
+                    ("d", "Sidebar with the description"),
                     ("gd", "Draft your PR's description"),
                     ("s", "Unified / split view"),
                     ("zw", "Wrap long lines / scroll sideways"),
@@ -1293,7 +1289,6 @@ mod tests {
                     ("⇧⇥", "Previous tab"),
                     ("c", "Conversation"),
                     ("v", "Finish review"),
-                    ("⌘B", "Toggle sidebar"),
                 ],
             ),
             (
@@ -1301,6 +1296,7 @@ mod tests {
                 &[
                     ("esc", "Close / back"),
                     ("?", "All keys"),
+                    ("H", "Show or hide the key bar"),
                     ("q", "Back to queue / quit"),
                     ("p", "Start with the first PR waiting for you"),
                     ("r", "Refresh from GitHub"),

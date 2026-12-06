@@ -108,6 +108,8 @@ pub enum KeyAction {
     OpenLocal,
     /// `⌘L` open a pull request from a pasted link (the queue's button).
     OpenPrLink,
+    /// `⇧H` show or hide the key bar under the diff ("Help" in the sidebar).
+    ToggleKeyBar,
     /// `gd` the agent drafts your own PR's description (T-114).
     DraftDescription,
     /// `⇧R` run the agent's last failed job again: the plan, or the last question (T-136).
@@ -179,6 +181,7 @@ impl KeyAction {
             KeyAction::StopAsk => "⌘.",
             KeyAction::OpenLocal => "O",
             KeyAction::OpenPrLink => "⌘L",
+            KeyAction::ToggleKeyBar => "H",
             KeyAction::DraftDescription => "gd",
             KeyAction::RetryAgent => "R",
             KeyAction::OtherSide => "← →",

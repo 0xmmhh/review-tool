@@ -148,6 +148,11 @@ impl AppView {
             }
             return cx.notify();
         }
+        // "Help" in the sidebar: the key bar under the diff, at once.
+        if action == KeyAction::ToggleKeyBar {
+            self.key_bar = Some(!self.key_bar_shown());
+            return cx.notify();
+        }
         if action == KeyAction::OpenPrLink {
             if matches!(self.nav.screen, Screen::Queue) && !self.overlay_open() && self.github {
                 self.open_pr_link(cx);
@@ -922,15 +927,17 @@ impl AppView {
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
-            KeyAction::ReadDescription if !self.s.summary.is_empty() => {
-                self.summary_open = !self.summary_open;
+            // `d` is the sidebar's key (T-210, ⌘B is gone): it shows or
+            // hides the sidebar, whose card scrolls through the AI summary
+            // or the PR's description (T-212: nothing to unfold first).
+            KeyAction::ReadDescription => {
+                let show = !(self.sidebar_shown() || self.side_overlay);
                 if self.sidebar_room() {
-                    self.sidebar = true;
+                    self.sidebar = show;
                 } else {
-                    self.side_overlay = true;
+                    self.side_overlay = show;
                 }
             }
-            KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.toggle_sidebar(),
             KeyAction::NextFile | KeyAction::PrevFile => self.go_file(a == KeyAction::NextFile),
             KeyAction::ExpandAbove => self.expand_current(Some(20)),

@@ -24,10 +24,6 @@ impl AppView {
             let line = self.s.hunks[k].lines[self.line_cur].clone();
             let _ = self.s.add_draft(k, &line, &text);
         }
-        // REVIEW_SUMMARY_OPEN=1 opens the AI summary in the sidebar (dev).
-        if std::env::var_os("REVIEW_SUMMARY_OPEN").is_some() {
-            self.summary_open = true;
-        }
         // REVIEW_EXPAND_NOTES=1 opens every agent note in full (dev; a note
         // opens with a click, which has no key).
         if std::env::var_os("REVIEW_EXPAND_NOTES").is_some() {

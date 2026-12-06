@@ -7,7 +7,7 @@
 use crate::assets::Icon;
 use crate::components;
 use crate::settings::{self, Settings};
-use agent::style::Strictness;
+use agent::style::{Explain, Strictness};
 use gpui::{FontWeight, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use std::rc::Rc;
@@ -51,6 +51,7 @@ pub enum Item {
     Agent,
     Model,
     Strictness,
+    Explain,
     Answers,
     Instructions,
     DescStyle,
@@ -65,14 +66,18 @@ pub enum Item {
     CodeSize,
     Glass,
     Backdrop,
+    Animations,
     Motion,
     KeyMotion,
+    TitleMotion,
+    TabMotion,
 }
 
-pub const ITEMS: [Item; 19] = [
+pub const ITEMS: [Item; 23] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
+    Item::Explain,
     Item::Answers,
     Item::Instructions,
     Item::DescStyle,
@@ -87,12 +92,16 @@ pub const ITEMS: [Item; 19] = [
     Item::CodeSize,
     Item::Glass,
     Item::Backdrop,
+    Item::Animations,
     Item::Motion,
     Item::KeyMotion,
+    Item::TitleMotion,
+    Item::TabMotion,
 ];
 
 /// Interface fonts offered when installed (`None` = the system font).
 const UI_FONTS: &[&str] = &[
+    "OpenMono",
     "JetBrainsMono Nerd Font",
     "GeistMono Nerd Font",
     "MonaspiceNe Nerd Font",
@@ -121,6 +130,7 @@ const UI_FONTS: &[&str] = &[
 
 /// Monospace fonts offered when installed.
 const CODE_FONTS: &[&str] = &[
+    "OpenMono Nerd",
     "JetBrainsMono Nerd Font",
     "GeistMono Nerd Font",
     "MonaspiceNe Nerd Font",
@@ -158,6 +168,7 @@ impl Item {
             Item::Agent => "Agent",
             Item::Model => "Model",
             Item::Strictness => "Review strictness",
+            Item::Explain => "Explain for",
             Item::Answers => "Answer length",
             Item::Instructions => "Extra instructions",
             Item::DescStyle => "Drafted descriptions",
@@ -173,7 +184,10 @@ impl Item {
             Item::Glass => "Glass tint",
             Item::Backdrop => "Window style",
             Item::Motion => "Motion",
+            Item::Animations => "Animations",
             Item::KeyMotion => "Animate key presses",
+            Item::TitleMotion => "Animate the title",
+            Item::TabMotion => "Animate tab changes",
         }
     }
 
@@ -182,6 +196,9 @@ impl Item {
             Item::Agent => "Pick an installed agent (‹ ›), or ↵ to type a command",
             Item::Model => "Passed as --model; empty = the agent's default",
             Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
+            Item::Explain => {
+                "How the AI summary and steps are written: Plain, Junior or Expert. Same content"
+            }
             Item::Answers => "How long the agent's answers in Ask are",
             Item::Instructions => "Told to the agent every time, e.g. \"Write in Polish\"",
             Item::DescStyle => "What gd drafts for your own PR: Short, Standard or Detailed",
@@ -192,12 +209,15 @@ impl Item {
             Item::DiffWrap => "Scroll sideways (zh zl, trackpad), or wrap (zw)",
             Item::AiNotes => "Show the agent's notes in the diff and the step list",
             Item::Palette => "Colours, typefaces and syntax together; applies at once",
-            Item::UiFont => "Everything except code",
-            Item::CodeFont => "Diff, code blocks, branch names",
+            Item::UiFont => "Everything except code. More: install any font, it shows up here",
+            Item::CodeFont => "Diff and code. More: install a Nerd Font from nerdfonts.com",
             Item::UiSize => "Text size of everything except code",
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
             Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
+            Item::Animations => {
+                "Off: everything changes at once. On: the motion settings below apply"
+            }
             Item::Motion => "Reduced replaces movement with short fades",
             Item::KeyMotion if cfg!(target_os = "macos") => {
                 "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
@@ -205,6 +225,8 @@ impl Item {
             Item::KeyMotion => {
                 "Off: j, k, Ctrl+J and the other keys act instantly; the mouse still animates"
             }
+            Item::TitleMotion => "The PR title moves into the sidebar when a review starts",
+            Item::TabMotion => "The new tab slides in when you switch tabs",
         }
     }
 }
@@ -312,6 +334,15 @@ impl Panel {
                 s.desc_style = Some(cycle(&DescStyle::ALL, &cur, d).label().to_ascii_lowercase());
                 true
             }
+            Item::Explain => {
+                let cur = s
+                    .explain
+                    .as_deref()
+                    .and_then(Explain::parse)
+                    .unwrap_or_default();
+                s.explain = Some(cycle(&Explain::ALL, &cur, d).label().to_ascii_lowercase());
+                true
+            }
             Item::Strictness => {
                 let cur = s
                     .strictness
@@ -370,10 +401,21 @@ impl Panel {
                 let next = (cur as isize + d as isize).rem_euclid(all.len() as isize) as usize;
                 let id = all[next].id;
                 s.palette = Some(id.to_string());
-                // A theme brings its fonts; pick others afterwards.
+                // A theme brings its fonts when they are installed here (only
+                // OpenMono ships with the app, T-214); otherwise the current
+                // fonts stay. Pick others afterwards.
                 let (code, ui) = shell::theme::fonts_of(id);
-                s.code_font = Some(code.unwrap_or(settings::CODE_FONT).to_string());
-                s.ui_font = ui.map(str::to_string);
+                let code = code.unwrap_or(settings::CODE_FONT);
+                if self.code_fonts.iter().any(|f| f == code) {
+                    s.code_font = Some(code.to_string());
+                }
+                match ui {
+                    Some(f) if self.ui_fonts.iter().any(|u| u.as_deref() == Some(f)) => {
+                        s.ui_font = Some(f.to_string());
+                    }
+                    Some(_) => {}
+                    None => s.ui_font = None,
+                }
                 true
             }
             Item::Glass => {
@@ -398,6 +440,18 @@ impl Panel {
             }
             Item::KeyMotion => {
                 s.key_motion = Some(!s.key_motion.unwrap_or(false));
+                true
+            }
+            Item::Animations => {
+                s.animations = Some(!s.animations.unwrap_or(false));
+                true
+            }
+            Item::TitleMotion => {
+                s.title_motion = Some(!s.title_motion.unwrap_or(false));
+                true
+            }
+            Item::TabMotion => {
+                s.tab_motion = Some(!s.tab_motion.unwrap_or(false));
                 true
             }
         }
@@ -435,6 +489,13 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::Model => {
             settings::model_of(&value(s, Item::Agent)).unwrap_or_else(|| "Agent's default".into())
         }
+        Item::Explain => s
+            .explain
+            .as_deref()
+            .and_then(Explain::parse)
+            .unwrap_or_default()
+            .label()
+            .into(),
         Item::Strictness => s
             .strictness
             .as_deref()
@@ -495,11 +556,10 @@ pub fn value(s: &Settings, item: Item) -> String {
             Some("glass") => "Glass".into(),
             _ => "Solid (VS Code)".into(),
         },
-        Item::KeyMotion => String::from(if s.key_motion.unwrap_or(false) {
-            "On"
-        } else {
-            "Off"
-        }),
+        Item::KeyMotion => on_off(s.key_motion),
+        Item::Animations => on_off(s.animations),
+        Item::TitleMotion => on_off(s.title_motion),
+        Item::TabMotion => on_off(s.tab_motion),
         Item::Motion => match s.reduced_motion {
             None => "Follow system".into(),
             Some(true) => "Reduced".into(),
@@ -702,9 +762,12 @@ pub fn render(
         .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
         // Clicks do not reach the screen behind the panel (T-132).
         .occlude()
+        // Never wider than the window (a 720 pt window cut it on both sides).
+        .px(px(16.))
         .child(
             div()
                 .w(px(760.))
+                .max_w_full()
                 .rounded(px(crate::settings::rr(14.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))
@@ -835,9 +898,46 @@ pub fn render(
         )
 }
 
+/// "On" / "Off" for a switch that is off when unset.
+fn on_off(v: Option<bool>) -> String {
+    String::from(if v.unwrap_or(false) { "On" } else { "Off" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The settings these tests were written against (system UI font,
+    /// Menlo 14, the default palette), whatever a new file starts with.
+    fn plain() -> Settings {
+        Settings {
+            palette: None,
+            ui_font: None,
+            code_font: Some("Menlo".into()),
+            code_size: Some(14),
+            ui_size: Some(14),
+            ..Settings::defaults()
+        }
+    }
+
+    #[test]
+    fn a_theme_font_that_is_not_installed_leaves_the_fonts_alone() {
+        let p = Panel::new(&[], Vec::new());
+        let mut s = Settings::defaults();
+        for _ in 0..shell::theme::catalog().len() {
+            p.change(&mut s, Item::Palette, 1);
+            assert_eq!(s.code_font.as_deref(), Some(settings::CODE_FONT));
+        }
+    }
+
+    #[test]
+    fn a_new_file_starts_with_cursor_dark_and_openmono() {
+        let s = Settings::defaults();
+        assert_eq!(value(&s, Item::Palette), "Cursor Dark");
+        assert_eq!(s.ui_font.as_deref(), Some("OpenMono"));
+        assert_eq!(s.code_font.as_deref(), Some("OpenMono Nerd"));
+        assert_eq!((s.ui_size, s.code_size), (Some(13), Some(12)));
+    }
 
     fn panel() -> Panel {
         Panel::new(
@@ -849,7 +949,7 @@ mod tests {
     #[test]
     fn the_search_finds_rows_by_name_hint_or_value() {
         let mut p = panel();
-        let s = Settings::defaults();
+        let s = plain();
         p.query = "mod".into();
         let names: Vec<_> = p.visible(&s).iter().map(|&i| ITEMS[i]).collect();
         assert!(names.contains(&Item::Model));
@@ -871,7 +971,7 @@ mod tests {
     #[test]
     fn the_palette_cycles_through_all_of_them() {
         let p = Panel::new(&[], vec![]);
-        let mut s = Settings::defaults();
+        let mut s = plain();
         assert_eq!(value(&s, Item::Palette), "Fili.VSCode2026 Dark");
         let n = shell::theme::catalog().len();
         let mut seen = vec![value(&s, Item::Palette)];
@@ -893,14 +993,17 @@ mod tests {
         let p = panel();
         assert_eq!(p.ui_fonts, vec![None, Some("Geist".into())]);
         assert_eq!(p.code_fonts, vec!["Menlo", "JetBrains Mono"]);
-        // Nothing known installed: Menlo is still offered.
-        assert_eq!(Panel::new(&[], Vec::new()).code_fonts, vec!["Menlo"]);
+        // Nothing known installed: the bundled code font is still offered.
+        assert_eq!(
+            Panel::new(&[], Vec::new()).code_fonts,
+            vec![settings::CODE_FONT]
+        );
     }
 
     #[test]
     fn values_cycle_both_ways_and_wrap() {
         let p = panel();
-        let mut s = Settings::defaults();
+        let mut s = plain();
         assert!(p.change(&mut s, Item::CodeFont, 1));
         assert_eq!(s.code_font.as_deref(), Some("JetBrains Mono"));
         p.change(&mut s, Item::CodeFont, 1);
@@ -924,6 +1027,12 @@ mod tests {
         assert_eq!(s.backdrop.as_deref(), Some("glass"));
         p.change(&mut s, Item::Backdrop, 1);
         assert_eq!(s.backdrop.as_deref(), Some("aurora"));
+        for item in [Item::TitleMotion, Item::TabMotion] {
+            assert_eq!(value(&s, item), "Off");
+            p.change(&mut s, item, 1);
+            assert_eq!(value(&s, item), "On");
+        }
+        assert_eq!((s.title_motion, s.tab_motion), (Some(true), Some(true)));
         p.change(&mut s, Item::KeyMotion, 1);
         assert_eq!(value(&s, Item::KeyMotion), "On");
         p.change(&mut s, Item::KeyMotion, 1);

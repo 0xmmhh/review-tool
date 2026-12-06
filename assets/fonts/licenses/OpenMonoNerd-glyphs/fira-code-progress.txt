@@ -1,9 +1,25 @@
-Copyright (c) 2023, GitHub https://github.com/githubnext/monaspace
-with Reserved Font Name "Monaspace", including subfamilies: "Argon", "Neon", "Xenon", "Radon", and "Krypton"
+Fira Code progress indicators
+
+Code points: U+EE00–EE0B
+License: OFL-1.1
+Copyright: Copyright (c) 2014, The Fira Code Project Authors
+Upstream: https://github.com/tonsky/FiraCode
+Ref: 6.2
+Commit: eee6db993696aba61ff4eef03698e2987d79910c
+License file: https://github.com/tonsky/FiraCode/blob/eee6db993696aba61ff4eef03698e2987d79910c/LICENSE
+
+The patcher lists these glyphs with the Hack extra glyphs under MIT. The change that added them,
+https://github.com/ryanoasis/nerd-fonts/pull/1733, says they originate from Fira Code and gives no
+license, so they are listed here under Fira Code's license.
+
+========================================================================
+
+Copyright (c) 2014, The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL
+
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
@@ -18,7 +34,7 @@ with others.
 
 The OFL allows the licensed fonts to be used, studied, modified and
 redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded, 
+fonts, including any derivative works, can be bundled, embedded,
 redistributed and/or sold with any software provided that any reserved
 names are not used by derivative works. The fonts and derivatives,
 however, cannot be released under any other type of license. The
@@ -37,7 +53,7 @@ copyright statement(s).
 distributed by the Copyright Holder(s).
 
 "Modified Version" refers to any derivative made by adding to, deleting,
-or substituting — in part or in whole — any of the components of the
+or substituting -- in part or in whole -- any of the components of the
 Original Version, by changing formats or by porting the Font Software to a
 new environment.
 

@@ -501,9 +501,13 @@ impl AppView {
                             .text_size(crate::components::fs(14.))
                             .text_color(rgb(t.colors.muted))
                             .child(if self.composing == Some(Field::Verdict) {
-                                self.hint("esc", "cancel writing").into_any_element()
+                                self.act_btn("verdict-cancel", "esc", "cancel writing", || {
+                                    Box::new(CancelAct)
+                                })
+                                .into_any_element()
                             } else {
-                                self.hint("↵", "write").into_any_element()
+                                self.act_btn("verdict-write", "↵", "write", || Box::new(ConfirmAct))
+                                    .into_any_element()
                             }),
                     )
                     .child(div().flex_1())
