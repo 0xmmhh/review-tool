@@ -202,7 +202,9 @@ impl AppView {
                             .mt(px(6.))
                             .size(px(22.))
                             .flex_none()
-                            .rounded_full()
+                            // Slightly rounded like the app's buttons, not a
+                            // circle (user, 2026-12-06).
+                            .rounded(px(crate::settings::rr(6.)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -483,7 +485,7 @@ impl AppView {
                 .cursor_pointer()
                 .size(px(28.))
                 .flex_none()
-                .rounded_full()
+                .rounded(px(crate::settings::rr(6.)))
                 .flex()
                 .items_center()
                 .justify_center()
