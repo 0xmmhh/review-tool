@@ -87,6 +87,8 @@ pub struct Store {
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
+        // Several sessions (the local review and a PR) share one file.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let store = Self { conn };
         store.init()?;
         Ok(store)
@@ -109,6 +111,27 @@ impl Store {
         if !has_key {
             self.conn
                 .execute("ALTER TABLE approvals ADD COLUMN content_key TEXT", [])?;
+        }
+        Ok(())
+    }
+
+    /// Forget everything saved for the reviews whose key starts with
+    /// `prefix` (approvals, seen lines, drafts, plans, chat, cursor, prefs).
+    pub fn forget(&self, prefix: &str) -> Result<()> {
+        for table in [
+            "prs",
+            "approvals",
+            "seen_lines",
+            "drafts",
+            "plan_cache",
+            "chat",
+            "cursor",
+            "pr_prefs",
+        ] {
+            self.conn.execute(
+                &format!("DELETE FROM {table} WHERE substr(pr, 1, length(?1)) = ?1"),
+                params![prefix],
+            )?;
         }
         Ok(())
     }
@@ -442,6 +465,22 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn forget_drops_only_the_reviews_with_that_prefix() {
+        let s = Store::open_in_memory().unwrap();
+        s.approve("local//a/app#0@uncommitted", "h1").unwrap();
+        s.approve("local//a/app#0@main", "h1").unwrap();
+        s.approve("local//a/app2#0@main", "h1").unwrap();
+        s.forget("local//a/app#0@").unwrap();
+        assert!(
+            s.approvals("local//a/app#0@uncommitted")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.approvals("local//a/app#0@main").unwrap().is_empty());
+        assert_eq!(s.approvals("local//a/app2#0@main").unwrap().len(), 1);
+    }
+
     use super::*;
 
     fn draft(hunk: &str, text: &str) -> Draft {
