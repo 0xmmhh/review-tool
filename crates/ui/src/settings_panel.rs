@@ -7,7 +7,7 @@
 use crate::assets::Icon;
 use crate::components;
 use crate::settings::{self, Settings};
-use agent::style::Strictness;
+use agent::style::{Explain, Strictness};
 use gpui::{FontWeight, div, prelude::*, px, rgb, rgba};
 use shell::Theme;
 use std::rc::Rc;
@@ -51,6 +51,7 @@ pub enum Item {
     Agent,
     Model,
     Strictness,
+    Explain,
     Answers,
     Instructions,
     DescStyle,
@@ -71,10 +72,11 @@ pub enum Item {
     TabMotion,
 }
 
-pub const ITEMS: [Item; 21] = [
+pub const ITEMS: [Item; 22] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
+    Item::Explain,
     Item::Answers,
     Item::Instructions,
     Item::DescStyle,
@@ -164,6 +166,7 @@ impl Item {
             Item::Agent => "Agent",
             Item::Model => "Model",
             Item::Strictness => "Review strictness",
+            Item::Explain => "Explain for",
             Item::Answers => "Answer length",
             Item::Instructions => "Extra instructions",
             Item::DescStyle => "Drafted descriptions",
@@ -190,6 +193,9 @@ impl Item {
             Item::Agent => "Pick an installed agent (‹ ›), or ↵ to type a command",
             Item::Model => "Passed as --model; empty = the agent's default",
             Item::Strictness => "A PR marked Important or Critical (I) is reviewed harder",
+            Item::Explain => {
+                "How the AI summary and steps are written: Plain, Junior or Expert. Same content"
+            }
             Item::Answers => "How long the agent's answers in Ask are",
             Item::Instructions => "Told to the agent every time, e.g. \"Write in Polish\"",
             Item::DescStyle => "What gd drafts for your own PR: Short, Standard or Detailed",
@@ -320,6 +326,15 @@ impl Panel {
                 use agent::describe::DescStyle;
                 let cur = DescStyle::parse(s.desc_style.as_deref().unwrap_or(""));
                 s.desc_style = Some(cycle(&DescStyle::ALL, &cur, d).label().to_ascii_lowercase());
+                true
+            }
+            Item::Explain => {
+                let cur = s
+                    .explain
+                    .as_deref()
+                    .and_then(Explain::parse)
+                    .unwrap_or_default();
+                s.explain = Some(cycle(&Explain::ALL, &cur, d).label().to_ascii_lowercase());
                 true
             }
             Item::Strictness => {
@@ -464,6 +479,13 @@ pub fn value(s: &Settings, item: Item) -> String {
         Item::Model => {
             settings::model_of(&value(s, Item::Agent)).unwrap_or_else(|| "Agent's default".into())
         }
+        Item::Explain => s
+            .explain
+            .as_deref()
+            .and_then(Explain::parse)
+            .unwrap_or_default()
+            .label()
+            .into(),
         Item::Strictness => s
             .strictness
             .as_deref()
@@ -729,9 +751,12 @@ pub fn render(
         .bg(rgba(components::with_alpha(t.colors.sunken, 0xb3)))
         // Clicks do not reach the screen behind the panel (T-132).
         .occlude()
+        // Never wider than the window (a 720 pt window cut it on both sides).
+        .px(px(16.))
         .child(
             div()
                 .w(px(760.))
+                .max_w_full()
                 .rounded(px(crate::settings::rr(14.)))
                 .border_1()
                 .border_color(rgba(t.colors.hairline_strong))

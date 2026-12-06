@@ -60,6 +60,8 @@ pub struct Settings {
     pub instructions: Option<String>,
     /// PR descriptions the agent drafts (`gd`): short, standard, detailed.
     pub desc_style: Option<String>,
+    /// For whom the AI summary and steps are written: plain, junior, expert.
+    pub explain: Option<String>,
     /// Extra words for drafted descriptions, e.g. a team template.
     pub desc_instructions: Option<String>,
 }
@@ -105,6 +107,7 @@ impl Settings {
             answer_style: Some("concise".into()),
             instructions: None,
             desc_style: Some("standard".into()),
+            explain: Some("junior".into()),
             desc_instructions: None,
         }
     }
@@ -316,6 +319,11 @@ pub fn review_style() -> agent::style::ReviewStyle {
             .unwrap_or_default(),
         detailed: s.answer_style.as_deref() == Some("detailed"),
         instructions: s.instructions.unwrap_or_default(),
+        explain: s
+            .explain
+            .as_deref()
+            .and_then(agent::style::Explain::parse)
+            .unwrap_or_default(),
     }
 }
 
