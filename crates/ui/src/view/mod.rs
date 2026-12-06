@@ -1208,7 +1208,6 @@ fn next_change(
     }
 }
 
-/// `~/dev/repo` instead of `/Users/me/dev/repo`.
 /// The PR's state pill: label and color (unknown detail reads as open).
 fn pr_state(t: &Theme, detail: Option<&PrDetail>) -> (&'static str, u32) {
     match detail.map(|d| (d.state.as_str(), d.is_draft)) {
@@ -1265,6 +1264,7 @@ fn files_label<'a>(paths: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
+/// `~/dev/repo` instead of `/Users/me/dev/repo`.
 fn home_relative(path: &std::path::Path) -> String {
     shell::platform::home_relative(path)
 }

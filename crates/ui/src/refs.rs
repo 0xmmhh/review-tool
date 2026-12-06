@@ -1,6 +1,6 @@
 //! `path:line` references in text (agent answers, comments, the PR body),
 //! made clickable when they point into the diff. Pure: finding them and
-//! resolving them to a hunk line; `view.rs` draws and follows them.
+//! resolving them to a hunk line; `view/` draws and follows them.
 
 use diff::Hunk;
 use std::ops::Range;

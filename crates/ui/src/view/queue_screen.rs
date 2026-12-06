@@ -42,15 +42,9 @@ impl AppView {
         });
         cx.spawn(async move |this, cx| {
             let result = fetch.await;
-            // Long enough to be seen, even when GitHub is quick.
-            let shown = started.elapsed();
-            if shown < Duration::from_millis(600) {
-                cx.background_executor()
-                    .timer(Duration::from_millis(600) - shown)
-                    .await;
-            }
+            // The rows and the toast show at once; only the "Refreshing"
+            // spinner stays long enough to be seen when GitHub is quick.
             let _ = this.update(cx, |view, cx| {
-                view.refreshing = None;
                 match result {
                     Ok(items) => {
                         if !crate::worst::enabled() {
@@ -75,6 +69,16 @@ impl AppView {
                 view.sync_queue_count();
                 cx.notify();
             });
+            let shown = started.elapsed();
+            if shown < Duration::from_millis(600) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(600) - shown)
+                    .await;
+            }
+            let _ = this.update(cx, |view, cx| {
+                view.refreshing = None;
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -82,18 +86,30 @@ impl AppView {
     /// What the queue body says when it has no rows (T-091): loading,
     /// the error with what to do, or that nothing is waiting.
     pub(super) fn queue_placeholder(&self) -> Option<gpui::Div> {
-        if self.queue.count() > 0 || !self.github {
+        if self.queue.count() > 0 || (!self.github && self.queue.has_local) {
             return None;
         }
         let t = &self.theme;
         let (title, detail) = match &self.queue.status {
+            // --offline with nothing changed: say so instead of a blank body.
+            _ if !self.github => (
+                "No local changes".to_string(),
+                format!(
+                    "This window does not ask GitHub. Press {} to open a repository.",
+                    self.kl(KeyAction::OpenLocal)
+                ),
+            ),
             QueueStatus::Loading => (
                 format!("{} Loading pull requests…", components::spinner()),
                 "Asking GitHub for your PRs and the ones waiting for your review.".to_string(),
             ),
             QueueStatus::Failed(e) => (
                 "Could not load the queue".to_string(),
-                format!("{}. Press R to try again.", queue::friendly_error(e)),
+                format!(
+                    "{}. Press {} to try again.",
+                    queue::friendly_error(e),
+                    self.kl(KeyAction::Refresh)
+                ),
             ),
             _ => (
                 "Nothing waiting for you".to_string(),
@@ -416,7 +432,8 @@ impl AppView {
                     .when_some(self.queue_placeholder(), |d, p| d.child(p))
                     // T-119: the rows sit on the same dark glass as the
                     // header, so they read on any wallpaper.
-                    .when(self.queue.count() > 0 || !self.github, |d| {
+                    // The local review has its row even when GitHub has no PRs.
+                    .when(self.queue.count() > 0 || self.queue.has_local, |d| {
                         d.child(
                             div()
                                 .mt(px(12.))

@@ -1,6 +1,6 @@
 //! The Ask panel's conversation (T-073, PROMPT D, v1-10…13): messages, the
 //! question prompt, and folding streamed agent updates into the answer.
-//! Pure; `view.rs` runs the agent and draws the panel.
+//! Pure; `view/` runs the agent and draws the panel.
 
 use agent::acp::Update;
 

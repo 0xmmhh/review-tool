@@ -225,14 +225,9 @@ impl SmoothScroll {
         if (offset - self.y.target()).abs() < 0.5 {
             return;
         }
-        // Retargeting mid-scroll (a held `j`): a short glide, so the view
-        // keeps up with key repeat instead of trailing behind it.
-        let d = if self.y.animating(now) {
-            dur::MICRO
-        } else {
-            // Keyboard-driven, so brief: motion must not make `j` feel late.
-            dur::MICRO
-        };
+        // Keyboard-driven, so brief, also when retargeting mid-scroll (a
+        // held `j`): the view keeps up with key repeat instead of trailing.
+        let d = dur::MICRO;
         self.y.set(offset, d, now);
         // Reduced motion (or a zero duration) jumps instead of tweening, and
         // `tick` only writes while a tween runs: write the jump here, or the

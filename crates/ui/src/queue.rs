@@ -1,6 +1,6 @@
 //! Review queue model (v1-01, PROMPT §3.A): GitHub PRs grouped into
 //! sections, plus the local working-tree review, with a keyboard selection.
-//! Pure logic; `view.rs` renders it and `git` fetches it.
+//! Pure logic; `view/` renders it and `git` fetches it.
 
 use std::collections::HashSet;
 

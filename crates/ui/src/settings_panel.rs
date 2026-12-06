@@ -2,7 +2,7 @@
 //! over any screen. `j`/`k` pick a row, `h`/`l` (or ←/→, or a click on the
 //! arrows) change its value, which applies and is saved at once. `↵` on a
 //! text row (agent command, model, instructions) edits it. The model here is
-//! pure; `view.rs` owns the text field and the keys.
+//! pure; `view/` owns the text field and the keys.
 
 use crate::assets::Icon;
 use crate::components;

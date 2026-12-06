@@ -1,5 +1,5 @@
 //! The step's diff as file cards made of fixed-height rows (T-031, PROMPT
-//! C.3a, v2-02). Pure: `view.rs` gathers the per-hunk state into
+//! C.3a, v2-02). Pure: `view/` gathers the per-hunk state into
 //! [`Section`]s, [`build`] lays the cards out, `diffview.rs` draws them and
 //! [`cursor_offset`] tells cursor-follow where the cursor line sits.
 

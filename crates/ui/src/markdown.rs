@@ -1,6 +1,6 @@
 //! PR descriptions as simple blocks (v1-02): paragraphs, headings, bullet
 //! lists, code blocks, rules and quotes, with bold/italic/code/link runs.
-//! Pure parsing (pulldown-cmark); `view.rs` draws the blocks.
+//! Pure parsing (pulldown-cmark); `view/` draws the blocks.
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
