@@ -927,21 +927,32 @@ impl AppView {
             }
             // `r` reloads the PR from GitHub, on any tab (T-121).
             KeyAction::Refresh => self.refresh_requested = true,
-            KeyAction::ReadDescription if self.sidebar_has_text() => {
-                // The AI summary opens and folds; without one, the PR's
-                // own description does, in the same card (T-207).
-                if self.s.summary.is_empty() {
-                    self.desc_open = !self.desc_open;
+            // `d` is the sidebar's key (T-210, ⌘B is gone): it shows the
+            // sidebar with its text open (the AI summary, or the PR's own
+            // description, T-207), and when both are already showing it
+            // folds the text and hides the sidebar again.
+            KeyAction::ReadDescription => {
+                let shown = self.sidebar_shown() || self.side_overlay;
+                let text = self.sidebar_has_text();
+                let open = if self.s.summary.is_empty() {
+                    self.desc_open
                 } else {
-                    self.summary_open = !self.summary_open;
+                    self.summary_open
+                };
+                let show = !(shown && (open || !text));
+                if text {
+                    if self.s.summary.is_empty() {
+                        self.desc_open = show;
+                    } else {
+                        self.summary_open = show;
+                    }
                 }
                 if self.sidebar_room() {
-                    self.sidebar = true;
+                    self.sidebar = show;
                 } else {
-                    self.side_overlay = true;
+                    self.side_overlay = show;
                 }
             }
-            KeyAction::ReadDescription => self.nav.read_description(),
             KeyAction::ToggleSidebar => self.toggle_sidebar(),
             KeyAction::NextFile | KeyAction::PrevFile => self.go_file(a == KeyAction::NextFile),
             KeyAction::ExpandAbove => self.expand_current(Some(20)),

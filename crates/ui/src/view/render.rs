@@ -216,8 +216,16 @@ impl AppView {
                 this.dispatch(KeyAction::Cancel, cx);
                 cx.notify();
             }))
+            // The sidebar card's link: opens or folds the text in place,
+            // or, with no text to show, goes to the description (T-210).
             .on_action(cx.listener(|this, _: &ReadDescriptionAct, _w, cx| {
-                this.dispatch(KeyAction::ReadDescription, cx);
+                if !this.sidebar_has_text() {
+                    this.nav.read_description();
+                } else if this.s.summary.is_empty() {
+                    this.desc_open = !this.desc_open;
+                } else {
+                    this.summary_open = !this.summary_open;
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenAsk, _w, cx| {

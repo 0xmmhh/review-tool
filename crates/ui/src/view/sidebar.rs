@@ -539,7 +539,7 @@ impl AppView {
                     "rail-open",
                     Icon::PanelLeft,
                     "Show the sidebar",
-                    Some(self.keymap.label(KeyAction::ToggleSidebar)),
+                    Some(self.keymap.label(KeyAction::ReadDescription)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     if this.sidebar_room() {
@@ -711,19 +711,22 @@ impl AppView {
                                     },
                                 ))
                                 // A key that reads as a button: brand outline and tint,
-                                // visible on every theme's card colour.
-                                .child(
-                                    components::keycap(
-                                        &self.theme,
-                                        self.kl(KeyAction::ReadDescription),
+                                // visible on every theme's card colour. Shown only
+                                // where `d` does the same as the link (T-210).
+                                .when(self.sidebar_has_text() && !self.desc_open, |d| {
+                                    d.child(
+                                        components::keycap(
+                                            &self.theme,
+                                            self.kl(KeyAction::ReadDescription),
+                                        )
+                                        .border_color(rgba(components::with_alpha(
+                                            t.colors.brand,
+                                            0xb0,
+                                        )))
+                                        .bg(rgba(components::with_alpha(t.colors.brand, 0x26)))
+                                        .text_color(rgb(t.colors.brand)),
                                     )
-                                    .border_color(rgba(components::with_alpha(
-                                        t.colors.brand,
-                                        0xb0,
-                                    )))
-                                    .bg(rgba(components::with_alpha(t.colors.brand, 0x26)))
-                                    .text_color(rgb(t.colors.brand)),
-                                ),
+                                }),
                         )
                     }),
             )
