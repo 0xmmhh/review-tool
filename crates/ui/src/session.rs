@@ -410,7 +410,7 @@ impl Session {
             .entry(path.to_string())
             .or_insert_with(|| {
                 Rc::new(
-                    std::fs::read_to_string(self.repo.join(path))
+                    read_inside(&self.repo, path)
                         .map(|s| s.lines().map(String::from).collect())
                         .unwrap_or_default(),
                 )
@@ -721,6 +721,27 @@ pub fn secure_app_dir() {
     }
 }
 
+/// The largest file shown from the working tree (a minified bundle or a
+/// data file in a PR would only slow the view down).
+const MAX_FILE: u64 = 8 * 1024 * 1024;
+
+/// `path` of the working tree at `repo`, only when it is a regular file that
+/// really lies inside `repo` (review 2026-12-06, SEC-9): a PR can add a
+/// symlink such as `notes.txt -> ~/.ssh/id_ed25519`, and what this returns is
+/// drawn on screen and can be sent to the agent.
+fn read_inside(repo: &Path, path: &str) -> Option<String> {
+    let root = repo.canonicalize().ok()?;
+    let full = repo.join(path).canonicalize().ok()?;
+    if !full.starts_with(&root) {
+        return None;
+    }
+    let meta = std::fs::metadata(&full).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE {
+        return None;
+    }
+    std::fs::read_to_string(full).ok()
+}
+
 /// The app's database of review progress (`review.db` in the app folder).
 fn app_store() -> Option<store::Store> {
     let d = app_support_dir()?;
@@ -771,6 +792,31 @@ pub fn app_support_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_read_only_from_inside_the_repository() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret"), "key\n").unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join("src")).unwrap();
+        std::fs::write(repo.path().join("src/a.rs"), "fn a() {}\n").unwrap();
+        assert_eq!(
+            read_inside(repo.path(), "src/a.rs").as_deref(),
+            Some("fn a() {}\n")
+        );
+        assert_eq!(read_inside(repo.path(), "../secret"), None);
+        #[cfg(unix)]
+        {
+            let link = repo.path().join("notes.txt");
+            std::os::unix::fs::symlink(outside.path().join("secret"), &link).unwrap();
+            assert_eq!(read_inside(repo.path(), "notes.txt"), None);
+            // A link that stays inside the repository is fine.
+            std::os::unix::fs::symlink(repo.path().join("src/a.rs"), repo.path().join("b.rs"))
+                .unwrap();
+            assert!(read_inside(repo.path(), "b.rs").is_some());
+        }
+        assert_eq!(read_inside(repo.path(), "src"), None);
+    }
 
     #[test]
     fn local_reviews_of_same_named_repos_have_their_own_keys() {
