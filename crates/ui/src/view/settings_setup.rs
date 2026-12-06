@@ -285,13 +285,17 @@ impl AppView {
                 self.recheck_setup(cx, false);
             }
             Event::TestAgent => self.test_agent(cx),
-            Event::Recheck => {
-                self.recheck_setup(cx, false);
-                if self.github {
+            // Setup only checks itself: nothing reloads behind it (user,
+            // 2026-12-06). The queue catches up when Setup closes.
+            Event::Recheck => self.recheck_setup(cx, false),
+            Event::Close => {
+                self.setup = None;
+                // Signed in (or back online) while Setup was open: the queue
+                // that failed behind it loads now.
+                if self.github && matches!(self.queue.status, QueueStatus::Failed(_)) {
                     self.refresh_queue(cx);
                 }
             }
-            Event::Close => self.setup = None,
         }
         cx.notify();
     }
