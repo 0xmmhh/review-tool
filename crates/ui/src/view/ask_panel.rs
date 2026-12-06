@@ -45,7 +45,9 @@ impl AppView {
             .map(|l| l.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        Some((ask::anchor_label(&h.path, line_no(l), &l.text), code))
+        // The chip shows the file and line only (user, 2026-12-06); the
+        // code around it still goes to the agent with the question.
+        Some((ask::anchor_label(&h.path, line_no(l), ""), code))
     }
 
     /// Whether an answer is streaming.
@@ -185,6 +187,16 @@ impl AppView {
         }
     }
 
+    /// Where the Ask panel starts: level with the box under the folder tabs,
+    /// so the panel and the diff begin on one line (user, 2026-12-06).
+    pub(super) fn ask_top(&self) -> f32 {
+        let tabs = self
+            .tabs_spot
+            .get()
+            .map_or(36., |b| f32::from(b.size.height));
+        self.workspace_top_inset() + tabs
+    }
+
     /// The Ask panel lies over the diff: even beside the rail the diff
     /// would be too narrow to read.
     pub(super) fn ask_overlays(&self) -> bool {
@@ -211,7 +223,7 @@ impl AppView {
             origin: gpui::point(ws.right() - px(166.), ws.bottom() - px(60.)),
             size: gpui::size(px(150.), px(44.)),
         });
-        let top = px(self.workspace_top_inset());
+        let top = px(self.ask_top());
         let card = gpui::Bounds {
             origin: gpui::point(ws.right() - px(ASK_W), ws.top() + top),
             size: gpui::size(px(ASK_W - 12.), ws.size.height - top - px(12.)),
@@ -405,7 +417,7 @@ impl AppView {
             .w(px(ASK_W))
             .flex_none()
             .h_full()
-            .pt(px(self.workspace_top_inset()))
+            .pt(px(self.ask_top()))
             .pr(px(12.))
             .pb(px(12.))
             .child(

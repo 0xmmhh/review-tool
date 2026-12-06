@@ -199,7 +199,13 @@ impl AppView {
                     .pt(px(self.workspace_top_inset()))
                     .flex()
                     .flex_col()
-                    .child(tabs)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(tabs)
+                            .child(crate::transitions::probe(&self.tabs_spot)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -269,7 +275,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .absolute()
-                                        .top(px(self.workspace_top_inset()))
+                                        .top(px(self.ask_top()))
                                         .bottom(px(12.))
                                         .left_0()
                                         .right(px(12.))
