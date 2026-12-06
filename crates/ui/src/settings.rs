@@ -67,11 +67,11 @@ pub struct Settings {
 }
 
 /// The look a new settings file starts with (the maintainer's own, T-200):
-/// Cursor Dark, Ioskeley Mono for the interface, its Nerd Font for code.
+/// Cursor Dark, OpenMono for the interface, OpenMono Nerd for code (T-214).
 pub const PALETTE: &str = "cursor-dark";
-pub const UI_FONT: &str = "Ioskeley Mono";
+pub const UI_FONT: &str = "OpenMono";
 /// The diff font and size when nothing is set.
-pub const CODE_FONT: &str = "IoskeleyMonoTerm Nerd Font";
+pub const CODE_FONT: &str = "OpenMono Nerd";
 pub const CODE_SIZE: u8 = 12;
 /// The interface text size the layout is drawn for, and the sizes offered.
 pub const UI_SIZE: u8 = 14;

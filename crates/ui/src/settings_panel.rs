@@ -99,7 +99,7 @@ pub const ITEMS: [Item; 22] = [
 
 /// Interface fonts offered when installed (`None` = the system font).
 const UI_FONTS: &[&str] = &[
-    "Ioskeley Mono",
+    "OpenMono",
     "JetBrainsMono Nerd Font",
     "GeistMono Nerd Font",
     "MonaspiceNe Nerd Font",
@@ -128,7 +128,7 @@ const UI_FONTS: &[&str] = &[
 
 /// Monospace fonts offered when installed.
 const CODE_FONTS: &[&str] = &[
-    "IoskeleyMonoTerm Nerd Font",
+    "OpenMono Nerd",
     "JetBrainsMono Nerd Font",
     "GeistMono Nerd Font",
     "MonaspiceNe Nerd Font",
@@ -396,7 +396,7 @@ impl Panel {
                 let id = all[next].id;
                 s.palette = Some(id.to_string());
                 // A theme brings its fonts when they are installed here (only
-                // Ioskeley ships with the app, T-200); otherwise the current
+                // OpenMono ships with the app, T-214); otherwise the current
                 // fonts stay. Pick others afterwards.
                 let (code, ui) = shell::theme::fonts_of(id);
                 let code = code.unwrap_or(settings::CODE_FONT);
@@ -920,11 +920,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_starts_with_cursor_dark_and_ioskeley() {
+    fn a_new_file_starts_with_cursor_dark_and_openmono() {
         let s = Settings::defaults();
         assert_eq!(value(&s, Item::Palette), "Cursor Dark");
-        assert_eq!(s.ui_font.as_deref(), Some("Ioskeley Mono"));
-        assert_eq!(s.code_font.as_deref(), Some("IoskeleyMonoTerm Nerd Font"));
+        assert_eq!(s.ui_font.as_deref(), Some("OpenMono"));
+        assert_eq!(s.code_font.as_deref(), Some("OpenMono Nerd"));
         assert_eq!((s.ui_size, s.code_size), (Some(13), Some(12)));
     }
 
