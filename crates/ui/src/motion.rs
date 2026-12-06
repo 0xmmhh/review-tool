@@ -49,10 +49,21 @@ pub fn for_key<R>(f: impl FnOnce() -> R) -> R {
 /// setting (or `REVIEW_REDUCED_MOTION`) if set, else the macOS "Reduce
 /// motion" setting (read once).
 pub fn reduced_motion() -> bool {
-    use std::sync::OnceLock;
     if KEY_INSTANT.with(std::cell::Cell::get) {
         return true;
     }
+    // Settings → Animations off (the default since T-215): everything
+    // changes at once. Tests keep the motion they were written for.
+    if !cfg!(test) && !crate::settings::animations() {
+        return true;
+    }
+    prefers_reduced_motion()
+}
+
+/// The reduce-motion choice alone (the setting, else macOS), whatever the
+/// Animations switch says: the loading spinner follows only this.
+pub fn prefers_reduced_motion() -> bool {
+    use std::sync::OnceLock;
     static SYSTEM: OnceLock<bool> = OnceLock::new();
     if let Some(v) = crate::settings::reduced_motion() {
         return v;

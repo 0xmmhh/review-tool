@@ -30,6 +30,9 @@ pub struct Settings {
     pub title_motion: Option<bool>,
     /// The tab content sliding in on a tab change (default off).
     pub tab_motion: Option<bool>,
+    /// Any motion at all (default off, user 2026-12-06): off, every change
+    /// shows at once; on, the switches above and Motion apply.
+    pub animations: Option<bool>,
     /// Where PR repositories are cloned (`REVIEW_WORKSPACE`).
     pub workspace: Option<PathBuf>,
     /// The interface font; unset = the system font.
@@ -93,6 +96,7 @@ impl Settings {
             key_motion: Some(false),
             title_motion: Some(false),
             tab_motion: Some(false),
+            animations: Some(false),
             workspace: None,
             ui_font: Some(UI_FONT.into()),
             palette: Some(PALETTE.into()),
@@ -272,6 +276,14 @@ pub fn key_motion() -> bool {
     env("REVIEW_KEY_MOTION")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .or(get().key_motion)
+        .unwrap_or(false)
+}
+
+/// Whether anything animates (`REVIEW_ANIMATIONS=1`); off by default.
+pub fn animations() -> bool {
+    env("REVIEW_ANIMATIONS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .or(get().animations)
         .unwrap_or(false)
 }
 

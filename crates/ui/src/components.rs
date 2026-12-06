@@ -60,7 +60,9 @@ static SPINNER_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 pub fn spinner() -> &'static str {
     const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    if crate::motion::reduced_motion() {
+    // A spinner says "busy", it is not decoration: it turns even with
+    // Animations off, unless the reviewer asked for reduced motion.
+    if crate::motion::prefers_reduced_motion() {
         return "…";
     }
     SPINNER_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);

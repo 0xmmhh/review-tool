@@ -1058,6 +1058,7 @@ impl AppView {
             // Closing plays the opening backwards (T-116: `1 - eased`
             // dropped fast first and felt abrupt).
             composer_open: match (self.fx.composer_in, self.fx.composer_out) {
+                (_, Some(_)) if motion::reduced_motion() => 0.,
                 (_, Some(s)) => {
                     let t = (now.saturating_duration_since(s).as_secs_f32()
                         / motion::dur::CONTENT.as_secs_f32())

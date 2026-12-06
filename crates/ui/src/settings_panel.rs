@@ -66,13 +66,14 @@ pub enum Item {
     CodeSize,
     Glass,
     Backdrop,
+    Animations,
     Motion,
     KeyMotion,
     TitleMotion,
     TabMotion,
 }
 
-pub const ITEMS: [Item; 22] = [
+pub const ITEMS: [Item; 23] = [
     Item::Agent,
     Item::Model,
     Item::Strictness,
@@ -91,6 +92,7 @@ pub const ITEMS: [Item; 22] = [
     Item::CodeSize,
     Item::Glass,
     Item::Backdrop,
+    Item::Animations,
     Item::Motion,
     Item::KeyMotion,
     Item::TitleMotion,
@@ -182,6 +184,7 @@ impl Item {
             Item::Glass => "Glass tint",
             Item::Backdrop => "Window style",
             Item::Motion => "Motion",
+            Item::Animations => "Animations",
             Item::KeyMotion => "Animate key presses",
             Item::TitleMotion => "Animate the title",
             Item::TabMotion => "Animate tab changes",
@@ -212,6 +215,9 @@ impl Item {
             Item::CodeSize => "Text size in the diff; rows stay 20 px tall",
             Item::Glass => "How dark the blurred window is",
             Item::Backdrop => "Liquid glass, solid VS Code colours, or a painted gradient",
+            Item::Animations => {
+                "Off: everything changes at once. On: the motion settings below apply"
+            }
             Item::Motion => "Reduced replaces movement with short fades",
             Item::KeyMotion if cfg!(target_os = "macos") => {
                 "Off: j, k, ⌘J and the other keys act instantly; the mouse still animates"
@@ -436,6 +442,10 @@ impl Panel {
                 s.key_motion = Some(!s.key_motion.unwrap_or(false));
                 true
             }
+            Item::Animations => {
+                s.animations = Some(!s.animations.unwrap_or(false));
+                true
+            }
             Item::TitleMotion => {
                 s.title_motion = Some(!s.title_motion.unwrap_or(false));
                 true
@@ -547,6 +557,7 @@ pub fn value(s: &Settings, item: Item) -> String {
             _ => "Solid (VS Code)".into(),
         },
         Item::KeyMotion => on_off(s.key_motion),
+        Item::Animations => on_off(s.animations),
         Item::TitleMotion => on_off(s.title_motion),
         Item::TabMotion => on_off(s.tab_motion),
         Item::Motion => match s.reduced_motion {
