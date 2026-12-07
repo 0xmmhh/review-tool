@@ -253,6 +253,8 @@ pub struct AppView {
     /// Context lines revealed below each hunk (`]`).
     expand_below: HashMap<HunkId, u32>,
     unfolded: HashSet<HunkId>,
+    /// Changes not yet reviewed that `space` folded to their header row.
+    folded: HashSet<HunkId>,
     scroll: ScrollHandle,
     /// Eased scrolling of the diff column (MOTION.md M4).
     smooth: motion::SmoothScroll,
@@ -871,8 +873,10 @@ impl AppView {
         } else {
             QueueStatus::Offline
         };
+        let focus = cx.focus_handle();
+        chrome::set_view_focus(focus.clone());
         let mut me = Self {
-            focus: cx.focus_handle(),
+            focus,
             nav: Navigator::new(0),
             theme: crate::settings::theme(),
             palette: crate::settings::palette_id(),
@@ -896,6 +900,7 @@ impl AppView {
             expand: HashMap::new(),
             expand_below: HashMap::new(),
             unfolded: HashSet::new(),
+            folded: HashSet::new(),
             scroll: ScrollHandle::new(),
             smooth: motion::SmoothScroll::default(),
             follow: false,

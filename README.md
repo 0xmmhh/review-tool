@@ -44,23 +44,23 @@ Everything can be done from the keyboard. Press `?` in the app for the full list
 | `]f` / `[f` | next / previous file |
 | `⌘J` / `⌘K` | next / previous step |
 | `Shift+L` / `u` | mark a change as reviewed / undo |
-| `space` | fold or expand a change |
+| `space` | fold a change to one row, or expand it again |
 | `[` `]` `\` `{` | show 20 lines above / more below / the hidden lines here / the whole function |
 | `m` | comment on the line (`⌘↵` adds it to the review) |
 | `V` then `y` | select lines, copy |
-| `a` | ask the agent about the cursor line (`⌘.` stops its answer) |
+| `⌘I` | open or close Ask, about the cursor line (`⌘.` stops its answer) |
+| `⌥⌘←` / `⌥⌘→` | keys to the diff / to the Ask field, the panel stays open |
 | `]n` / `[n` | next / previous agent note (`x` hides it or shows it again, `e` shows more or less of it, `N` hides all) |
 | `]t` / `[t` | next / previous comment thread |
-| `s` | unified or split |
+| `s` | unified or split (also the Unified / Split switch above the diff) |
 | `tab` | switch between the Code and Conversation folder tabs on GitHub PRs |
-| `d` | expand or collapse AI summary; open Description if there is no summary |
+| `d` | show or hide the sidebar with the AI summary or the description |
 | `v` | open Finish review for a GitHub PR |
 | `gd` | have the agent draft the description of your own PR |
 | `Y` | copy the review as a prompt for an AI agent |
-| `⌘B` | hide or show the sidebar |
 | `⌘,` | settings |
 | `?` | all keys |
-| `q` | back to the queue, or quit |
+| `q` | one level back: Conversation or Finish review → code → description → queue; quit from the queue |
 
 In the queue: `j` / `k` move, `↵` opens, `p` starts with the first PR waiting for you, `/` filters, `r` refreshes, `o` opens the PR on GitHub.
 

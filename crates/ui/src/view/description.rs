@@ -246,10 +246,10 @@ impl AppView {
 
     /// PR description (v1-02): one tall glass sheet in the middle, with the
     /// floating "planned N steps / Start the review" bar at the bottom.
-    pub(super) fn render_description(&self) -> gpui::Div {
+    pub(super) fn render_description(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         if let Some(Target::Pr(pr)) = &self.open {
-            return self.render_pr_description(pr);
+            return self.render_pr_description(pr, cx);
         }
         let s = &self.s;
         div()
@@ -326,7 +326,13 @@ impl AppView {
                                     "start-review",
                                     ButtonKind::Primary,
                                     Some(Icon::ArrowRight),
-                                    "Start the review",
+                                    // `q` from the code lands here: ↵ goes back
+                                    // to the same step.
+                                    if self.can_resume() {
+                                        "Back to the review"
+                                    } else {
+                                        "Start the review"
+                                    },
                                     Some("↵"),
                                 )
                                 .h(px(40.))
@@ -334,8 +340,16 @@ impl AppView {
                                 .rounded(px(crate::settings::pill()))
                                 .text_size(crate::components::fs(16.))
                                 .shadow_lg()
-                                // A click does what ↵ does (T-216).
-                                .on_click(|_, w, cx| w.dispatch_action(Box::new(ConfirmAct), cx)),
+                                // A click does what ↵ does, straight to the
+                                // view: an action sent through the window
+                                // goes to the focused element first and could
+                                // miss it (user, 2026-12-07: "Start the review"
+                                // still did nothing).
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.dispatch(KeyAction::Confirm, cx);
+                                    },
+                                )),
                             ),
                     ),
             )
@@ -446,7 +460,7 @@ impl AppView {
                         .text_color(rgb(t.colors.brand))
                         .child(format!("Draft the description with {agent}"))
                         .child(self.keycap(&self.kl(KeyAction::DraftDescription)))
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(DraftDesc), cx))
+                        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(DraftDesc), cx))
                 })
                 .when(drafting, |d| {
                     d.text_color(rgb(t.colors.muted))
@@ -533,11 +547,11 @@ impl AppView {
             .bg(rgba(t.colors.glass_subtle))
             .child(
                 tab("desc-write", "Write", draft.write)
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(DescWrite), cx)),
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(DescWrite), cx)),
             )
             .child(
                 tab("desc-preview", "Preview", !draft.write)
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(DescPreview), cx)),
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(DescPreview), cx)),
             )
             .child(
                 div()
@@ -618,7 +632,9 @@ impl AppView {
                                     "Discard",
                                     (!draft.write).then_some("esc"),
                                 )
-                                .on_click(|_, w, cx| w.dispatch_action(Box::new(DiscardDesc), cx)),
+                                .on_click(|_, w, cx| {
+                                    crate::chrome::send(w, Box::new(DiscardDesc), cx)
+                                }),
                             )
                             .child(
                                 components::button(
@@ -629,14 +645,16 @@ impl AppView {
                                     "Save to GitHub",
                                     Some("⌘↵"),
                                 )
-                                .on_click(|_, w, cx| w.dispatch_action(Box::new(SaveDesc), cx)),
+                                .on_click(|_, w, cx| {
+                                    crate::chrome::send(w, Box::new(SaveDesc), cx)
+                                }),
                             ),
                     )
                 }),
         )
     }
 
-    pub(super) fn render_pr_description(&self, pr: &PrRef) -> gpui::Div {
+    pub(super) fn render_pr_description(&self, pr: &PrRef, cx: &mut Context<Self>) -> gpui::Div {
         let t = &self.theme;
         let item = self.queue.item(pr);
         let detail = self.detail.as_ref().filter(|d| &d.pr == pr);
@@ -870,7 +888,11 @@ impl AppView {
                                 .text_size(crate::components::fs(15.))
                                 .text_color(rgb(color))
                         };
+                        let confirm = std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                            this.dispatch(KeyAction::Confirm, cx);
+                        }));
                         let main = |id: &'static str, label: &str| {
+                            let confirm = confirm.clone();
                             components::button(
                                 t,
                                 id,
@@ -884,8 +906,9 @@ impl AppView {
                             .rounded(px(crate::settings::pill()))
                             .text_size(crate::components::fs(16.))
                             .shadow_lg()
-                            // A click does what ↵ does (T-216: it did nothing).
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ConfirmAct), cx))
+                            // A click does what ↵ does, straight to the view
+                            // (see `render_description`).
+                            .on_click(move |e, w, cx| confirm(e, w, cx))
                         };
                         // Wraps instead of overlapping when the window is narrow,
                         // and never gets wider than the window (T-217).
@@ -942,7 +965,11 @@ impl AppView {
                                                     .flex_none()
                                                     .h(px(30.))
                                                     .on_click(|_, w, cx| {
-                                                        w.dispatch_action(Box::new(RetryAct), cx)
+                                                        crate::chrome::send(
+                                                            w,
+                                                            Box::new(RetryAct),
+                                                            cx,
+                                                        )
                                                     }),
                                                 ),
                                         )

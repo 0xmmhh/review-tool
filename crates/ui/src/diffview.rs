@@ -86,6 +86,15 @@ pub struct NoteKeys {
     pub expand: String,
 }
 
+/// The keys a change's header shows on its buttons, as they are bound now
+/// (the header used to print `l` while the key was `⇧L`).
+pub struct RowKeys {
+    pub approve: String,
+    pub undo: String,
+    pub comment: String,
+    pub fold: String,
+}
+
 /// What a note card shows: text lines, whether it can grow, whether the
 /// buttons have room for key hints.
 #[derive(Debug, Clone, Copy)]
@@ -179,6 +188,7 @@ pub struct Ctx<'a> {
     /// in full (else folded to two lines of styled text).
     pub note_body: Option<NoteBody<'a>>,
     pub note_keys: NoteKeys,
+    pub row_keys: RowKeys,
 }
 
 /// The colour of a file status badge.
@@ -687,7 +697,9 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                                 "Cancel",
                                 Some("esc"),
                             )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(CancelComment), cx)),
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(CancelComment), cx)
+                            }),
                         )
                         // T-118: post this one comment at once (pull requests only).
                         .when(cx.s.pr.is_some(), |d| {
@@ -698,7 +710,9 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                                     "Comment now",
                                     Some("⌥⌘↵"),
                                 )
-                                .on_click(|_, w, cx| w.dispatch_action(Box::new(CommentNow), cx)),
+                                .on_click(|_, w, cx| {
+                                    crate::chrome::send(w, Box::new(CommentNow), cx)
+                                }),
                             )
                         })
                         .child(
@@ -708,7 +722,7 @@ fn composer_row(t: &Theme, cx: &Ctx) -> gpui::Div {
                                 "Add to review",
                                 Some("⌘↵"),
                             )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(AddToReview), cx)),
+                            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(AddToReview), cx)),
                         ),
                 ),
         )
@@ -1060,7 +1074,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .child(components::keycap(t, "space"))
+                                .child(components::keycap(t, cx.row_keys.fold.clone()))
                                 .child("expand"),
                         )
                     }),
@@ -1078,7 +1092,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 t,
                 Icon::Undo2,
                 t.colors.muted,
-                "u",
+                &cx.row_keys.undo,
                 focused,
                 false,
                 (
@@ -1090,12 +1104,44 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
             ))
         })
         .when(!approved, |d| {
-            d.when(!collapsed, |d| {
+            // A change folded with `space` (no category label to carry the
+            // hint): the key that opens it again.
+            d.when(collapsed && category.is_none() && focused > 0.5, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(rgb(t.colors.muted))
+                        .child(components::keycap(t, cx.row_keys.fold.clone()))
+                        .child("expand"),
+                )
+            })
+            // Fold this change (the one under the cursor in a card of
+            // several) to its header row (`space`, user 2026-12-07).
+            .when(!collapsed, |d| {
+                d.child(action(
+                    t,
+                    Icon::ChevronsUpDown,
+                    t.colors.muted,
+                    &cx.row_keys.fold,
+                    focused,
+                    false,
+                    (
+                        "hdr-fold",
+                        target,
+                        Some(RowAction::Toggle(target)),
+                        cx.on_row.clone(),
+                    ),
+                ))
+            })
+            .when(!collapsed, |d| {
                 d.child(action(
                     t,
                     Icon::MessageSquare,
                     t.colors.muted,
-                    "m",
+                    &cx.row_keys.comment,
                     focused,
                     false,
                     (
@@ -1110,7 +1156,7 @@ pub fn header(t: &Theme, card: &CardModel, cx: &Ctx) -> gpui::Div {
                 t,
                 Icon::Check,
                 t.colors.success,
-                "l",
+                &cx.row_keys.approve,
                 focused,
                 true,
                 (

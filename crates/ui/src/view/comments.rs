@@ -824,7 +824,7 @@ impl AppView {
                                             )
                                             .on_click(
                                                 |_, w, cx| {
-                                                    w.dispatch_action(Box::new(SendReply), cx)
+                                                    crate::chrome::send(w, Box::new(SendReply), cx)
                                                 },
                                             ),
                                         )

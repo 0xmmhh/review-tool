@@ -141,8 +141,9 @@ impl Navigator {
         }
     }
 
-    /// `q` on workspace / `esc` on a non-Changes tab returns to Changes;
-    /// `q` elsewhere returns to the queue.
+    /// `q` / `esc` go back one level (user, 2026-12-07): another tab →
+    /// the code, the code → the PR's description (the review keeps its
+    /// step, ↵ resumes it), the description → the queue.
     pub fn back(&mut self) {
         match self.screen {
             Screen::Workspace { pr, tab } if tab != Tab::Changes => {
@@ -151,9 +152,8 @@ impl Navigator {
                     tab: Tab::Changes,
                 };
             }
-            Screen::Workspace { .. } | Screen::Description { .. } => {
-                self.screen = Screen::Queue;
-            }
+            Screen::Workspace { pr, .. } => self.screen = Screen::Description { pr },
+            Screen::Description { .. } => self.screen = Screen::Queue,
             Screen::Queue => {}
         }
     }
@@ -338,6 +338,14 @@ mod tests {
         assert_eq!(n.screen.tab(), Some(Tab::Verdict));
         n.back();
         assert_eq!(n.screen.tab(), Some(Tab::Changes));
+        // One level at a time: the code → the description, keeping the step.
+        n.back();
+        assert_eq!(n.screen, Screen::Description { pr: 1013 });
+        assert_eq!(n.step, 1);
+        n.resume_review();
+        assert_eq!(n.screen.tab(), Some(Tab::Changes));
+        assert_eq!(n.step, 1);
+        n.back();
         n.back();
         assert_eq!(n.screen, Screen::Queue);
     }

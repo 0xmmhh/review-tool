@@ -220,6 +220,18 @@ impl QueueModel {
             .and_then(|r| self.row_target(r))
     }
 
+    /// A click on `row`: it becomes the selected one. False when it cannot
+    /// be selected (a heading, "Show N older").
+    pub fn select(&mut self, row: &Row) -> bool {
+        match self.selectable().iter().position(|r| r == row) {
+            Some(pos) => {
+                self.selected = pos;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// `p`: the first PR waiting for your review.
     pub fn select_first_waiting(&mut self) -> Option<Target> {
         let pos = self.selectable().iter().position(
@@ -424,6 +436,26 @@ mod tests {
             item(1, QueueSection::Yours),
             item(2, QueueSection::Yours),
         ]);
+        assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 2))));
+    }
+
+    #[test]
+    fn a_click_selects_its_row_but_not_a_heading() {
+        let mut q = QueueModel::new(true, QueueStatus::Fresh);
+        q.set_items(vec![
+            item(1, QueueSection::Yours),
+            item(2, QueueSection::Yours),
+        ]);
+        let rows = q.rows();
+        let second = rows
+            .iter()
+            .find(|r| matches!(r, Row::Item(i) if q.items[*i].pr.number == 2))
+            .cloned()
+            .unwrap();
+        assert!(q.select(&second));
+        assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 2))));
+        let heading = rows.iter().find(|r| !r.selectable()).cloned().unwrap();
+        assert!(!q.select(&heading));
         assert_eq!(q.target(), Some(Target::Pr(PrRef::new("octo", "repo", 2))));
     }
 

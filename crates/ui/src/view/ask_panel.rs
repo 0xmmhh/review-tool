@@ -397,7 +397,7 @@ impl AppView {
                                         .text_color(rgb(t.colors.muted))
                                         .hover(|d| d.text_color(rgb(t.colors.ink)))
                                         .on_click(|_, w, cx| {
-                                            w.dispatch_action(Box::new(RetryAct), cx)
+                                            crate::chrome::send(w, Box::new(RetryAct), cx)
                                         })
                                         .child(if self.agent_available() {
                                             "Try again"
@@ -515,7 +515,7 @@ impl AppView {
                                             "Stop",
                                             Some(&self.kl(KeyAction::StopAsk)),
                                         )
-                                        .on_click(|_, w, cx| w.dispatch_action(Box::new(StopAsk), cx))
+                                        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(StopAsk), cx))
                                     } else {
                                         components::button(
                                             t,
@@ -525,7 +525,7 @@ impl AppView {
                                             "Ask",
                                             Some("↵"),
                                         )
-                                        .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitAsk), cx))
+                                        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitAsk), cx))
                                     }),
                             ),
                     ),

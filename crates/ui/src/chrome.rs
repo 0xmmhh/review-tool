@@ -15,7 +15,31 @@ gpui::actions!(chrome, [BackToQueue]);
 
 /// Dispatch the action `AppView` handles for "back to the queue".
 pub fn back_to_queue(_: &gpui::ClickEvent, window: &mut Window, cx: &mut App) {
-    window.dispatch_action(Box::new(BackToQueue), cx);
+    send(window, Box::new(BackToQueue), cx);
+}
+
+thread_local! {
+    /// The focus handle of `AppView`'s root, whose element handles the
+    /// buttons' actions.
+    static VIEW_FOCUS: std::cell::RefCell<Option<gpui::FocusHandle>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Remember the view's focus handle for [`send`].
+pub fn set_view_focus(handle: gpui::FocusHandle) {
+    VIEW_FOCUS.with(|f| *f.borrow_mut() = Some(handle));
+}
+
+/// Send a button's action to the view. `window.dispatch_action` starts at the
+/// focused element and, when that element is gone from the screen (a text
+/// field of the screen you just left), falls back to the window's root,
+/// past the view: the click did nothing (user, 2026-12-07: picking a PR,
+/// "Start the review"). Starting at the view's own element always reaches it.
+pub fn send(window: &mut Window, action: Box<dyn gpui::Action>, cx: &mut App) {
+    match VIEW_FOCUS.with(|f| f.borrow().clone()) {
+        Some(handle) => handle.dispatch_action(action.as_ref(), window, cx),
+        None => window.dispatch_action(action, cx),
+    }
 }
 
 /// Height of the strip under the traffic lights that drags the window.
