@@ -983,18 +983,21 @@ impl AppView {
                                     self.nav.total_steps
                                 )))
                                 .child(main("resume-review", "Back to the review")),
+                            // The whole error, not its first line cut to
+                            // the pill (user, 2026-12-07).
                             Prepare::Failed(p, err) if p == pr => bar.child(
-                                caption(t.colors.deletion).child(
-                                    div()
-                                        .max_w(px(640.))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(format!(
-                                            "Checkout failed: {}",
-                                            err.lines().next().unwrap_or("")
-                                        )),
-                                ),
+                                components::glass_bar(t)
+                                    .max_w(px(720.))
+                                    .py(px(10.))
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_color(rgb(t.colors.deletion))
+                                            .child("Could not check out the pull request"),
+                                    )
+                                    .child(self.error_details("checkout-error", err)),
                             ),
                             _ => bar.child(
                                 caption(t.colors.muted).child(

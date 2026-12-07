@@ -19,6 +19,49 @@ impl AppView {
         components::hint(&self.theme, cap, label)
     }
 
+    /// The whole text of an error, wrapped and scrolling past a few lines,
+    /// with "Copy error" (user, 2026-12-07: a long `gh` error was cut off
+    /// by the fixed size of the box it was in).
+    pub(super) fn error_details(&self, id: &str, text: &str) -> gpui::Div {
+        let t = &self.theme;
+        let copy = text.to_string();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .min_w_0()
+            .child(
+                div()
+                    .id(gpui::ElementId::Name(format!("{id}-text").into()))
+                    .max_h(px(150.))
+                    .overflow_y_scroll()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(crate::settings::rr(8.)))
+                    .bg(rgba(t.colors.glass_subtle))
+                    .font_family(crate::diffview::mono())
+                    .text_size(crate::components::fs(12.))
+                    .text_color(rgb(t.colors.muted))
+                    .child(text.trim().to_string()),
+            )
+            .child(
+                div().flex().child(
+                    components::button(
+                        t,
+                        gpui::ElementId::Name(format!("{id}-copy").into()),
+                        components::ButtonKind::Ghost,
+                        None,
+                        "Copy error",
+                        None,
+                    )
+                    .h(px(26.))
+                    .on_click(move |_, w, cx| {
+                        crate::chrome::send(w, Box::new(CopyText(copy.clone())), cx)
+                    }),
+                ),
+            )
+    }
+
     /// Like [`Self::key_btn`] for code that has no `cx`: the click sends an
     /// action the view handles.
     pub(super) fn act_btn(
