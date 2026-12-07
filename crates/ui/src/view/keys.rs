@@ -269,6 +269,14 @@ impl AppView {
                 } else if action == KeyAction::Cancel {
                     self.composing = None;
                     self.focus_field = Some(None);
+                } else if action == KeyAction::AskAgent && self.ask_open {
+                    // ⌘I in a field: closes Ask like it opened it.
+                    self.composing = None;
+                    self.focus_field = Some(None);
+                    self.ask_open = false;
+                    self.fx.ask_dock = Some((false, Instant::now()));
+                } else if action == KeyAction::AskAgent {
+                    self.open_ask(cx);
                 }
             }
             Screen::Workspace {
@@ -284,7 +292,13 @@ impl AppView {
             } if self.note_key(action, cx) => {}
             Screen::Workspace { .. } => {
                 let (before, step) = (self.hunk_cur, self.nav.step);
-                if action == KeyAction::AskAgent {
+                // `⌘I` opens and closes the Ask panel, like `d` the sidebar.
+                if action == KeyAction::AskAgent && self.ask_open {
+                    self.ask_open = false;
+                    self.composing = None;
+                    self.focus_field = Some(None);
+                    self.fx.ask_dock = Some((false, Instant::now()));
+                } else if action == KeyAction::AskAgent {
                     self.open_ask(cx);
                 } else if matches!(action, KeyAction::Comment | KeyAction::VisualLine)
                     && self.cursor_reveal().is_some()
