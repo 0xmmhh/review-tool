@@ -13,8 +13,6 @@ pub const GAP_H: f32 = 26.;
 pub const LINE_H: f32 = 20.;
 /// The inline comment composer under a line (C.5, v1-05).
 pub const COMPOSER_H: f32 = 150.;
-/// A held review comment under its line.
-pub const DRAFT_H: f32 = 90.;
 /// An agent note card under its line (C.4, v1-06).
 pub const NOTE_H: f32 = 140.;
 /// Width of a character of a note's 15 px text, px, ×100. Measured from the
@@ -193,13 +191,38 @@ pub enum Row {
         /// Too narrow for the buttons' key hints.
         narrow: bool,
     },
-    /// A comment held for the review (store draft `id`), under its line.
-    Draft {
+    /// A comment under its line: yours held for the review, or one posted
+    /// on GitHub (yours, a reviewer's, a bot's), drawn like a note.
+    Comment {
         hunk: usize,
         body: usize,
-        id: i64,
-        text: String,
+        card: CommentCard,
+        /// Text lines shown: 2 folded, more when expanded.
+        lines: u8,
+        /// The text needs more than two lines, so it can be expanded.
+        long: bool,
+        /// Too narrow for the buttons' key hints.
+        narrow: bool,
     },
+}
+
+/// What a comment card shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommentCard {
+    /// Stable id for hiding / expanding: `draft<id>` or `gh<id>`.
+    pub key: String,
+    pub author: String,
+    /// Written by a bot account.
+    pub bot: bool,
+    /// Written by you.
+    pub mine: bool,
+    /// Held for the review (sent with your verdict), not on GitHub yet.
+    pub pending: bool,
+    /// "3h ago", or empty.
+    pub when: String,
+    /// The comment, then its replies, as markdown.
+    pub text: String,
+    pub replies: usize,
 }
 
 /// A revealed context line above or below its hunk, ranked from the outer
@@ -241,8 +264,7 @@ impl Row {
             Row::Line { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { .. } => COMPOSER_H,
-            Row::Draft { .. } => DRAFT_H,
-            Row::Note { lines, .. } => note_height(*lines),
+            Row::Note { lines, .. } | Row::Comment { lines, .. } => note_height(*lines),
         }
     }
 }
@@ -393,7 +415,7 @@ pub fn insert_under(cards: &mut [CardModel], hunk: usize, body: usize, row: Row)
         at += 1;
         while matches!(
             card.rows.get(at),
-            Some(Row::Draft { .. } | Row::Composer { .. } | Row::Note { .. })
+            Some(Row::Comment { .. } | Row::Composer { .. } | Row::Note { .. })
         ) {
             at += 1;
         }
@@ -838,7 +860,7 @@ mod tests {
                     format!("{}|{}", no(left, true), no(right, false))
                 }
                 Row::Composer { .. } => "composer".into(),
-                Row::Draft { id, .. } => format!("draft{id}"),
+                Row::Comment { card, .. } => card.key.clone(),
                 Row::Note { idx, .. } => format!("note{idx}"),
             })
             .collect()
@@ -1049,11 +1071,22 @@ mod tests {
         let f = file(100);
         let a = hunk("a", "x.rs", 10..13, 3);
         let mut cards = build(&[section(0, &a, &f)]);
-        let draft = |id| Row::Draft {
+        let draft = |id| Row::Comment {
             hunk: 0,
             body: 1,
-            id,
-            text: "nit".into(),
+            card: CommentCard {
+                key: format!("draft{id}"),
+                author: "me".into(),
+                bot: false,
+                mine: true,
+                pending: true,
+                when: String::new(),
+                text: "nit".into(),
+                replies: 0,
+            },
+            lines: 2,
+            long: false,
+            narrow: false,
         };
         insert_under(&mut cards, 0, 1, draft(1));
         insert_under(&mut cards, 0, 1, Row::Composer { hunk: 0, body: 1 });
@@ -1062,7 +1095,7 @@ mod tests {
         // The cursor below them moves down by their heights.
         assert_eq!(
             cursor_offset(&cards, 0, 2),
-            Some((0, HEADER_H + 2. * LINE_H + DRAFT_H + COMPOSER_H))
+            Some((0, HEADER_H + 2. * LINE_H + note_height(2) + COMPOSER_H))
         );
     }
 
@@ -1140,11 +1173,22 @@ mod tests {
             body: Some(k),
             reveal: None,
         })
-        .chain([Row::Draft {
+        .chain([Row::Comment {
             hunk: 0,
             body: 5,
-            id: 1,
-            text: String::new(),
+            card: CommentCard {
+                key: "draft1".into(),
+                author: "me".into(),
+                bot: false,
+                mine: true,
+                pending: true,
+                when: String::new(),
+                text: String::new(),
+                replies: 0,
+            },
+            lines: 2,
+            long: false,
+            narrow: false,
         }])
         .collect();
         let mut cards = vec![CardModel {

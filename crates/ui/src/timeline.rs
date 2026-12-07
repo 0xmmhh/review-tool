@@ -152,8 +152,11 @@ pub fn mock(n: usize) -> Vec<Entry> {
                 1 | 2 | 5 => EntryKind::Inline {
                     path: paths[i / 5 % paths.len()].into(),
                     line: Some(10 + (i / 9 % 4) as u32 * 7),
+                    // No ids: the mock's comments on one line make one
+                    // thread (matched by path and line).
                     id: None,
                     reply_to: None,
+                    side: Some("RIGHT".into()),
                     diff_hunk: Some(
                         "@@ -8,4 +8,5 @@ impl Cache\n     fn evict(&mut self) {\n-        self.map.clear();\n+        self.map.retain(|_, v| v.fresh());\n+        self.len = self.map.len();\n     }"
                             .into(),
@@ -166,6 +169,9 @@ pub fn mock(n: usize) -> Vec<Entry> {
                 (_, b) => b,
             };
             Entry {
+                id: Some(9000 + i as u64),
+                // `hubot` plays a bot, so bot threads show up in the mock.
+                bot: PEOPLE[i % PEOPLE.len()] == "hubot",
                 author: PEOPLE[i % PEOPLE.len()].into(),
                 body: body.into(),
                 created_at: format!(
@@ -186,6 +192,8 @@ mod tests {
 
     fn e(kind: EntryKind, body: &str) -> Entry {
         Entry {
+            id: None,
+            bot: false,
             author: "a".into(),
             body: body.into(),
             created_at: String::new(),
@@ -201,6 +209,7 @@ mod tests {
                 id: None,
                 reply_to: None,
                 diff_hunk: None,
+                side: None,
             },
             body,
         )
@@ -214,6 +223,7 @@ mod tests {
                 id: Some(id),
                 reply_to,
                 diff_hunk: None,
+                side: None,
             },
             "x",
         )

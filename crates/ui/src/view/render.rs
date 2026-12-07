@@ -191,6 +191,17 @@ impl AppView {
                 this.cancel_composer();
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, a: &AskDeleteComment, _, cx| {
+                this.confirm_delete = Some(a.0);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &CancelDeleteComment, _, cx| {
+                this.confirm_delete = None;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, a: &DeleteComment, _, cx| {
+                this.delete_comment(a.0, a.1, cx);
+            }))
             .on_action(cx.listener(|this, action: &OpenAiNote, _, cx| {
                 this.open_ai_note(action.0, cx);
             }))

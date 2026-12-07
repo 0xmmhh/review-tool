@@ -315,6 +315,99 @@ impl AppView {
         }
     }
 
+    /// Delete your comment `id` on GitHub (asked first in the app), then
+    /// drop it here and read the conversation again.
+    pub(super) fn delete_comment(&mut self, id: u64, inline: bool, cx: &mut Context<Self>) {
+        self.confirm_delete = None;
+        let Some(pr) = self.s.pr.as_ref().map(|d| d.pr.clone()) else {
+            return;
+        };
+        let job = cx
+            .background_executor()
+            .spawn(async move { GithubRest::new(SystemRunner).delete_comment(&pr, id, inline) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(()) => {
+                        if let Some((_, entries)) = view.conversation.as_mut() {
+                            entries.retain(|e| e.id != Some(id));
+                        }
+                        view.frame_cards.borrow_mut().clear();
+                        view.show_toast("Comment deleted".into(), cx);
+                    }
+                    Err(e) => view.show_toast(format!("Could not delete: {e}"), cx),
+                }
+                view.load_conversation(cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Delete" on your own comment, or, once pressed, the question with
+    /// "Delete" and "Cancel" (no system dialog).
+    fn delete_control(&self, e: &git::Entry) -> Option<gpui::Div> {
+        let t = &self.theme;
+        let id = e.id?;
+        if self.viewer.as_deref() != Some(e.author.as_str()) || self.s.pr.is_none() {
+            return None;
+        }
+        let inline = matches!(e.kind, git::EntryKind::Inline { .. });
+        let small =
+            |b: gpui::Stateful<gpui::Div>| b.h(px(24.)).text_size(crate::components::fs(13.));
+        Some(if self.confirm_delete == Some(id) {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(crate::components::fs(13.))
+                        .text_color(rgb(t.colors.deletion))
+                        .child("Delete on GitHub?"),
+                )
+                .child(
+                    small(components::button(
+                        t,
+                        gpui::ElementId::Name(format!("del-yes-{id}").into()),
+                        ButtonKind::Danger,
+                        None,
+                        "Delete",
+                        None,
+                    ))
+                    .on_click(move |_, w, cx| {
+                        crate::chrome::send(w, Box::new(DeleteComment(id, inline)), cx)
+                    }),
+                )
+                .child(
+                    small(components::button(
+                        t,
+                        gpui::ElementId::Name(format!("del-no-{id}").into()),
+                        ButtonKind::Ghost,
+                        None,
+                        "Cancel",
+                        None,
+                    ))
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CancelDeleteComment), cx)),
+                )
+        } else {
+            div().child(
+                small(components::button(
+                    t,
+                    gpui::ElementId::Name(format!("del-{id}").into()),
+                    ButtonKind::Ghost,
+                    None,
+                    "Delete",
+                    None,
+                ))
+                .on_click(move |_, w, cx| {
+                    crate::chrome::send(w, Box::new(AskDeleteComment(id)), cx)
+                }),
+            )
+        })
+    }
+
     /// The Conversation tab (T-062): the PR's comments and reviews, oldest
     /// first, and a reply composer at the bottom.
     /// One timeline item of the Comments tab (T-115): a comment bubble, a
@@ -411,7 +504,8 @@ impl AppView {
                             .child(name(&e.author))
                             .child(div().text_color(rgb(t.colors.muted)).child("commented"))
                             .child(div().flex_1())
-                            .child(when(e)),
+                            .child(when(e))
+                            .children(self.delete_control(e)),
                     )
                     .child(div().px(px(14.)).py(px(10.)).child(body(e))),
             ),
@@ -541,7 +635,9 @@ impl AppView {
                                         .text_size(crate::components::fs(14.))
                                         .child(self.user_avatar(&e.author, 20.))
                                         .child(name(&e.author))
-                                        .child(when(e)),
+                                        .child(when(e))
+                                        .child(div().flex_1())
+                                        .children(self.delete_control(e)),
                                 )
                                 .child(body(e))
                         })),

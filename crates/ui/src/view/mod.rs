@@ -282,6 +282,11 @@ pub struct AppView {
     notes_hidden: bool,
     /// Notes shown whole ("Show more"), by index into `Session::notes`.
     expanded_notes: HashSet<usize>,
+    /// Comment cards in the diff hidden with "Hide" / shown whole, by key.
+    hidden_comments: HashSet<String>,
+    expanded_comments: HashSet<String>,
+    /// The comment whose "Delete" was pressed once: it asks before sending.
+    confirm_delete: Option<u64>,
     /// Frames left to keep a jumped-to note in the middle of the diff.
     center_note: u8,
     /// The workspace and the Ask pill, for the M8 morph (T-104).
@@ -395,6 +400,7 @@ pub struct AppView {
     desc_scroll: ScrollHandle,
     /// Clicks on note cards ("Hide", "Show more"), set at start.
     note_handler: Option<diffview::NoteHandler>,
+    comment_handler: Option<diffview::CommentHandler>,
     row_handler: Option<diffview::RowHandler>,
     /// The session being planned by the agent (its key) and since when;
     /// the last planning error (T-071).
@@ -645,6 +651,18 @@ gpui::actions!(
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(no_json)]
 struct OpenAiNote(usize);
+
+/// Delete your comment on GitHub: first "Delete" asks, the second sends
+/// (id, inline). Cancel drops the question.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct AskDeleteComment(u64);
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct DeleteComment(u64, bool);
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct CancelDeleteComment;
 
 /// Opacity of an approved, folded row that is not selected (T-130).
 const APPROVED_DIM: f32 = 0.6;
@@ -918,6 +936,9 @@ impl AppView {
             last_overlay: false,
             notes_hidden: false,
             expanded_notes: HashSet::new(),
+            hidden_comments: HashSet::new(),
+            expanded_comments: HashSet::new(),
+            confirm_delete: None,
             center_note: 0,
             pill_spot: Default::default(),
             queue: QueueModel::new(opts.has_local, status),
@@ -970,6 +991,7 @@ impl AppView {
             planning: None,
             plan_error: None,
             note_handler: None,
+            comment_handler: None,
             row_handler: None,
             ask_open: false,
             ask_msgs: Vec::new(),
@@ -1097,6 +1119,12 @@ impl AppView {
             let view = view.clone();
             move |idx, act, app: &mut gpui::App| {
                 let _ = view.update(app, |v, cx| v.note_action(idx, act, cx));
+            }
+        }));
+        me.comment_handler = Some(std::rc::Rc::new({
+            let view = view.clone();
+            move |key: &str, act, app: &mut gpui::App| {
+                let _ = view.update(app, |v, cx| v.comment_action(key, act, cx));
             }
         }));
         me.row_handler = Some(std::rc::Rc::new(move |a, app: &mut gpui::App| {
@@ -1359,6 +1387,8 @@ mod tests {
 
     fn entry(author: &str, at: &str, kind: git::EntryKind) -> git::Entry {
         git::Entry {
+            id: None,
+            bot: false,
             author: author.to_string(),
             body: String::new(),
             created_at: at.to_string(),
