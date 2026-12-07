@@ -274,6 +274,8 @@ pub fn conversation() -> Vec<Entry> {
         "a1b2c3d4".repeat(12)
     );
     let mk = |author: &str, body: &str, kind: EntryKind, i: u32| Entry {
+        id: None,
+        bot: false,
         author: author.into(),
         body: body.into(),
         created_at: format!("2026-11-{:02}T10:{:02}:00Z", 20 + i / 20, i % 60),
@@ -284,6 +286,7 @@ pub fn conversation() -> Vec<Entry> {
         line,
         id: None,
         reply_to: None,
+        side: None,
         diff_hunk: Some(
             "@@ -10,4 +10,5 @@ fn evict()\n let a = 1;\n-let b = 2;\n+let b = 3;\n+let c = a + b;"
                 .into(),

@@ -48,7 +48,10 @@ gpui::actions!(composer, [AddToReview, CommentNow, CancelComment]);
 /// Width of one line-number gutter.
 const GUTTER_W: f32 = 36.;
 /// The slot left of the line numbers that holds the cursor arrow.
-const CURSOR_W: f32 = 12.;
+/// The slot before the line numbers: the cursor's arrow, or the mark of a
+/// hidden note or comment (wider since 2026-12-07: the mark was too small
+/// to notice).
+const CURSOR_W: f32 = 22.;
 
 /// Characters that fit a unified row in a diff column `width` px wide
 /// (T-124). Monospace advance is ~0.6 em.
@@ -116,6 +119,12 @@ pub enum NoteAct {
 
 /// A note card's button handler: (note index, what to do).
 pub type NoteHandler = std::rc::Rc<dyn Fn(usize, NoteAct, &mut gpui::App)>;
+
+/// A GitHub user's picture at a size, as the view draws it.
+pub type AvatarFn<'a> = dyn Fn(&str, f32) -> gpui::Div + 'a;
+
+/// A comment card's button handler: (the card's key, what to do).
+pub type CommentHandler = std::rc::Rc<dyn Fn(&str, NoteAct, &mut gpui::App)>;
 
 /// What a click on a row of the diff asks for (T-156): the same as the key
 /// shown on it. The numbers are step-local hunk indices.
@@ -189,6 +198,12 @@ pub struct Ctx<'a> {
     pub note_body: Option<NoteBody<'a>>,
     pub note_keys: NoteKeys,
     pub row_keys: RowKeys,
+    /// A comment card's buttons and the hidden-comment marks.
+    pub on_comment: Option<CommentHandler>,
+    /// Hidden comments by their line, like `hidden_notes`: → the card's key.
+    pub hidden_comments: HashMap<(usize, usize), String>,
+    /// A GitHub user's picture (or their letter until it is downloaded).
+    pub avatar: Option<&'a AvatarFn<'a>>,
 }
 
 /// The colour of a file status badge.
@@ -546,8 +561,27 @@ fn line_cell(
                 .flex()
                 .items_center()
                 .justify_center();
-            match hidden {
-                Some(idx) => {
+            let hidden_comment = body
+                .and_then(|k| cx.hidden_comments.get(&(st.k, k)).cloned())
+                .filter(|_| !(gutter == Gutter::Old && line.kind == LineKind::Context));
+            // A tinted chip, not a bare 11 px icon: it has to be seen.
+            let mark = |icon: Icon| {
+                let c = if at_cursor {
+                    t.colors.brand
+                } else {
+                    t.colors.note_fg
+                };
+                div()
+                    .size(px(18.))
+                    .rounded(px(crate::settings::rr(5.)))
+                    .bg(rgba(components::with_alpha(c, 0x33)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(components::icon(icon, 13., c))
+            };
+            match (hidden, hidden_comment) {
+                (Some(idx), _) => {
                     let on = cx.on_note.clone();
                     slot.id(("note-show", idx))
                         .cursor_pointer()
@@ -556,15 +590,7 @@ fn line_cell(
                             "Show the hidden note",
                             Some(&cx.note_keys.hide),
                         ))
-                        .child(components::icon(
-                            Icon::MessageSquare,
-                            11.,
-                            if at_cursor {
-                                t.colors.brand
-                            } else {
-                                t.colors.note_fg
-                            },
-                        ))
+                        .child(mark(Icon::Sparkles))
                         .on_click(move |_, _, app| {
                             if let Some(on) = &on {
                                 on(idx, NoteAct::Show, app);
@@ -572,7 +598,24 @@ fn line_cell(
                         })
                         .into_any_element()
                 }
-                None => slot
+                (None, Some(key)) => {
+                    let on = cx.on_comment.clone();
+                    slot.id(gpui::ElementId::Name(format!("comment-show-{key}").into()))
+                        .cursor_pointer()
+                        .tooltip(components::tooltip(
+                            t,
+                            "Show the hidden comment",
+                            Some(&cx.note_keys.hide),
+                        ))
+                        .child(mark(Icon::MessageSquare))
+                        .on_click(move |_, _, app| {
+                            if let Some(on) = &on {
+                                on(&key, NoteAct::Show, app);
+                            }
+                        })
+                        .into_any_element()
+                }
+                (None, None) => slot
                     .when(arrow, |d| {
                         d.child(components::icon(Icon::ChevronRight, 12., t.colors.brand))
                     })
@@ -850,11 +893,61 @@ fn note_row(t: &Theme, cx: &Ctx, idx: usize, tag: &str, text: &str, shape: NoteS
         )
 }
 
-/// A comment held for the review, under its line.
-fn draft_row(t: &Theme, text: &str) -> gpui::Div {
-    // A card like the agent's notes: no side bar, two lines of the text.
+/// A comment under its line, drawn like the agent's notes (user,
+/// 2026-12-07): the author's picture and name (a bot marked as one), when,
+/// the text as markdown (two lines, or all of it with its replies when
+/// expanded), "Hide" and "Show more".
+fn comment_row(
+    t: &Theme,
+    cx: &Ctx,
+    card: &crate::rows::CommentCard,
+    shape: NoteShape,
+    expanded: bool,
+) -> gpui::Div {
+    let NoteShape {
+        lines,
+        long,
+        narrow,
+    } = shape;
+    let hints = !cx.typing && !narrow;
+    let key = card.key.clone();
+    let action = |id: &'static str, label: &str, hint: Option<&str>, icon: Option<Icon>, act| {
+        let on = cx.on_comment.clone();
+        let key = key.clone();
+        components::button(
+            t,
+            gpui::ElementId::Name(format!("{id}-{key}").into()),
+            components::ButtonKind::Card,
+            icon,
+            label,
+            hint.filter(|_| hints),
+        )
+        .h(px(24.))
+        .on_click(move |_, _, app| {
+            if let Some(on) = &on {
+                on(&key, act, app);
+            }
+        })
+    };
+    let muted = |s: String| {
+        div()
+            .flex_none()
+            .text_size(components::fs(13.))
+            .text_color(rgb(t.colors.muted))
+            .child(s)
+    };
+    let label = |text: &'static str, color: u32| {
+        div()
+            .flex_none()
+            .px(px(7.))
+            .rounded(px(crate::settings::rr(6.)))
+            .bg(rgba(components::with_alpha(color, 0x2e)))
+            .text_color(rgb(color))
+            .text_size(components::fs(13.))
+            .child(text)
+    };
     div()
-        .h(px(crate::rows::DRAFT_H))
+        .h(px(crate::rows::comment_height(lines)))
         .flex_none()
         .px(px(14.))
         .py(px(6.))
@@ -872,24 +965,69 @@ fn draft_row(t: &Theme, text: &str) -> gpui::Div {
                 .gap(px(4.))
                 .child(
                     div()
+                        .h(px(24.))
+                        .flex_none()
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .text_size(components::fs(12.))
-                        .text_color(rgb(t.colors.faint))
-                        .child(components::icon(Icon::MessageSquare, 13., t.colors.faint))
-                        .child("Pending comment")
+                        .gap(px(8.))
+                        .children(cx.avatar.map(|avatar| avatar(&card.author, 18.)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(card.author.clone()),
+                        )
+                        .when(card.bot, |d| d.child(label("bot", t.colors.note_fg)))
+                        .when(card.pending, |d| {
+                            d.child(label("Pending", t.colors.brand))
+                                .child(muted("sent with your verdict".into()))
+                        })
+                        .when(!card.pending && !card.when.is_empty(), |d| {
+                            d.child(muted(card.when.clone()))
+                        })
                         .child(div().flex_1())
-                        .child("sent with your verdict"),
+                        .when(card.replies > 0, |d| {
+                            d.child(muted(match card.replies {
+                                1 => "1 reply".to_string(),
+                                n => format!("{n} replies"),
+                            }))
+                        })
+                        // The buttons sit in the header: no row of their own
+                        // under a one-line comment.
+                        .when(long, |d| {
+                            d.child(action(
+                                "comment-expand",
+                                if expanded { "Show less" } else { "Show more" },
+                                Some(&cx.note_keys.expand),
+                                Some(Icon::ChevronsUpDown),
+                                NoteAct::Expand,
+                            ))
+                        })
+                        .child(action(
+                            "comment-hide",
+                            "Hide",
+                            Some(&cx.note_keys.hide),
+                            None,
+                            NoteAct::Hide,
+                        )),
                 )
                 .child(
                     div()
-                        .text_size(components::fs(14.))
-                        .line_height(px(20.))
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .text_color(rgb(t.colors.ink))
-                        .child(text.to_string()),
+                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines.max(1))))
+                        .flex_none()
+                        .overflow_hidden()
+                        .text_size(components::fs(15.))
+                        .line_height(px(crate::rows::NOTE_LINE_H))
+                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
+                        .child(match cx.note_body {
+                            Some(body) => body(&card.text, expanded),
+                            None => card.text.clone().into_any_element(),
+                        }),
                 ),
         )
 }
@@ -1217,7 +1355,21 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                 Row::Line { .. } => line_row(t, cx, row).into_any_element(),
                 Row::Split { .. } => split_row(t, cx, row).into_any_element(),
                 Row::Composer { .. } => composer_row(t, cx).into_any_element(),
-                Row::Draft { text, .. } => draft_row(t, text).into_any_element(),
+                Row::Comment {
+                    card,
+                    lines,
+                    long,
+                    narrow,
+                    expanded,
+                    ..
+                } => {
+                    let shape = NoteShape {
+                        lines: *lines,
+                        long: *long,
+                        narrow: *narrow,
+                    };
+                    comment_row(t, cx, card, shape, *expanded).into_any_element()
+                }
                 Row::Note {
                     idx,
                     tag,

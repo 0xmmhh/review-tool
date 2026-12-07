@@ -371,6 +371,142 @@ impl AppView {
         cx.notify();
     }
 
+    /// Every comment the diff can show, by (`Session::hunks` index, line):
+    /// your held ones, then GitHub's inline threads (yours, reviewers',
+    /// bots'), one card per thread with its replies (user, 2026-12-07).
+    /// Outdated threads (no line in this diff) stay in Conversation only.
+    pub(super) fn comment_cards(&self) -> Vec<(usize, usize, rows::CommentCard)> {
+        let me = self.viewer.as_deref();
+        let mut out = Vec::new();
+        for d in self.s.drafts() {
+            if let (Some((k, line)), Some(id)) = (self.s.draft_pos(&d), d.id) {
+                out.push((
+                    k,
+                    line,
+                    rows::CommentCard {
+                        key: format!("draft{id}"),
+                        author: me.unwrap_or("You").to_string(),
+                        bot: false,
+                        mine: true,
+                        pending: true,
+                        when: String::new(),
+                        text: d.text.clone(),
+                        replies: 0,
+                    },
+                ));
+            }
+        }
+        let Some((pr, entries)) = &self.conversation else {
+            return out;
+        };
+        if self.s.pr.as_ref().map(|d| &d.pr) != Some(pr) {
+            return out;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        for item in crate::timeline::timeline(entries) {
+            let crate::timeline::Item::Thread {
+                path,
+                entries: thread,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let Some(first) = thread.first() else {
+                continue;
+            };
+            let git::EntryKind::Inline {
+                line: Some(no),
+                side,
+                id,
+                ..
+            } = &first.kind
+            else {
+                continue;
+            };
+            let side = if side.as_deref() == Some("LEFT") {
+                "old"
+            } else {
+                "new"
+            };
+            let Some((k, line)) = self.s.line_at(path, side, *no) else {
+                continue;
+            };
+            let mut text = first.body.clone();
+            for r in &thread[1..] {
+                text.push_str(&format!(
+                    "\n\n**{}** · {}\n\n{}",
+                    r.author,
+                    queue::relative_time(&r.created_at, now),
+                    r.body
+                ));
+            }
+            out.push((
+                k,
+                line,
+                rows::CommentCard {
+                    key: match id {
+                        Some(id) => format!("gh{id}"),
+                        None => format!("gh{path}:{no}:{}", first.created_at),
+                    },
+                    author: first.author.clone(),
+                    bot: first.bot,
+                    mine: me == Some(first.author.as_str()),
+                    pending: false,
+                    when: queue::relative_time(&first.created_at, now),
+                    text,
+                    replies: thread.len() - 1,
+                },
+            ));
+        }
+        out
+    }
+
+    /// A comment card's buttons, like a note's: "Hide" (a mark beside the
+    /// line shows it again), "Show more".
+    pub(super) fn comment_action(
+        &mut self,
+        key: &str,
+        act: diffview::NoteAct,
+        cx: &mut Context<Self>,
+    ) {
+        use diffview::NoteAct;
+        match act {
+            NoteAct::Hide => {
+                self.hidden_comments.insert(key.to_string());
+                self.show_toast(
+                    "Comment hidden. The mark beside its line shows it again".into(),
+                    cx,
+                );
+            }
+            NoteAct::Show => {
+                self.hidden_comments.remove(key);
+            }
+            NoteAct::Expand => {
+                if !self.expanded_comments.remove(key) {
+                    self.expanded_comments.insert(key.to_string());
+                }
+            }
+        }
+        self.frame_cards.borrow_mut().clear();
+        cx.notify();
+    }
+
+    /// The comment card on the cursor line, if any: its key and whether it
+    /// is hidden.
+    pub(super) fn comment_at_cursor(&self) -> Option<(String, bool)> {
+        let &k = self.step_hunks().get(self.hunk_cur)?;
+        self.comment_cards()
+            .into_iter()
+            .find(|(ck, line, _)| (*ck, *line) == (k, self.line_cur))
+            .map(|(.., c)| {
+                let hidden = self.hidden_comments.contains(&c.key);
+                (c.key, hidden)
+            })
+    }
+
     pub(super) fn next_unreviewed_step(&self, step: usize) -> Option<usize> {
         (step + 1..self.s.steps.len()).chain(0..step).find(|&i| {
             let (done, total) = self.step_done(i);
@@ -843,26 +979,40 @@ impl AppView {
         if let Some(first) = cards.first_mut() {
             first.header = false;
         }
-        // Held comments and the open composer hang under their lines (T-080).
+        // Comments (held ones and GitHub's) and the open composer hang
+        // under their lines (T-080), each thread a card of its own.
         let local: HashMap<usize, usize> = ks.iter().enumerate().map(|(i, &k)| (k, i)).collect();
-        for d in self.s.drafts() {
-            if let (Some((k, line)), Some(id)) = (self.s.draft_pos(&d), d.id)
-                && let Some(&i) = local.get(&k)
-            {
-                rows::insert_under(
-                    &mut cards,
-                    i,
-                    line,
-                    rows::Row::Draft {
-                        hunk: i,
-                        body: line,
-                        id,
-                        text: d.text.clone(),
-                    },
-                );
-            }
-        }
         let width = f32::from(self.scroll.bounds().size.width);
+        for (k, line, card) in self.comment_cards() {
+            let Some(&i) = local.get(&k) else {
+                continue;
+            };
+            if self.hidden_comments.contains(&card.key) {
+                continue;
+            }
+            // As many lines as the text needs: one for a short comment, two
+            // folded, all of it expanded.
+            let needed = rows::note_md_lines(&card.text, width);
+            let lines = if self.expanded_comments.contains(&card.key) {
+                needed.clamp(1, 40) as u8
+            } else {
+                needed.clamp(1, 2) as u8
+            };
+            rows::insert_under(
+                &mut cards,
+                i,
+                line,
+                rows::Row::Comment {
+                    hunk: i,
+                    body: line,
+                    long: rows::note_overflows(&card.text, width),
+                    narrow: width < NOTE_NARROW,
+                    expanded: self.expanded_comments.contains(&card.key),
+                    card,
+                    lines,
+                },
+            );
+        }
         for (idx, n) in self
             .s
             .notes
@@ -1044,6 +1194,14 @@ impl AppView {
             hscroll: self.hscroll.get().min(self.max_hscroll(step)),
             agent: &agent,
             on_note: self.note_handler.clone(),
+            on_comment: self.comment_handler.clone(),
+            hidden_comments: self
+                .comment_cards()
+                .into_iter()
+                .filter(|(.., c)| self.hidden_comments.contains(&c.key))
+                .map(|(k, line, c)| ((k, line), c.key))
+                .collect(),
+            avatar: Some(&|login, size| self.user_avatar(login, size)),
             hidden_notes: if self.notes_hidden {
                 HashMap::new()
             } else {

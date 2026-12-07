@@ -30,11 +30,20 @@ pub enum EntryKind {
         /// then lines starting with ` `, `+` or `-`.
         #[serde(default)]
         diff_hunk: Option<String>,
+        /// Which side `line` counts on: `LEFT` (old file) or `RIGHT` (new).
+        #[serde(default)]
+        side: Option<String>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
+    /// GitHub's id of the comment (to delete it); None for a review.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// Written by a bot account (GitHub's `user.type`), not a person.
+    #[serde(default)]
+    pub bot: bool,
     pub author: String,
     pub body: String,
     /// ISO 8601, as GitHub sends it (sorts chronologically as text).
@@ -76,6 +85,21 @@ impl<R: Runner> GithubRest<R> {
         self.runner.run(
             "gh",
             &["api", endpoint.as_str(), "-f", body.as_str()],
+            None,
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Delete your comment `id`: an inline one (`pulls/comments`) or one on
+    /// the PR (`issues/comments`). Outward-facing: callers must have the
+    /// user's go-ahead (the app asks before it calls this).
+    pub fn delete_comment(&self, pr: &PrRef, id: u64, inline: bool) -> Result<(), GitError> {
+        let kind = if inline { "pulls" } else { "issues" };
+        let endpoint = format!("repos/{}/{}/{kind}/comments/{id}", pr.owner, pr.repo);
+        self.runner.run(
+            "gh",
+            &["api", "-X", "DELETE", endpoint.as_str()],
             None,
             None,
         )?;
@@ -129,6 +153,10 @@ fn author(node: &serde_json::Value) -> String {
     string_at(node, &["user", "login"]).unwrap_or_else(|| "ghost".to_string())
 }
 
+fn is_bot(node: &serde_json::Value) -> bool {
+    string_at(node, &["user", "type"]).as_deref() == Some("Bot")
+}
+
 fn number(node: &serde_json::Value, key: &str) -> Option<u64> {
     lookup(node, &[key]).and_then(serde_json::Value::as_u64)
 }
@@ -146,6 +174,8 @@ pub fn parse_conversation(
     let mut out = Vec::new();
     for c in pages(comments)? {
         out.push(Entry {
+            id: number(&c, "id"),
+            bot: is_bot(&c),
             author: author(&c),
             body: string_at(&c, &["body"]).unwrap_or_default(),
             created_at: required_string(&c, &["created_at"], "comment created_at")?,
@@ -162,6 +192,8 @@ pub fn parse_conversation(
         let body = string_at(&r, &["body"]).unwrap_or_default();
         if !body.trim().is_empty() || state != "COMMENTED" {
             out.push(Entry {
+                id: None,
+                bot: is_bot(&r),
                 author: author(&r),
                 body,
                 created_at: at,
@@ -174,6 +206,8 @@ pub fn parse_conversation(
             continue;
         }
         out.push(Entry {
+            id: number(&c, "id"),
+            bot: is_bot(&c),
             author: author(&c),
             body: string_at(&c, &["body"]).unwrap_or_default(),
             created_at: required_string(&c, &["created_at"], "inline created_at")?,
@@ -183,6 +217,7 @@ pub fn parse_conversation(
                 id: number(&c, "id"),
                 reply_to: number(&c, "in_reply_to_id"),
                 diff_hunk: string_at(&c, &["diff_hunk"]).filter(|h| !h.is_empty()),
+                side: string_at(&c, &["side"]),
             },
         });
     }
@@ -198,7 +233,7 @@ mod tests {
 
     const COMMENTS: &str = r#"[
         {"user":{"login":"ann"},"body":"Looks neat","created_at":"2026-11-02T10:00:00Z"},
-        {"user":null,"body":"bot note","created_at":"2026-11-01T09:00:00Z"}
+        {"id":41,"user":{"login":"ci[bot]","type":"Bot"},"body":"bot note","created_at":"2026-11-01T09:00:00Z"}
     ]"#;
     const REVIEWS: &str = r#"[
         {"id":1,"user":{"login":"bob"},"body":"","state":"COMMENTED","submitted_at":"2026-11-03T08:00:00Z"},
@@ -207,7 +242,7 @@ mod tests {
     ]"#;
     const INLINE: &str = r#"[
         {"id":77,"pull_request_review_id":1,"user":{"login":"bob"},"body":"nit","created_at":"2026-11-03T08:00:00Z",
-         "path":"src/a.rs","line":12,"in_reply_to_id":null,"diff_hunk":"@@ -10,3 +10,4 @@\n a\n+b"},
+         "path":"src/a.rs","line":12,"side":"RIGHT","in_reply_to_id":null,"diff_hunk":"@@ -10,3 +10,4 @@\n a\n+b"},
         {"id":78,"pull_request_review_id":1,"user":{"login":"bob"},"body":"old","created_at":"2026-11-03T08:00:01Z",
          "path":"src/b.rs","line":null,"diff_hunk":""},
         {"id":79,"pull_request_review_id":3,"user":{"login":"me"},"body":"mine","created_at":"2026-11-05T08:00:00Z",
@@ -224,7 +259,7 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                ("ghost".into(), EntryKind::Comment),
+                ("ci[bot]".into(), EntryKind::Comment),
                 ("ann".into(), EntryKind::Comment),
                 (
                     "bob".into(),
@@ -234,6 +269,7 @@ mod tests {
                         id: Some(77),
                         reply_to: None,
                         diff_hunk: Some("@@ -10,3 +10,4 @@\n a\n+b".into()),
+                        side: Some("RIGHT".into()),
                     }
                 ),
                 (
@@ -244,6 +280,7 @@ mod tests {
                         id: Some(78),
                         reply_to: None,
                         diff_hunk: None,
+                        side: None,
                     }
                 ),
                 (
@@ -253,6 +290,34 @@ mod tests {
                     }
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn comments_carry_their_id_and_whether_a_bot_wrote_them() {
+        let t = parse_conversation(COMMENTS, REVIEWS, INLINE).unwrap();
+        let bot = t.iter().find(|e| e.author == "ci[bot]").unwrap();
+        assert_eq!((bot.id, bot.bot), (Some(41), true));
+        let ann = t.iter().find(|e| e.author == "ann").unwrap();
+        assert_eq!((ann.id, ann.bot), (None, false));
+        let nit = t.iter().find(|e| e.body == "nit").unwrap();
+        assert_eq!(nit.id, Some(77));
+    }
+
+    #[test]
+    fn delete_calls_the_right_endpoint() {
+        let gh = GithubRest::new(FakeRunner::new().with("gh", &["api", "-X", "DELETE"], ""));
+        let pr = PrRef::new("o", "r", 7);
+        gh.delete_comment(&pr, 9, true).unwrap();
+        gh.delete_comment(&pr, 10, false).unwrap();
+        let calls = gh.runner.calls.borrow();
+        assert_eq!(
+            calls[0].1,
+            ["api", "-X", "DELETE", "repos/o/r/pulls/comments/9"]
+        );
+        assert_eq!(
+            calls[1].1,
+            ["api", "-X", "DELETE", "repos/o/r/issues/comments/10"]
         );
     }
 

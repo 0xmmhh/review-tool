@@ -506,6 +506,24 @@ impl AppView {
     /// one under the cursor (T-113); `true` when handled.
     pub(super) fn note_key(&mut self, a: KeyAction, cx: &mut Context<Self>) -> bool {
         let here = (self.nav.step, self.hunk_cur, self.line_cur);
+        // `x` / `e` on a line with a comment and no shown agent note act on
+        // the comment (user, 2026-12-07: comments hide and grow like notes).
+        if matches!(a, KeyAction::NoteDismiss | KeyAction::ToggleNoteText)
+            && (self.notes_hidden
+                || !self
+                    .notes_in_order()
+                    .iter()
+                    .any(|n| (n.1, n.2, n.3) == here))
+            && let Some((key, hidden)) = self.comment_at_cursor()
+        {
+            let act = match (a, hidden) {
+                (KeyAction::NoteDismiss, true) => diffview::NoteAct::Show,
+                (KeyAction::NoteDismiss, false) => diffview::NoteAct::Hide,
+                _ => diffview::NoteAct::Expand,
+            };
+            self.comment_action(&key, act, cx);
+            return true;
+        }
         match a {
             KeyAction::ToggleNotes => self.toggle_notes(cx),
             KeyAction::NoteDismiss | KeyAction::ToggleNoteText if self.notes_hidden => {

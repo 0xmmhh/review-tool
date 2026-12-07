@@ -555,6 +555,21 @@ impl Session {
         }
     }
 
+    /// The hunk and line index showing line `no` of `path` on `side`
+    /// (`"old"` / `"new"`), if the diff shows it.
+    pub fn line_at(&self, path: &str, side: &str, no: u32) -> Option<(usize, usize)> {
+        self.hunks.iter().enumerate().find_map(|(i, h)| {
+            (h.path == path)
+                .then(|| {
+                    h.lines
+                        .iter()
+                        .position(|l| draft_anchor(l) == Some((side, no)))
+                })
+                .flatten()
+                .map(|k| (i, k))
+        })
+    }
+
     /// Where a held comment sits: the hunk index and the line index in it.
     pub fn draft_pos(&self, d: &store::Draft) -> Option<(usize, usize)> {
         let i = self.hunks.iter().position(|h| h.id.0 == d.hunk_id)?;

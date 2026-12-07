@@ -95,6 +95,28 @@ impl AppView {
             line: no,
             body: text,
         };
+        // It stays on its line at once, like a note (user, 2026-12-07: it
+        // vanished from the diff); the reload after the post replaces this
+        // copy with GitHub's.
+        if let Some((pr, entries)) = self.conversation.as_mut()
+            && *pr == d.pr
+        {
+            entries.push(git::Entry {
+                id: None,
+                bot: false,
+                author: self.viewer.clone().unwrap_or_else(|| "You".into()),
+                body: comment.body.clone(),
+                created_at: chrono_now(),
+                kind: git::EntryKind::Inline {
+                    path: comment.path.clone(),
+                    line: Some(no),
+                    id: None,
+                    reply_to: None,
+                    diff_hunk: None,
+                    side: Some(if side == "old" { "LEFT" } else { "RIGHT" }.into()),
+                },
+            });
+        }
         self.close_composer();
         let job = cx.background_executor().spawn(async move {
             GithubRest::new(SystemRunner).post_inline_comment(&d.pr, &d.head_sha, &comment)
@@ -113,4 +135,13 @@ impl AppView {
         })
         .detach();
     }
+}
+
+/// Now as GitHub writes times (`2026-12-07T10:00:00Z`), for a comment shown
+/// before GitHub has sent it back.
+fn chrono_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    crate::queue::format_rfc3339(secs)
 }
