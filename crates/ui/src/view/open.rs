@@ -119,7 +119,7 @@ impl AppView {
         let k = self.s.steps[step].hunks[h];
         let id = self.s.hunks[k].id.clone();
         if self.collapsed(k) {
-            self.unfolded.insert(id);
+            self.unfold(id);
         }
         self.follow = true;
     }
@@ -573,6 +573,7 @@ impl AppView {
         self.expand.clear();
         self.expand_below.clear();
         self.unfolded.clear();
+        self.folded.clear();
         self.fx = Fx::default();
     }
 

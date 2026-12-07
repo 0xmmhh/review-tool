@@ -186,7 +186,7 @@ impl AppView {
                                             None,
                                         ))
                                         .on_click(move |_, w, cx| {
-                                            w.dispatch_action(Box::new(OpenAiNote(index)), cx)
+                                            crate::chrome::send(w, Box::new(OpenAiNote(index)), cx)
                                         })
                                         .flex()
                                         .items_center()
@@ -279,8 +279,7 @@ impl AppView {
 
     pub(super) fn jump_to_note(&mut self, step: usize, hunk: usize, line: usize) {
         self.go_step(step as isize - self.nav.step as isize);
-        self.unfolded
-            .insert(self.s.hunks[self.step_hunks()[hunk]].id.clone());
+        self.unfold(self.s.hunks[self.step_hunks()[hunk]].id.clone());
         self.set_stop(hunk, rows::Stop::Body(line));
         self.center_note = CENTER_FRAMES;
     }
@@ -688,6 +687,7 @@ impl AppView {
         if self.approved.insert(id.clone()) {
             let now = Instant::now();
             self.unfolded.remove(&id);
+            self.folded.remove(&id);
             self.s.set_approved(&id, true);
             self.fx.collapse.insert(id.clone(), (true, now));
             self.fx.bar_from.insert(step, (before, now));
@@ -953,10 +953,17 @@ impl AppView {
         self.hscroll.set((self.hscroll.get() + dx).clamp(0., max));
     }
 
-    /// An approved hunk stays folded unless opened with `space`.
+    /// An approved hunk stays folded unless opened with `space`; any other
+    /// is folded only after `space`.
     pub(super) fn collapsed(&self, k: usize) -> bool {
         let id = &self.s.hunks[k].id;
-        self.approved.contains(id) && !self.unfolded.contains(id)
+        (self.approved.contains(id) && !self.unfolded.contains(id)) || self.folded.contains(id)
+    }
+
+    /// Open a folded change (a jump to a note or a comment lands in it).
+    pub(super) fn unfold(&mut self, id: HunkId) {
+        self.folded.remove(&id);
+        self.unfolded.insert(id);
     }
 
     /// The file cards of `step`; `cur` is the focused hunk (None while the
@@ -1054,6 +1061,12 @@ impl AppView {
             note_keys: diffview::NoteKeys {
                 hide: self.kl(KeyAction::NoteDismiss),
                 expand: self.kl(KeyAction::ToggleNoteText),
+            },
+            row_keys: diffview::RowKeys {
+                approve: self.kl(KeyAction::Approve),
+                undo: self.kl(KeyAction::UndoApprove),
+                comment: self.kl(KeyAction::Comment),
+                fold: self.kl(KeyAction::ToggleFold),
             },
             // Closing plays the opening backwards (T-116: `1 - eased`
             // dropped fast first and felt abrupt).
@@ -1189,6 +1202,52 @@ impl AppView {
         rows::set_body_em(width / SAMPLE.chars().count() as f32);
     }
 
+    /// Unified / Split as two buttons, like Zed's diff toolbar: the mouse
+    /// way to what `s` does (user, 2026-12-07).
+    fn view_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let split = crate::settings::split_view();
+        let segment = |id: &'static str, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(crate::settings::rr(5.)))
+                .text_size(crate::components::fs(12.))
+                .when(on, |d| {
+                    d.bg(rgba(t.colors.glass_hover))
+                        .text_color(rgb(t.colors.ink))
+                })
+                .when(!on, |d| {
+                    d.text_color(rgb(t.colors.muted))
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(rgb(t.colors.ink)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dispatch(KeyAction::ToggleSplit, cx);
+                        }))
+                })
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded(px(crate::settings::rr(7.)))
+                    .border_1()
+                    .border_color(rgba(t.colors.hairline_strong))
+                    .child(segment("view-unified", "Unified", !split))
+                    .child(segment("view-split", "Split", split)),
+            )
+            .child(components::keycap(t, self.kl(KeyAction::ToggleSplit)))
+    }
+
     pub(super) fn render_changes(&self, step: usize, cx: &mut Context<Self>) -> gpui::Div {
         Self::measure_note_font(cx);
         let t = &self.theme;
@@ -1270,15 +1329,21 @@ impl AppView {
                                 div()
                                     .flex()
                                     .items_center()
+                                    .justify_between()
+                                    .gap_2()
                                     .h(px(32.))
-                                    .text_size(crate::components::fs(12.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(t.colors.brand))
-                                    .child(format!(
-                                        "Step {} of {}",
-                                        step + 1,
-                                        self.nav.total_steps
-                                    )),
+                                    .child(
+                                        div()
+                                            .text_size(crate::components::fs(12.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(t.colors.brand))
+                                            .child(format!(
+                                                "Step {} of {}",
+                                                step + 1,
+                                                self.nav.total_steps
+                                            )),
+                                    )
+                                    .child(self.view_switch(cx)),
                             )
                             .child(
                                 div()
@@ -1495,7 +1560,7 @@ impl AppView {
                                             self.keymap.label(KeyAction::AskAgent),
                                         ))
                                         .on_click(|_, w, cx| {
-                                            w.dispatch_action(Box::new(OpenAsk), cx)
+                                            crate::chrome::send(w, Box::new(OpenAsk), cx)
                                         }),
                                 ),
                             )

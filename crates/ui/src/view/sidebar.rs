@@ -679,7 +679,7 @@ impl AppView {
                                 .cursor_pointer()
                                 .hover(|d| d.bg(rgba(t.colors.glass_hover)))
                                 .on_click(|_, w, cx| {
-                                    w.dispatch_action(Box::new(ReadDescriptionAct), cx)
+                                    crate::chrome::send(w, Box::new(ReadDescriptionAct), cx)
                                 })
                                 .flex()
                                 .justify_between()

@@ -96,9 +96,13 @@ impl AppView {
 
     /// Feed typed characters through the keymap (dev hooks).
     pub(super) fn replay_keys(&mut self, keys: &str, cx: &mut Context<Self>) {
-        let (mut ctrl, mut cmd) = (false, false);
+        let (mut ctrl, mut cmd, mut alt) = (false, false, false);
         for (i, c) in keys.chars().enumerate() {
-            // `^j` is ctrl-j, `⌘j` is cmd-j.
+            // `^j` is ctrl-j, `⌘j` is cmd-j, `⌥⌘←` alt-cmd-left.
+            if c == '⌥' && !alt {
+                alt = true;
+                continue;
+            }
             if c == '^' && !ctrl {
                 ctrl = true;
                 continue;
@@ -118,15 +122,17 @@ impl AppView {
                 '\t' => "tab",
                 '\u{1b}' => "escape",
                 ' ' => "space",
+                '←' => "left",
+                '→' => "right",
                 _ => ch.as_str(),
             };
             // The keys screen owns the keyboard while it is open.
-            if self.help && self.help_press(name, Some(&ch), (ctrl, false, false, cmd), cx) {
-                (ctrl, cmd) = (false, false);
+            if self.help && self.help_press(name, Some(&ch), (ctrl, alt, false, cmd), cx) {
+                (ctrl, cmd, alt) = (false, false, false);
                 continue;
             }
-            let key = Key::from_platform(name, Some(&ch), ctrl, false, false, cmd);
-            (ctrl, cmd) = (false, false);
+            let key = Key::from_platform(name, Some(&ch), ctrl, alt, false, cmd);
+            (ctrl, cmd, alt) = (false, false, false);
             if let Feed::Actions(actions) = self.keymap.feed(self.mode(), &key, i as u64) {
                 for action in actions {
                     self.dispatch(action, cx);

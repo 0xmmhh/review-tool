@@ -121,12 +121,12 @@ impl AppView {
                             )
                         })
                         .child(
-                            self.render_description()
+                            self.render_description(cx)
                                 .top(px(-tr::SHEET_DROP * (1. - drop)))
                                 .opacity(fade),
                         )
                 }
-                None => self.render_description(),
+                None => self.render_description(cx),
             },
             Screen::Workspace { tab, .. } => self.render_workspace(tab, cx),
         };

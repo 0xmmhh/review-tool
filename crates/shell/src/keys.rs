@@ -64,7 +64,8 @@ pub enum KeyAction {
     CollapseContext,
     /// `?` cheat sheet.
     Help,
-    /// `q` back to queue / quit.
+    /// `q` one level back: a tab → the code, the code → the description,
+    /// the description → the queue; on the queue, quit.
     BackToQueue,
     /// `p` review first (top of WAITING FOR YOU).
     ReviewFirst,
@@ -121,6 +122,10 @@ pub enum KeyAction {
     PrevThread,
     /// `/` filter the queue (T-117).
     Filter,
+    /// `⌥⌘←` the keys go to the diff, the Ask panel stays open.
+    FocusDiff,
+    /// `⌥⌘→` the keys go to the Ask panel's field (it opens if closed).
+    FocusAsk,
 }
 
 impl KeyAction {
@@ -188,6 +193,8 @@ impl KeyAction {
             KeyAction::NextThread => "]t",
             KeyAction::PrevThread => "[t",
             KeyAction::Filter => "/",
+            KeyAction::FocusDiff => "⌥⌘←",
+            KeyAction::FocusAsk => "⌥⌘→",
         }
     }
 }

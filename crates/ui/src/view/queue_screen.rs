@@ -345,6 +345,7 @@ impl AppView {
             QueueRow::Local => {
                 let l = self.local_session();
                 self.queue_row(
+                    row.clone(),
                     "queue-local",
                     self.queue.is_selected(&row),
                     components::avatar(t, &l.repo_name, 30., t.colors.brand),
@@ -375,6 +376,7 @@ impl AppView {
                     n => format!(", {} comments", queue::count(n.into())),
                 };
                 self.queue_row(
+                    row.clone(),
                     gpui::ElementId::Name(format!("queue-{}", it.pr.key()).into()),
                     self.queue.is_selected(&row),
                     // The author's GitHub picture.
@@ -594,6 +596,7 @@ impl AppView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn queue_row(
         &self,
+        row: QueueRow,
         id: impl Into<gpui::ElementId>,
         selected: bool,
         avatar: gpui::Div,
@@ -618,6 +621,14 @@ impl AppView {
         div().child(
             components::list_row_with(t, id, false, false)
                 .bg(rgba(fill))
+                .cursor_pointer()
+                // A click opens the PR, as ↵ on the selected row does (the
+                // rows had no click at all, user 2026-12-07).
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.queue.select(&row) {
+                        this.dispatch(KeyAction::Confirm, cx);
+                    }
+                }))
                 .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
                     if *hov {
                         this.fx.row_hover = Some((key.clone(), Instant::now()));

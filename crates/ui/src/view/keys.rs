@@ -142,6 +142,19 @@ impl AppView {
             }
             return cx.notify();
         }
+        // ⌥⌘← / ⌥⌘→: the keys go to the diff or to the Ask field; the
+        // panel stays open either way (user, 2026-12-07).
+        if matches!(action, KeyAction::FocusDiff | KeyAction::FocusAsk) {
+            if matches!(self.nav.screen, Screen::Workspace { .. }) && !self.overlay_open() {
+                if action == KeyAction::FocusAsk {
+                    self.open_ask(cx);
+                } else if self.composing == Some(Field::Ask) {
+                    self.composing = None;
+                    self.focus_field = Some(None);
+                }
+            }
+            return cx.notify();
+        }
         if action == KeyAction::OpenLocal {
             if matches!(self.nav.screen, Screen::Queue) && !self.overlay_open() {
                 self.pick_local_repository(cx);
@@ -341,8 +354,9 @@ impl AppView {
     pub(super) fn verdict_key(&mut self, action: KeyAction, cx: &mut Context<Self>) -> bool {
         if let Some(sent) = self.sent_view() {
             match action {
+                // One level back: the code, not the queue (user, 2026-12-07).
                 KeyAction::BackToQueue => {
-                    self.go_to_queue(cx);
+                    self.nav.set_tab(Tab::Changes);
                     return true;
                 }
                 KeyAction::Confirm if sent.new > 0 => {
@@ -988,11 +1002,19 @@ impl AppView {
                 self.line_cur = self.stops(self.hunk_cur).saturating_sub(1);
                 self.ext_cur = None;
             }
+            // `space`: a reviewed change opens and folds again; any other
+            // change folds to its header row and opens again (user,
+            // 2026-12-07).
             KeyAction::ToggleFold => {
-                if let Some(id) = self.current_hunk().map(|h| h.id.clone())
-                    && !self.unfolded.remove(&id)
-                {
-                    self.unfolded.insert(id);
+                if let Some(id) = self.current_hunk().map(|h| h.id.clone()) {
+                    let set = if self.approved.contains(&id) {
+                        &mut self.unfolded
+                    } else {
+                        &mut self.folded
+                    };
+                    if !set.remove(&id) {
+                        set.insert(id);
+                    }
                 }
                 self.line_cur = self
                     .line_cur

@@ -327,7 +327,9 @@ impl AppView {
                                 "Review the new changes",
                                 Some("↵"),
                             )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(ReviewAgainBtn), cx)
+                            }),
                         )
                     })
                     .child(
@@ -341,7 +343,8 @@ impl AppView {
                             },
                             Some(Icon::Inbox),
                             "Back to the queue",
-                            Some(&self.kl(KeyAction::BackToQueue)),
+                            // `q` goes back one level (the code), not here.
+                            None,
                         )
                         .on_click(chrome::back_to_queue),
                     )
@@ -354,7 +357,7 @@ impl AppView {
                             "Open on GitHub",
                             Some(&self.kl(KeyAction::OpenOnGithub)),
                         )
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenGithubBtn), cx)),
+                        .on_click(|_, w, cx| crate::chrome::send(w, Box::new(OpenGithubBtn), cx)),
                     )
                     .when(x.new == 0, |d| {
                         d.child(
@@ -366,7 +369,9 @@ impl AppView {
                                 "Write another review",
                                 Some("↵"),
                             )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(ReviewAgainBtn), cx)),
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(ReviewAgainBtn), cx)
+                            }),
                         )
                     }),
             )
@@ -427,7 +432,7 @@ impl AppView {
                         "Comment",
                         Some(if own { "⌘↵" } else { "⌥⌘↵" }),
                     )
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitComment), cx)),
+                    .on_click(|_, w, cx| crate::chrome::send(w, Box::new(SubmitComment), cx)),
                 )
                 .when(!own, |d| {
                     d.child(
@@ -437,11 +442,15 @@ impl AppView {
                             "Request changes",
                             Some("⇧⌘↵"),
                         )
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitRequestChanges), cx)),
+                        .on_click(|_, w, cx| {
+                            crate::chrome::send(w, Box::new(SubmitRequestChanges), cx)
+                        }),
                     )
                     .child(
                         submit("submit-approve", ButtonKind::Primary, "Approve", Some("⌘↵"))
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(SubmitApprove), cx)),
+                            .on_click(|_, w, cx| {
+                                crate::chrome::send(w, Box::new(SubmitApprove), cx)
+                            }),
                     )
                 })
         });
@@ -493,7 +502,7 @@ impl AppView {
                                 "Copy as AI prompt",
                                 Some(&self.kl(KeyAction::CopyForAgent)),
                             )
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(CopyForAgentBtn), cx)),
+                            .on_click(|_, w, cx| crate::chrome::send(w, Box::new(CopyForAgentBtn), cx)),
                         )
                     })
                     .child(

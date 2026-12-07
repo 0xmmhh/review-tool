@@ -35,7 +35,7 @@ impl AppView {
             .rounded(px(crate::settings::rr(6.)))
             .hover(|d| d.bg(rgba(t.colors.glass_hover)))
             .child(components::hint(t, cap, label))
-            .on_click(move |_, w, cx| w.dispatch_action(act(), cx))
+            .on_click(move |_, w, cx| crate::chrome::send(w, act(), cx))
     }
 
     /// A key hint that is also a button: a click does what the key does

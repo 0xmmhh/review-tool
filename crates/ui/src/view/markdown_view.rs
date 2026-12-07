@@ -143,7 +143,7 @@ impl AppView {
         }
         let id = self.s.hunks[target.hunk].id.clone();
         if self.collapsed(target.hunk) {
-            self.unfolded.insert(id);
+            self.unfold(id);
         }
         self.visual = None;
         self.hunk_cur = self

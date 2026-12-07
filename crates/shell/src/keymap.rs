@@ -94,15 +94,16 @@ impl Key {
             _ => None,
         };
         let plain = !(self.ctrl || self.alt || self.cmd);
+        // Modifiers in the order macOS menus print them: ⌃ ⌥ ⌘ (`⌥⌘←`).
         let mut out = String::new();
-        if self.cmd {
-            out.push('⌘');
-        }
         if self.ctrl {
             out.push('^');
         }
         if self.alt {
             out.push('⌥');
+        }
+        if self.cmd {
+            out.push('⌘');
         }
         let base = match (named, single) {
             (Some(n), _) => n.to_string(),
@@ -242,6 +243,8 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::Normal, &["shift-n"], KeyAction::ToggleNotes),
     (Mode::Normal, &["e"], KeyAction::ToggleNoteText),
     (Mode::Normal, &["cmd-."], KeyAction::StopAsk),
+    (Mode::Normal, &["alt-cmd-left"], KeyAction::FocusDiff),
+    (Mode::Normal, &["alt-cmd-right"], KeyAction::FocusAsk),
     (Mode::Normal, &["shift-o"], KeyAction::OpenLocal),
     (Mode::Normal, &["cmd-l"], KeyAction::OpenPrLink),
     (Mode::Normal, &["shift-h"], KeyAction::ToggleKeyBar),
@@ -301,12 +304,17 @@ const BINDINGS: &[(Mode, &[&str], KeyAction)] = &[
     (Mode::VisualLine, &["y"], KeyAction::Yank),
     (Mode::VisualLine, &["escape"], KeyAction::Cancel),
     (Mode::VisualLine, &["cmd-i"], KeyAction::AskAgent),
+    (Mode::VisualLine, &["alt-cmd-right"], KeyAction::FocusAsk),
     // Insert mode: the focused text field owns everything except escape.
     (Mode::Insert, &["escape"], KeyAction::Cancel),
     // The Ask field has the focus while an answer runs: Stop works there too.
     (Mode::Insert, &["cmd-."], KeyAction::StopAsk),
     // ⌘I closes Ask from inside its field too (and opens it from any field).
     (Mode::Insert, &["cmd-i"], KeyAction::AskAgent),
+    // ⌥⌘← / ⌥⌘→ move the keys between the diff and the Ask field, also
+    // while typing (plain ⌘ / ⌥ arrows move the text cursor there).
+    (Mode::Insert, &["alt-cmd-left"], KeyAction::FocusDiff),
+    (Mode::Insert, &["alt-cmd-right"], KeyAction::FocusAsk),
     // Overlay mode.
     (Mode::Overlay, &["j"], KeyAction::MoveDown),
     (Mode::Overlay, &["down"], KeyAction::MoveDown),
@@ -372,6 +380,8 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
         "Panels",
         &[
             (KeyAction::AskAgent, "Open or close Ask"),
+            (KeyAction::FocusDiff, "Keys to the diff (Ask stays open)"),
+            (KeyAction::FocusAsk, "Keys to the Ask field"),
             (KeyAction::StopAsk, "Stop the agent's answer"),
             (KeyAction::ReadDescription, "Sidebar with the description"),
             (KeyAction::DraftDescription, "Draft your PR's description"),
@@ -396,7 +406,7 @@ const CHEAT_SHEET: &[(&str, &[(KeyAction, &str)])] = &[
             (KeyAction::Cancel, "Close / back"),
             (KeyAction::Help, "All keys"),
             (KeyAction::ToggleKeyBar, "Show or hide the key bar"),
-            (KeyAction::BackToQueue, "Back to queue / quit"),
+            (KeyAction::BackToQueue, "Back one level / quit"),
             (
                 KeyAction::ReviewFirst,
                 "Start with the first PR waiting for you",
@@ -1278,6 +1288,8 @@ mod tests {
                 "Panels",
                 &[
                     ("⌘I", "Open or close Ask"),
+                    ("⌥⌘←", "Keys to the diff (Ask stays open)"),
+                    ("⌥⌘→", "Keys to the Ask field"),
                     ("⌘.", "Stop the agent's answer"),
                     ("d", "Sidebar with the description"),
                     ("gd", "Draft your PR's description"),
@@ -1299,7 +1311,7 @@ mod tests {
                     ("esc", "Close / back"),
                     ("?", "All keys"),
                     ("H", "Show or hide the key bar"),
-                    ("q", "Back to queue / quit"),
+                    ("q", "Back one level / quit"),
                     ("p", "Start with the first PR waiting for you"),
                     ("r", "Refresh from GitHub"),
                     ("/", "Filter the queue"),
