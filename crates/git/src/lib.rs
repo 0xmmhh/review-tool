@@ -116,6 +116,31 @@ impl std::fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
+/// The folder holds anything at all (an empty one takes a clone as is).
+fn dir_has_entries(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) || dir.is_file()
+}
+
+/// Rename `path` to `<path>.stale-<n>` (the first free `n`), so a checkout
+/// can use the path without deleting what was there.
+fn move_aside(path: &Path) -> Result<PathBuf, GitError> {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+    let free = (1..1000)
+        .map(|n| path.with_file_name(format!("{name}.stale-{n}")))
+        .find(|p| !p.exists())
+        .ok_or_else(|| GitError::Command {
+            prog: "rename".to_string(),
+            message: format!("no free name to move {} aside", path.display()),
+        })?;
+    std::fs::rename(path, &free).map_err(|e| GitError::Command {
+        prog: "rename".to_string(),
+        message: format!("could not move {} aside: {e}", path.display()),
+    })?;
+    Ok(free)
+}
+
 // ---------------------------------------------------------------------------
 // Runner abstraction
 // ---------------------------------------------------------------------------
@@ -328,6 +353,12 @@ impl<R: Runner> LocalGit<R> {
                 prog: "create_dir_all".to_string(),
                 message: e.to_string(),
             })?;
+            // Something already at the clone's path (a clone of a big repo
+            // that was stopped half way, or a folder of the user's): moved
+            // aside, never deleted, so the clone gets an empty place.
+            if dir_has_entries(&repo_dir) {
+                move_aside(&repo_dir)?;
+            }
             let repo_arg = repo_dir.to_string_lossy().to_string();
             let repo_spec = format!("{}/{}", detail.pr.owner, detail.pr.repo);
             self.runner.run(
@@ -368,14 +399,28 @@ impl<R: Runner> LocalGit<R> {
             self.git(&["cat-file", "-e", base_commit.as_str()], Some(&repo_dir))?;
         }
         let worktree = self.worktree_dir(workspace_root, &detail.pr);
-        if !worktree.exists() {
-            let wt_arg = worktree.to_string_lossy().to_string();
-            self.git(
-                &["worktree", "add", "--detach", wt_arg.as_str(), head],
-                Some(&repo_dir),
-            )?;
-        } else {
-            self.git(&["checkout", "--detach", head], Some(&worktree))?;
+        // An existing worktree moves to the new head. Only a real one: in a
+        // folder without its `.git` link git would walk up and check out
+        // whatever repository holds the workspace.
+        if worktree.join(".git").exists()
+            && self
+                .git(&["checkout", "--detach", head], Some(&worktree))
+                .is_ok()
+        {
+            return Ok(worktree);
+        }
+        // Not a worktree any more (its clone was removed, files changed in
+        // it, or another folder took its name): moved aside, not deleted.
+        if worktree.exists() {
+            move_aside(&worktree)?;
+        }
+        let wt_arg = worktree.to_string_lossy().to_string();
+        let add = ["worktree", "add", "--detach", wt_arg.as_str(), head];
+        if self.git(&add, Some(&repo_dir)).is_err() {
+            // git still lists a worktree there whose folder is gone, and
+            // refuses the path until it forgets it.
+            self.git(&["worktree", "prune"], Some(&repo_dir))?;
+            self.git(&add, Some(&repo_dir))?;
         }
         Ok(worktree)
     }
@@ -1033,6 +1078,49 @@ mod tests {
     }
 
     #[test]
+    fn ensure_pr_moves_a_half_made_clone_aside_and_clones_again() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().to_path_buf();
+        let repo_dir = root.join("octo-hunk");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        std::fs::write(repo_dir.join("leftover"), "x").unwrap();
+        let git = LocalGit::new(
+            FakeRunner::new()
+                .with("gh", &["repo", "clone", "octo/hunk"], "")
+                .with("git", &["fetch", "origin", HEAD_SHA, BASE_SHA], "")
+                .with("git", &["worktree", "add", "--detach"], ""),
+        );
+        git.ensure_pr(&root, &detail()).unwrap();
+        // The old folder is kept beside, not deleted; the clone ran.
+        assert!(root.join("octo-hunk.stale-1").join("leftover").exists());
+        assert_eq!(git.runner.calls.borrow()[0].1[..2], ["repo", "clone"]);
+    }
+
+    #[test]
+    fn ensure_pr_replaces_a_folder_that_is_not_a_worktree() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().to_path_buf();
+        std::fs::create_dir_all(root.join("octo-hunk").join(".git")).unwrap();
+        // The PR's folder exists but has no `.git` link: no checkout in it.
+        let wt = root.join("octo-hunk-pr1013");
+        std::fs::create_dir_all(&wt).unwrap();
+        let git = LocalGit::new(
+            FakeRunner::new()
+                .with("git", &["fetch", "origin", HEAD_SHA, BASE_SHA], "")
+                .with("git", &["worktree", "add", "--detach"], ""),
+        );
+        git.ensure_pr(&root, &detail()).unwrap();
+        assert!(root.join("octo-hunk-pr1013.stale-1").exists());
+        let calls = git.runner.calls.borrow();
+        assert!(
+            !calls
+                .iter()
+                .any(|(_, a)| a.first().is_some_and(|s| s == "checkout"))
+        );
+        assert!(calls.iter().any(|(_, a)| a[..2] == ["worktree", "add"]));
+    }
+
+    #[test]
     fn ensure_pr_falls_back_to_the_pull_ref_when_sha_fetch_fails() {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = tmp.path();
@@ -1078,6 +1166,8 @@ mod tests {
         let repo_dir = root.join("octo-hunk");
         std::fs::create_dir_all(repo_dir.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("octo-hunk-pr1013")).unwrap();
+        // A real worktree has a `.git` file pointing at its clone.
+        std::fs::write(root.join("octo-hunk-pr1013").join(".git"), "gitdir: x").unwrap();
         let git = LocalGit::new(
             FakeRunner::new()
                 .with("git", &["fetch", "origin", HEAD_SHA, BASE_SHA], "")

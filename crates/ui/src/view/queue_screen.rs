@@ -132,7 +132,7 @@ impl AppView {
                 "Could not load the queue".to_string(),
                 format!(
                     "{}. Press {} to try again.",
-                    queue::friendly_error(e),
+                    queue::friendly_error(e).trim_end_matches('.'),
                     self.kl(KeyAction::Refresh)
                 ),
             ),
@@ -155,6 +155,28 @@ impl AppView {
                         .child(title),
                 )
                 .child(div().text_color(rgb(t.colors.muted)).child(detail))
+                // The full error under the short one, when the short one
+                // leaves something out (user, 2026-12-07).
+                .when_some(
+                    match &self.queue.status {
+                        QueueStatus::Failed(e)
+                            if !self.queue_needs_setup()
+                                && queue::friendly_error(e).trim() != e.trim() =>
+                        {
+                            Some(e.clone())
+                        }
+                        _ => None,
+                    },
+                    |d, e| {
+                        d.child(
+                            div()
+                                .pt(px(8.))
+                                .w_full()
+                                .max_w(px(640.))
+                                .child(self.error_details("queue-error", &e)),
+                        )
+                    },
+                )
                 .when(self.queue_needs_setup(), |d| {
                     d.child(
                         div().pt(px(10.)).child(

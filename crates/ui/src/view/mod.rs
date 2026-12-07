@@ -119,27 +119,12 @@ fn step_title(title: &str) -> String {
     }
 }
 
-/// A step row's second line. The file name is left out when the title
-/// already says it (the fallback plan titles a step by its path); the
-/// count reads in words.
-fn step_subtitle(title: &str, files: &str, done: u32, total: u32) -> String {
-    let (name, more) = match files.split_once(" +") {
-        Some((n, m)) => (n, Some(m)),
-        None => (files, None),
-    };
-    let count = format!("{done} of {total} reviewed");
-    let title = step_title(title);
-    let shown = if !name.is_empty() && title.contains(name) {
-        more.map(|m| format!("+{m} more files"))
-    } else if files.is_empty() {
-        None
-    } else {
-        Some(files.to_string())
-    };
-    match shown {
-        Some(f) => format!("{f}, {count}"),
-        None => count,
-    }
+/// A step row's second line: how many of its files are reviewed, as
+/// "0/1 file reviewed", "2/3 files reviewed" (user, 2026-12-07: no file
+/// name, files rather than changes).
+fn step_subtitle(done: u32, total: u32) -> String {
+    let files = if total == 1 { "file" } else { "files" };
+    format!("{done}/{total} {files} reviewed")
 }
 
 /// The fallback plan's instruction restates its title and says nothing new.
@@ -664,11 +649,16 @@ struct DeleteComment(u64, bool);
 #[action(no_json)]
 struct CancelDeleteComment;
 
+/// "Copy error": the whole text of an error to the clipboard.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(no_json)]
+struct CopyText(String);
+
 /// Opacity of an approved, folded row that is not selected (T-130).
 const APPROVED_DIM: f32 = 0.6;
 
 /// How long an error toast stays up.
-const TOAST_ERROR: Duration = Duration::from_millis(4000);
+const TOAST_ERROR: Duration = Duration::from_millis(9000);
 
 /// How long a toast stays up.
 const TOAST: Duration = Duration::from_millis(1600);
@@ -1278,35 +1268,6 @@ fn pill(t: &Theme, label: &'static str, color: u32) -> gpui::Div {
         .child(label)
 }
 
-/// A step's subtitle file part: `name.rs`, or `name.rs +2` when the step
-/// spans more files (v1-03).
-fn step_files(s: &Session, step: usize) -> String {
-    files_label(
-        s.steps[step]
-            .hunks
-            .iter()
-            .map(|&k| s.hunks[k].path.as_str()),
-    )
-}
-
-/// The first file's name plus how many other distinct files follow.
-fn files_label<'a>(paths: impl Iterator<Item = &'a str>) -> String {
-    let mut seen: Vec<&str> = Vec::new();
-    for p in paths {
-        if !seen.contains(&p) {
-            seen.push(p);
-        }
-    }
-    let Some(first) = seen.first() else {
-        return String::new();
-    };
-    let name = first.rsplit('/').next().unwrap_or(first);
-    match seen.len() {
-        1 => name.to_string(),
-        n => format!("{name} +{}", n - 1),
-    }
-}
-
 /// `~/dev/repo` instead of `/Users/me/dev/repo`.
 fn home_relative(path: &std::path::Path) -> String {
     shell::platform::home_relative(path)
@@ -1337,20 +1298,11 @@ fn scroll_by(handle: &ScrollHandle, a: KeyAction) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_step_row_does_not_repeat_the_file_its_title_names() {
+    fn a_step_row_counts_its_files() {
         use super::step_subtitle;
-        let t = "Review crates/shell/src/keymap.rs";
-        assert_eq!(step_subtitle(t, "keymap.rs", 0, 8), "0 of 8 reviewed");
-        assert_eq!(
-            step_subtitle(t, "keymap.rs +2", 1, 8),
-            "+2 more files, 1 of 8 reviewed"
-        );
-        // An agent's title says nothing about files: the name stays.
-        assert_eq!(
-            step_subtitle("Add the cache layer", "cache.rs +1", 0, 3),
-            "cache.rs +1, 0 of 3 reviewed"
-        );
-        assert_eq!(step_subtitle("x", "", 0, 0), "0 of 0 reviewed");
+        assert_eq!(step_subtitle(0, 1), "0/1 file reviewed");
+        assert_eq!(step_subtitle(2, 3), "2/3 files reviewed");
+        assert_eq!(step_subtitle(0, 0), "0/0 files reviewed");
     }
 
     #[test]
@@ -1422,15 +1374,7 @@ mod tests {
             Some("bob approved")
         );
     }
-    use super::{files_label, next_change};
-
-    #[test]
-    fn step_subtitle_names_the_first_file_and_counts_the_rest() {
-        let label = |p: &[&str]| files_label(p.iter().copied());
-        assert_eq!(label(&["a/x.rs", "a/x.rs"]), "x.rs");
-        assert_eq!(label(&["a/x.rs", "b/y.rs", "a/x.rs", "c.rs"]), "x.rs +2");
-        assert_eq!(label(&[]), "");
-    }
+    use super::next_change;
 
     #[test]
     fn change_jumps_cross_hunks_and_stop_at_the_ends() {

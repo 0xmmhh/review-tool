@@ -156,7 +156,7 @@ impl AppView {
                 let cur = i == step;
                 let (done, total) = self.step_done(i);
                 let complete = done == total && total > 0;
-                let file = step_files(&self.s, i);
+                let (files_done, files) = self.step_files_done(i);
                 let marks = self.step_marks(i);
                 // M7: the highlight cross-fades from the old step to the new one.
                 let hl = match self.fx.step_change {
@@ -267,7 +267,7 @@ impl AppView {
                                             .whitespace_nowrap()
                                             .text_ellipsis()
                                             .text_color(rgb(t.colors.muted))
-                                            .child(step_subtitle(&st.title, &file, done, total)),
+                                            .child(step_subtitle(files_done, files)),
                                     )
                                     .when(!marks.is_empty(), |d| {
                                         d.child(

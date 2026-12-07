@@ -861,6 +861,34 @@ impl AppView {
         Progress::new(self.approved.len() as u64, self.total_hunks())
     }
 
+    /// Files of step `i` whose every change is reviewed, and its files.
+    pub(super) fn step_files_done(&self, i: usize) -> (u32, u32) {
+        let hs = self.s.steps.get(i).map_or(&[][..], |s| s.hunks.as_slice());
+        let mut files: Vec<(&str, bool)> = Vec::new();
+        for &k in hs {
+            let h = &self.s.hunks[k];
+            let ok = self.approved.contains(&h.id);
+            match files.iter_mut().find(|(p, _)| *p == h.path) {
+                Some((_, all)) => *all &= ok,
+                None => files.push((&h.path, ok)),
+            }
+        }
+        let done = files.iter().filter(|(_, ok)| *ok).count();
+        (done as u32, files.len() as u32)
+    }
+
+    /// Lines added and removed in step `i`.
+    pub(super) fn step_lines(&self, i: usize) -> (usize, usize) {
+        let hs = self.s.steps.get(i).map_or(&[][..], |s| s.hunks.as_slice());
+        hs.iter()
+            .flat_map(|&k| &self.s.hunks[k].lines)
+            .fold((0, 0), |(a, d), l| match l.kind {
+                diff::LineKind::Add => (a + 1, d),
+                diff::LineKind::Del => (a, d + 1),
+                diff::LineKind::Context => (a, d),
+            })
+    }
+
     pub(super) fn step_done(&self, i: usize) -> (u32, u32) {
         let hs = self.s.steps.get(i).map_or(&[][..], |s| s.hunks.as_slice());
         let done = hs
@@ -1490,17 +1518,32 @@ impl AppView {
                                     .justify_between()
                                     .gap_2()
                                     .h(px(32.))
-                                    .child(
+                                    .child({
+                                        // The step's changed lines, green and
+                                        // red as in the diff (user, 2026-12-07).
+                                        let (added, deleted) = self.step_lines(step);
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.))
                                             .text_size(crate::components::fs(12.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(t.colors.brand))
-                                            .child(format!(
-                                                "Step {} of {}",
-                                                step + 1,
-                                                self.nav.total_steps
-                                            )),
-                                    )
+                                            .child(div().text_color(rgb(t.colors.brand)).child(
+                                                format!(
+                                                    "Step {} of {}",
+                                                    step + 1,
+                                                    self.nav.total_steps
+                                                ),
+                                            ))
+                                            .child(
+                                                div().text_color(rgb(t.diff.add_rail)).child(
+                                                    format!("+{}", queue::count(added as u64)),
+                                                ),
+                                            )
+                                            .child(div().text_color(rgb(t.diff.del_rail)).child(
+                                                format!("−{}", queue::count(deleted as u64)),
+                                            ))
+                                    })
                                     .child(self.view_switch(cx)),
                             )
                             .child(
@@ -1788,20 +1831,30 @@ impl AppView {
             (left.as_secs_f32() / 0.15).min(1.)
         };
         (since < up).then(|| {
-            bar()
+            let toast = bar()
                 .relative()
                 .top(px(6. * (1. - enter)))
                 .opacity(enter * exit)
                 .max_w(px(720.))
-                .child(components::icon(icon, 15., color))
-                .child(
+                .child(components::icon(icon, 15., color));
+            if !self.toast_error {
+                return toast.child(
                     div()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .child(text.clone()),
-                )
+                );
+            }
+            // An error is shown whole: it wraps, scrolls past a few lines
+            // and can be copied (user, 2026-12-07).
+            toast.items_start().child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(self.error_details("toast-error", text)),
+            )
         })
     }
 

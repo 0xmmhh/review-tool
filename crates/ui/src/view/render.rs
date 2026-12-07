@@ -191,6 +191,12 @@ impl AppView {
                 this.cancel_composer();
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, a: &CopyText, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.clone()));
+                this.toast_error = false;
+                this.toast = Some(("Copied the error".into(), Instant::now()));
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, a: &AskDeleteComment, _, cx| {
                 this.confirm_delete = Some(a.0);
                 cx.notify();
