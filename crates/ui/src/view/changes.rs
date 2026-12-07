@@ -990,10 +990,13 @@ impl AppView {
             if self.hidden_comments.contains(&card.key) {
                 continue;
             }
+            // As many lines as the text needs: one for a short comment, two
+            // folded, all of it expanded.
+            let needed = rows::note_md_lines(&card.text, width);
             let lines = if self.expanded_comments.contains(&card.key) {
-                rows::note_md_lines(&card.text, width).clamp(2, 40) as u8
+                needed.clamp(1, 40) as u8
             } else {
-                2
+                needed.clamp(1, 2) as u8
             };
             rows::insert_under(
                 &mut cards,
@@ -1004,6 +1007,7 @@ impl AppView {
                     body: line,
                     long: rows::note_overflows(&card.text, width),
                     narrow: width < NOTE_NARROW,
+                    expanded: self.expanded_comments.contains(&card.key),
                     card,
                     lines,
                 },

@@ -40,6 +40,14 @@ const BODY_SLACK: f32 = 1.04;
 /// One text line of a note card.
 pub const NOTE_LINE_H: f32 = 21.;
 
+/// A comment card: its header row (name, when, Hide, Show more) and the
+/// `lines` lines of text it shows, nothing else (user, 2026-12-07: the note
+/// layout left empty space between the text and its buttons).
+pub fn comment_height(lines: u8) -> f32 {
+    // Outer 12 + inner 16 padding, the 24 px header, a 4 px gap, borders.
+    12. + 16. + 24. + 4. + 2. + NOTE_LINE_H * f32::from(lines.max(1))
+}
+
 /// A note card showing `lines` lines of its text (`NOTE_H` holds two).
 pub fn note_height(lines: u8) -> f32 {
     NOTE_H + NOTE_LINE_H * (f32::from(lines.max(2)) - 2.)
@@ -203,6 +211,8 @@ pub enum Row {
         long: bool,
         /// Too narrow for the buttons' key hints.
         narrow: bool,
+        /// Shown whole ("Show more" pressed).
+        expanded: bool,
     },
 }
 
@@ -264,7 +274,8 @@ impl Row {
             Row::Line { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Split { wrap, .. } => LINE_H * f32::from((*wrap).max(1)),
             Row::Composer { .. } => COMPOSER_H,
-            Row::Note { lines, .. } | Row::Comment { lines, .. } => note_height(*lines),
+            Row::Note { lines, .. } => note_height(*lines),
+            Row::Comment { lines, .. } => comment_height(*lines),
         }
     }
 }
@@ -1087,6 +1098,7 @@ mod tests {
             lines: 2,
             long: false,
             narrow: false,
+            expanded: false,
         };
         insert_under(&mut cards, 0, 1, draft(1));
         insert_under(&mut cards, 0, 1, Row::Composer { hunk: 0, body: 1 });
@@ -1095,7 +1107,7 @@ mod tests {
         // The cursor below them moves down by their heights.
         assert_eq!(
             cursor_offset(&cards, 0, 2),
-            Some((0, HEADER_H + 2. * LINE_H + note_height(2) + COMPOSER_H))
+            Some((0, HEADER_H + 2. * LINE_H + comment_height(2) + COMPOSER_H))
         );
     }
 
@@ -1189,6 +1201,7 @@ mod tests {
             lines: 2,
             long: false,
             narrow: false,
+            expanded: false,
         }])
         .collect();
         let mut cards = vec![CardModel {

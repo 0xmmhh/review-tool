@@ -902,6 +902,7 @@ fn comment_row(
     cx: &Ctx,
     card: &crate::rows::CommentCard,
     shape: NoteShape,
+    expanded: bool,
 ) -> gpui::Div {
     let NoteShape {
         lines,
@@ -928,7 +929,6 @@ fn comment_row(
             }
         })
     };
-    let expanded = lines > 2;
     let muted = |s: String| {
         div()
             .flex_none()
@@ -947,10 +947,10 @@ fn comment_row(
             .child(text)
     };
     div()
-        .h(px(crate::rows::note_height(lines)))
+        .h(px(crate::rows::comment_height(lines)))
         .flex_none()
         .px(px(14.))
-        .py(px(8.))
+        .py(px(6.))
         .child(
             div()
                 .size_full()
@@ -959,10 +959,10 @@ fn comment_row(
                 .border_color(rgba(t.colors.hairline_strong))
                 .bg(rgba(t.colors.glass_subtle))
                 .px(px(14.))
-                .py(px(10.))
+                .py(px(8.))
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(px(4.))
                 .child(
                     div()
                         .h(px(24.))
@@ -996,36 +996,9 @@ fn comment_row(
                                 1 => "1 reply".to_string(),
                                 n => format!("{n} replies"),
                             }))
-                        }),
-                )
-                .child(
-                    div()
-                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines.max(2))))
-                        .flex_none()
-                        .overflow_hidden()
-                        .text_size(components::fs(15.))
-                        .line_height(px(crate::rows::NOTE_LINE_H))
-                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
-                        .child(match cx.note_body {
-                            Some(body) => body(&card.text, expanded),
-                            None => card.text.clone().into_any_element(),
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(action(
-                            "comment-hide",
-                            "Hide",
-                            Some(&cx.note_keys.hide),
-                            None,
-                            NoteAct::Hide,
-                        ))
+                        })
+                        // The buttons sit in the header: no row of their own
+                        // under a one-line comment.
                         .when(long, |d| {
                             d.child(action(
                                 "comment-expand",
@@ -1034,6 +1007,26 @@ fn comment_row(
                                 Some(Icon::ChevronsUpDown),
                                 NoteAct::Expand,
                             ))
+                        })
+                        .child(action(
+                            "comment-hide",
+                            "Hide",
+                            Some(&cx.note_keys.hide),
+                            None,
+                            NoteAct::Hide,
+                        )),
+                )
+                .child(
+                    div()
+                        .h(px(crate::rows::NOTE_LINE_H * f32::from(lines.max(1))))
+                        .flex_none()
+                        .overflow_hidden()
+                        .text_size(components::fs(15.))
+                        .line_height(px(crate::rows::NOTE_LINE_H))
+                        .when(!expanded, |d| d.line_clamp(2).text_ellipsis())
+                        .child(match cx.note_body {
+                            Some(body) => body(&card.text, expanded),
+                            None => card.text.clone().into_any_element(),
                         }),
                 ),
         )
@@ -1367,6 +1360,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                     lines,
                     long,
                     narrow,
+                    expanded,
                     ..
                 } => {
                     let shape = NoteShape {
@@ -1374,7 +1368,7 @@ pub fn file_card(t: &Theme, card: &CardModel, cx: &Ctx, window: Range<f32>) -> g
                         long: *long,
                         narrow: *narrow,
                     };
-                    comment_row(t, cx, card, shape).into_any_element()
+                    comment_row(t, cx, card, shape, *expanded).into_any_element()
                 }
                 Row::Note {
                     idx,
